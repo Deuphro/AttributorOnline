@@ -83,6 +83,9 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
             }
         }
         this.outputs[1]=singleWave?[singleWave]:[]
+    }
+    rebuildAndPropagate(){
+        this.rebuildWaves()
         this.resolveChildren()
     }
     async startResolve(){
@@ -203,7 +206,7 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
             if(!this.parameters.selectedForOutput){
                 this.parameters.selectedForOutput=id
             }
-            this.rebuildWaves()
+            this.rebuildAndPropagate()
             this.renderAccordion()
         }
         if(isRaw) reader.readAsArrayBuffer(file)
@@ -311,7 +314,7 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
             if(this.parameters.selectedForOutput===item.id){
                 this.parameters.selectedForOutput=this.parameters.dataItems[0]?.id||null
             }
-            this.rebuildWaves()
+            this.rebuildAndPropagate()
             this.renderAccordion()
         })
         // Affichage des scans pour les items raw
@@ -352,7 +355,7 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
                 const scanCb=CE("input",{type:"checkbox",checked:isEnabled,style:{width:"14px",height:"14px",cursor:"pointer"}},[])
                 scanCb.addEventListener("change",()=>{
                     this.parameters.enabledScans[item.id][idx]=scanCb.checked
-                    this.rebuildWaves()
+                    this.rebuildAndPropagate()
                     this.renderAccordion()
                 })
                 scanList.appendChild(CE("div",{style:{display:"flex",alignItems:"center",gap:"4px",fontSize:"12px",whiteSpace:"nowrap"}},[scanCb,scanLabel]))
@@ -368,14 +371,14 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
         const trimmed=newName.trim()
         if(!trimmed||trimmed===item.name) return
         item.name=trimmed
-        this.rebuildWaves()
+        this.rebuildAndPropagate()
         this.renderAccordion()
     }
     setAllScansEnabled(item,enabled){
         const enabledIdx={}
         item.spectra?.forEach((_,idx)=>{ enabledIdx[idx]=enabled })
         this.parameters.enabledScans[item.id]=enabledIdx
-        this.rebuildWaves()
+        this.rebuildAndPropagate()
         this.renderAccordion()
     }
     /* L'ÉTAT DU NŒUD, diffusé comme dans les nœuds voisins (DelimitedTextNode,

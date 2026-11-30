@@ -771,7 +771,7 @@ export class SankeyNode extends NodeWithRightAccordionGraph {
         sortGroup.append(CE("span", {}, ["Criterion: "]))
         const sortSel = CE("select", {
             style: { flex: "1" },
-            onchange: (e) => { this.parameters.sortMode = e.target.value; this.resolve() }
+            onchange: (e) => { this.parameters.sortMode = e.target.value; this.resolveAndPropagate() }
         }, [])
         const sortModes = ["mass", "intensity", "name"]
         for (const mode of sortModes) {
@@ -782,7 +782,7 @@ export class SankeyNode extends NodeWithRightAccordionGraph {
 
         const orderSel = CE("select", {
             style: { width: "70px" },
-            onchange: (e) => { this.parameters.sortOrder = e.target.value; this.resolve() }
+            onchange: (e) => { this.parameters.sortOrder = e.target.value; this.resolveAndPropagate() }
         }, [])
         orderSel.append(CE("option", { value: "asc" }, ["Ascending"]))
         orderSel.append(CE("option", { value: "desc" }, ["Descending"]))
@@ -796,7 +796,7 @@ export class SankeyNode extends NodeWithRightAccordionGraph {
         groupGroup.append(CE("span", {}, ["Mode: "]))
         const groupSel = CE("select", {
             style: { flex: "1" },
-            onchange: (e) => { this.parameters.groupMode = e.target.value; this.resolve() }
+            onchange: (e) => { this.parameters.groupMode = e.target.value; this.resolveAndPropagate() }
         }, [])
         groupSel.append(CE("option", { value: "elements" }, ["Elements present (e.g. CHO)"]))
         groupSel.append(CE("option", { value: "formula" }, ["Each formula separately"]))
@@ -810,7 +810,7 @@ export class SankeyNode extends NodeWithRightAccordionGraph {
         linkGroup.append(CE("span", {}, ["Value: "]))
         const linkSel = CE("select", {
             style: { flex: "1" },
-            onchange: (e) => { this.parameters.linkValue = e.target.value; this.resolve() }
+            onchange: (e) => { this.parameters.linkValue = e.target.value; this.resolveAndPropagate() }
         }, [])
         linkSel.append(CE("option", { value: "mass" }, ["Mass"]))
         linkSel.append(CE("option", { value: "count" }, ["Count"]))
@@ -821,7 +821,7 @@ export class SankeyNode extends NodeWithRightAccordionGraph {
 
         const redrawBtn = CE("button", {
             style: { marginTop: "10px", padding: "4px 10px", cursor: "pointer" },
-            onclick: () => this.resolve()
+            onclick: () => this.resolveAndPropagate()
         }, ["Redraw graph"])
         content.append(redrawBtn)
 
@@ -838,6 +838,11 @@ export class SankeyNode extends NodeWithRightAccordionGraph {
         this.drawSankey()
         this.publishOutput()
         this.status = this.sankeyData ? "resolved" : "floating"
+    }
+
+    async resolveAndPropagate() {
+        await this.resolve()
+        await this.resolveChildren()
     }
 
     async startResolve() {
@@ -876,7 +881,6 @@ export class SankeyNode extends NodeWithRightAccordionGraph {
         }
         if (!this.outputs.length) this.outputs.push(null)
         this.outputs[0] = published.length ? published : null
-        this.resolveChildren()
     }
 
     serializeState() {
