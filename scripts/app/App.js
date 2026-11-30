@@ -1046,7 +1046,7 @@ export class App{
            it did, and the arrangement was lost on every reload. This is the
            first point where every panel of the session exists. */
         this.applyPanelOrder()
-        return flow.resolveFlow()
+        return flow.forceResolve()
             .then(()=>{
                 //the statuses just settled: save them, so a second reload
                 //restores a graph that says "resolved" and not one that says

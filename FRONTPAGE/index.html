@@ -681,7 +681,9 @@ index(i, 1)          // Y of point i</pre>
                 <tr><td>Tools</td><td><strong>Chat</strong></td><td>— (WebSocket)</td><td>—</td></tr>
             </table>
             <p>
-                The <em>Flow</em> menu holds commands rather than nodes: <em>Resolve</em>,
+                The <em>Flow</em> menu holds commands rather than nodes: <em>Resolve</em>, which
+                recomputes only the nodes whose settings or inputs have changed,
+                <em>Force resolve</em>, which recomputes the whole graph,
                 <em>Arrange nodes</em>, <em>Select all</em> / <em>Clear selection</em>, and
                 <em>Save selection as pattern…</em> / <em>Paste pattern…</em>, which store the selected
                 nodes — their type, settings and wiring, never their data — under a name, for reuse in this

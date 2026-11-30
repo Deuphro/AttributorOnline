@@ -26,6 +26,9 @@ export class Flow{
             async resolveFlow(e){
                 await this.resolveFlow()
             },
+            async forceResolveFlow(e){
+                await this.forceResolve()
+            },
         }}
         this.nodeSet=new Set()
         this.linkList=[]
@@ -964,9 +967,6 @@ export class Flow{
         }
         collect(node)
         if(descendants.size===0) return
-        for(const desc of descendants){
-            this.forwardStatus(desc,"floating")
-        }
         const subLeaves=Array.from(descendants).filter(d=>{
             const kids=Array.from(this.childrenMap(d).keys())
             return kids.length===0||kids.every(k=>!descendants.has(k))
@@ -994,7 +994,48 @@ export class Flow{
     async syncInputs(node){
         await this.parentSynapse(node,this.parentsMap(node))
     }
-    async resolveNode(node,resolutions=new Map(),ancestors=new Set()){
+    inputSnapshot(node){
+        return (node.inputs??[]).map(entry=>{
+            if(!(entry instanceof Map)) return []
+            return Array.from(entry.entries()).map(([parent,items])=>[
+                parent,
+                (items??[]).map(item=>({item,revision:item?.revision??null}))
+            ])
+        })
+    }
+    recordResolvedInputs(node){
+        node._resolvedInputs=this.inputSnapshot(node)
+    }
+    inputsMatchLastResolve(node){
+        const previous=node._resolvedInputs
+        if(!previous) return false
+        const current=this.inputSnapshot(node)
+        if(previous.length!==current.length) return false
+        for(let k=0;k<previous.length;k++){
+            const previousEntries=previous[k]
+            const currentEntries=current[k]
+            if(previousEntries.length!==currentEntries.length) return false
+            for(let i=0;i<previousEntries.length;i++){
+                const previousParent=previousEntries[i][0]
+                const currentParent=currentEntries[i][0]
+                if(previousParent!==currentParent) return false
+                const previousItems=previousEntries[i][1]
+                const currentItems=currentEntries[i][1]
+                if(previousItems.length!==currentItems.length) return false
+                for(let j=0;j<previousItems.length;j++){
+                    if(previousItems[j].item!==currentItems[j].item) return false
+                    if(previousItems[j].revision!==currentItems[j].revision) return false
+                }
+            }
+        }
+        return true
+    }
+    nodeNeedsResolve(node){
+        if(node.needsResolve) return true
+        if(node.status!=="resolved") return true
+        return !this.inputsMatchLastResolve(node)
+    }
+    async resolveNode(node,resolutions=new Map(),ancestors=new Set(),force=false){
         if(ancestors.has(node)){
             return
         }
@@ -1006,17 +1047,23 @@ export class Flow{
         const parentsMap=this.parentsMap(node)
         const resolution=(async()=>{
             await Promise.all(Array.from(parentsMap.keys()).map(parent=>
-                this.resolveNode(parent,resolutions,nextAncestors)
+                this.resolveNode(parent,resolutions,nextAncestors,force)
             ))
             await this.parentSynapse(node,parentsMap)
+            if(!force&&!this.nodeNeedsResolve(node)) return
+            if(node.status==="resolved") node.status="pending"
             await node.startResolve()
+            this.recordResolvedInputs(node)
         })()
         resolutions.set(node,resolution)
         return resolution
     }
-    async resolveFlow(){
+    async resolveFlow({force=false}={}){
         const resolutions=new Map()
-        await Promise.all([...this.leaves].map(leaf=>this.resolveNode(leaf,resolutions)))
+        await Promise.all([...this.leaves].map(leaf=>this.resolveNode(leaf,resolutions,new Set(),force)))
+    }
+    forceResolve(){
+        return this.resolveFlow({force:true})
     }
     forwardStatus(node, status){
         this.childrenMap(node).keys().toArray().map(child=>this.forwardStatus(child,status))

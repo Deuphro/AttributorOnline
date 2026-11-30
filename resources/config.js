@@ -82,6 +82,7 @@ const defaultMenu={
         },
         "Flow":{
             Resolve:(e)=>{dispatchEvent(new CustomEvent('resolveFlow',{detail:{msg:""}}))},
+            "Force resolve":(e)=>{dispatchEvent(new CustomEvent('forceResolveFlow',{detail:{msg:""}}))},
             //forget every node the user placed by hand and lay the whole flow
             //out again: no overlap, shortest drawing, fewest crossed cables
             "Arrange nodes":(e)=>{dispatchEvent(new CustomEvent('arrangeFlow',{detail:{msg:""}}))},

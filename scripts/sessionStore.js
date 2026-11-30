@@ -446,7 +446,7 @@ export function importOptions(document,hooks={}){
 /* Pairs are the parse of raw, so they are rebuilt from it and nothing else.
 
    Deliberately NO resolve here. The caller of a reload is about to run
-   flow.resolveFlow() over the whole graph, which recomputes every output anyway:
+   flow.forceResolve() over the whole graph, which recomputes every output anyway:
    resolving here as well meant every node ran twice, and a reload of a real
    session paid for it in seconds. Parsing is synchronous and cheap; resolving is
    the flow's business. Returns the node, or null when there was nothing to do. */
