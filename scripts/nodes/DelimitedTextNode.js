@@ -48,6 +48,7 @@ export class DelimitedTextNode extends NodeWithAccordion{
         if(this.parameters.source.pairs?.length){
             this.outputs[0]=[Wave.fromPairs(this.parameters.source.pairs,{
                 title:this.title,
+                sourceName:this.parameters.source.fileName||this.title,
                 fileName:this.parameters.source.fileName,
                 sourceWaveId:this.sourceWaveId()
             },this.parameters.source.labels)]
@@ -65,6 +66,7 @@ export class DelimitedTextNode extends NodeWithAccordion{
         }
         this.outputs[0]=[Wave.fromPairs(this.parameters.source.pairs,{
             title:this.title,
+            sourceName:this.parameters.source.fileName||this.title,
             fileName:this.parameters.source.fileName,
             sourceWaveId:this.sourceWaveId()
         },this.parameters.source.labels)]

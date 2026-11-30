@@ -9,6 +9,7 @@ import {CE,stylize} from "../util.js"
 import {buildPlan,attributeSpectrum,SortedPoints,saneBound,saneRatio,planForKernel,stateToFormula,propagateForest,proposalsByPoint} from "../attribution.js"
 import {forestStandards,forestComponents,componentLine,growForest,suggestWeightCut,forestGraph,forestRoot,layoutForests,terminateForestWorker,DEFAULT_LINK_TOLERANCE} from "../forest.js"
 import {windowFor,wavesFromInput} from "../utils/index.js"
+import {sourceIdentity} from "../utils/plotPointSync.js"
 import {isotopologueEnvelope,scoreIsotopePattern} from "../isotopeMatch.js"
 import {prettyNotation} from "./formulaCollectionHelpers.js"
 import {AttributionForestMethods} from "./AttributionForestMethods.js"
@@ -1043,7 +1044,8 @@ export class AttributionNode extends NodeWithAccordion{
         const ppm=Number(this.parameters.ppm)>0?Number(this.parameters.ppm):10
         return published.map((result,index)=>{
             const wave=this.collectInputWaves().waves[index]
-            const name=wave?.metadata?.title??"attribution"
+            const identity=sourceIdentity(wave)
+            const name=identity.name??"attribution"
             const collection=new FormulaCollection({name,table,ppm})
             /* `addAll`, and not a loop of `add`.
 
@@ -1122,8 +1124,9 @@ export class AttributionNode extends NodeWithAccordion{
                         mz,key:marriage??undefined,marriage,index:i,
                         intensity:peakList.y[i]??0,
                         proposals:pointProposals,
-                        sourceWaveTitle:wave?.metadata?.sourceWave??wave?.metadata?.title??name,
-                        sourceWaveId:wave?.metadata?.sourceWaveId
+                        sourceWaveTitle:identity.name??name,
+                        sourceWaveId:identity.id??undefined,
+                        sourceName:identity.name??name
                     })
                 }
             }
@@ -2352,10 +2355,9 @@ export class AttributionNode extends NodeWithAccordion{
        posé sur l'un ne doit pas migrer sur l'autre.
        ===================================================================== */
     inspectionWaveKey(wave,index){
-        const id=wave?.metadata?.sourceWaveId
-        if(id!==undefined&&id!==null&&id!=="") return `id:${id}`
-        const title=wave?.metadata?.sourceWave??wave?.metadata?.title
-        if(title!==undefined&&title!==null&&title!=="") return `title:${title}`
+        const identity=sourceIdentity(wave)
+        if(identity.id) return `id:${identity.id}`
+        if(identity.name) return `title:${identity.name}`
         return `index:${index}`
     }
 
@@ -2527,7 +2529,7 @@ export class AttributionNode extends NodeWithAccordion{
             stylize(select,{width:"100%",fontSize:"0.8em",margin:"2px 0"})
             for(let index=0;index<results.length;index++){
                 const option=CE("option",{value:String(index)},[
-                    waves[index]?.metadata?.title??`input ${index+1}`
+                    sourceIdentity(waves[index]).name??`input ${index+1}`
                 ])
                 select.appendChild(option)
             }

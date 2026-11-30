@@ -2264,7 +2264,7 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                             (entry.targets??[]).map(target=>target.source?.index??target.index).filter(Number.isInteger))
                         const formulaKeys=validEntries.map(entry=>entry.key)
                         const sourceWave=validEntries.flatMap(entry=>entry.targets??[])
-                            .map(target=>target.source?.sourceWaveTitle??target.sourceWaveTitle).find(title=>typeof title==="string")??collection.name
+                            .map(target=>target.source?.sourceName??target.source?.sourceWaveTitle??target.sourceName??target.sourceWaveTitle).find(title=>typeof title==="string")??collection.name
                         const sourceWaveId=validEntries.flatMap(entry=>entry.targets??[])
                             .map(target=>target.source?.sourceWaveId??target.sourceWaveId).find(id=>typeof id==="string")
                         if(clustered){
@@ -2283,7 +2283,7 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                                 wave:Wave.fromCoordinates(
                                     x,
                                     y,
-                                    {collection:collection.name,sourceWave,sourceWaveId,sourcePointIndices,formulaKeys,quantity:"barycentric"},
+                                    {collection:collection.name,sourceWave,sourceWaveId,sourceName:sourceWave,sourcePointIndices,formulaKeys,quantity:"barycentric"},
                                     ["Rx","Ry"]
                                 ),
                                 options:{
@@ -2377,7 +2377,7 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                             ys.push(yv)
                             sourcePointIndices.push((entry.targets??[]).map(target=>target.source?.index??target.index).filter(Number.isInteger))
                             formulaKeys.push(entry.key)
-                            sourceWave=(entry.targets??[]).map(target=>target.source?.sourceWaveTitle??target.sourceWaveTitle)
+                            sourceWave=(entry.targets??[]).map(target=>target.source?.sourceName??target.source?.sourceWaveTitle??target.sourceName??target.sourceWaveTitle)
                                 .find(title=>typeof title==="string")??sourceWave
                             sourceWaveId=(entry.targets??[]).map(target=>target.source?.sourceWaveId??target.sourceWaveId)
                                 .find(id=>typeof id==="string")??sourceWaveId
@@ -2394,7 +2394,7 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                         wave:Wave.fromCoordinates(
                             x,
                             y,
-                            {collection:collection.name,sourceWave,sourceWaveId,sourcePointIndices,formulaKeys,quantity:"vankrevelen"},
+                            {collection:collection.name,sourceWave,sourceWaveId,sourceName:sourceWave,sourcePointIndices,formulaKeys,quantity:"vankrevelen"},
                             [xFormula,yFormula]
                         ),
                         options:{
@@ -2449,7 +2449,7 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                         const sourcePointIndex=target.source?.index??target.index
                         sourcePointIndices.push(Number.isInteger(sourcePointIndex)?sourcePointIndex:null)
                         formulaKeys.push(entry.key)
-                        sourceWave=target.source?.sourceWaveTitle??target.sourceWaveTitle??sourceWave
+                        sourceWave=target.source?.sourceName??target.source?.sourceWaveTitle??target.sourceName??target.sourceWaveTitle??sourceWave
                         sourceWaveId=target.source?.sourceWaveId??target.sourceWaveId??sourceWaveId
                         //by KEY, not by position: this list holds fewer points
                         //than were clustered whenever a target lacks the other
@@ -2506,7 +2506,7 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                             wave:Wave.fromCoordinates(
                                 cx,
                                 cy,
-                                {collection:collection.name,sourceWave,sourceWaveId,sourcePointIndices:clusterSourcePoints,formulaKeys:clusterFormulaKeys,quantity:byError?"errorPpm":"intensity",cluster:assign},
+                                {collection:collection.name,sourceWave,sourceWaveId,sourceName:sourceWave,sourcePointIndices:clusterSourcePoints,formulaKeys:clusterFormulaKeys,quantity:byError?"errorPpm":"intensity",cluster:assign},
                                 ["m/z",byError?"error (ppm)":"intensity"]
                             ),
                             options:{
@@ -2527,7 +2527,7 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                         wave:Wave.fromCoordinates(
                             x,
                             y,
-                            {collection:collection.name,sourceWave,sourceWaveId,sourcePointIndices:sortedSourcePointIndices,formulaKeys:sortedFormulaKeys,quantity:byError?"errorPpm":"intensity"},
+                            {collection:collection.name,sourceWave,sourceWaveId,sourceName:sourceWave,sourcePointIndices:sortedSourcePointIndices,formulaKeys:sortedFormulaKeys,quantity:byError?"errorPpm":"intensity"},
                             ["m/z",byError?"error (ppm)":"intensity"]
                         ),
                         options:{
@@ -2911,7 +2911,7 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                     errorPpm:t.errorPpm,
                     cost:Number.isFinite(t.cost)?t.cost:null,
                     index:t.source?.index??t.index,
-                    sourceWaveTitle:t.source?.sourceWaveTitle??t.sourceWaveTitle,
+                    sourceWaveTitle:t.source?.sourceName??t.source?.sourceWaveTitle??t.sourceName??t.sourceWaveTitle,
                     sourceWaveId:t.source?.sourceWaveId??t.sourceWaveId
                 }))
             }))
@@ -2951,6 +2951,7 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                 dropped,
                 sourceWave:sourceWaveTitle,
                 sourceWaveId,
+                sourceName:sourceWaveTitle,
                 sourcePointIndices:ordered.map(formula=>formula.targets.map(target=>target.index).filter(Number.isInteger)),
                 formulaKeys:ordered.map(formula=>formula.key),
                 traceMode:"sticks-to-zero"
@@ -4193,7 +4194,7 @@ fontSize:"0.85em",background:"var(--bg)",
                     const sourcePointIndex=target.source?.index??target.index
                     sourcePointIndices.push(Number.isInteger(sourcePointIndex)?sourcePointIndex:null)
                     formulaKeys.push(entry.key)
-                    sourceWaveTitle=target.source?.sourceWaveTitle??target.sourceWaveTitle??sourceWaveTitle
+                    sourceWaveTitle=target.source?.sourceName??target.source?.sourceWaveTitle??target.sourceName??target.sourceWaveTitle??sourceWaveTitle
                     sourceWaveId=target.source?.sourceWaveId??target.sourceWaveId??sourceWaveId
                 }
             }
@@ -4343,7 +4344,7 @@ fontSize:"0.85em",background:"var(--bg)",
                         wave:Wave.fromCoordinates(
                             cx,
                             cy,
-                            {collection:collection.name,sourceWave:sourceWaveTitle,sourceWaveId,sourcePointIndices:clusterSourcePoints,formulaKeys:clusterFormulaKeys,cluster:assign},
+                            {collection:collection.name,sourceWave:sourceWaveTitle,sourceWaveId,sourceName:sourceWaveTitle,sourcePointIndices:clusterSourcePoints,formulaKeys:clusterFormulaKeys,cluster:assign},
                             clust.results.labels??["x","y"]
                         ),
                         options:{
@@ -4675,7 +4676,7 @@ fontSize:"0.85em",background:"var(--bg)",
             // Match trace to collection by name in trace.id or metadata
             const traceColl=trace.id?.split(":")[0]??trace.title?.split(" — ")[0]??trace.title
             if(traceColl!==collectionName) continue
-            sourceWaveTitle=metadata.sourceWave??sourceWaveTitle
+            sourceWaveTitle=metadata.sourceName??metadata.sourceWave??sourceWaveTitle
             sourceWaveId=metadata.sourceWaveId??sourceWaveId
             for(let i=0;i<count;i++){
                 const x=core[i]

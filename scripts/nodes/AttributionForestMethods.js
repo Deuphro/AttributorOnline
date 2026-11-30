@@ -2963,7 +2963,7 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
         if(this.forestInputTitlesOf!==this.attributions){
             this.forestInputTitlesOf=this.attributions
             let titles=[]
-            try{ titles=(this.collectInputWaves?.().waves??[]).map(wave=>wave.metadata?.title??"") }
+            try{ titles=(this.collectInputWaves?.().waves??[]).map(wave=>wave.metadata?.sourceName??wave.metadata?.sourceWave??wave.metadata?.title??"") }
             catch{ titles=[] }
             this.forestInputTitles=titles
         }
@@ -3326,7 +3326,7 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
         }
         if(typeof metadata.sourceWaveId==="string")
             syncInfo.sourceWaveId=metadata.sourceWaveId
-        const title=metadata.sourceWave??metadata.title
+        const title=metadata.sourceName??metadata.sourceWave??metadata.title
         if(typeof title==="string") syncInfo.sourceWaveTitle=title
         if(Number.isInteger(marker.point)){
             syncInfo.sourcePointIndex=marker.point
@@ -5669,7 +5669,7 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             if(i>0) await new Promise(resolve=>setTimeout(resolve,0))
             if(run!==this.forestRun) return
             const wave=waves[i]
-            const title=wave.metadata?.title??`input ${i+1}`
+            const title=wave.metadata?.sourceName??wave.metadata?.sourceWave??wave.metadata?.title??`input ${i+1}`
             try{
                 const state=this.forestState(i)
                 const {forest,points}=await this.growForestAsync(wave,standards,state.cut)

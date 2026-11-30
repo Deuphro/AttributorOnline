@@ -546,6 +546,7 @@ export class CalibrationNode extends NodeWithAccordion{
             title:`${this.title} (calibrated)`,
             sourceWave:xyWave.metadata?.sourceWave??xyWave.metadata?.title,
             sourceWaveId:xyWave.metadata?.sourceWaveId,
+            sourceName:xyWave.metadata?.sourceName??xyWave.metadata?.sourceWave??xyWave.metadata?.title,
             sourcePointIndices,
             mode:calibration.mode,
             coeffs:calibration.coeffs,
@@ -568,7 +569,7 @@ export class CalibrationNode extends NodeWithAccordion{
 
             const formulaCollection=formulaCollections[i%formulaCollections.length]
             const wave=waves[i]
-            const label=wave.metadata?.title??`input ${i+1}`
+            const label=wave.metadata?.sourceName??wave.metadata?.sourceWave??wave.metadata?.title??`input ${i+1}`
 
             try{
                 const calibration=await this.computeCalibration(formulaCollection,wave)
@@ -625,6 +626,7 @@ export class CalibrationNode extends NodeWithAccordion{
             title:`${this.title} (calibrated)`,
             sourceWave:xyWave.metadata?.sourceWave??xyWave.metadata?.title,
             sourceWaveId:xyWave.metadata?.sourceWaveId,
+            sourceName:xyWave.metadata?.sourceName??xyWave.metadata?.sourceWave??xyWave.metadata?.title,
             sourcePointIndices,
             mode:calibration.mode,
             coeffs:calibration.coeffs,

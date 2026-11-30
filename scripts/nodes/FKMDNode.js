@@ -208,7 +208,7 @@ export class FKMDNode extends NodeWithAccordion{
                 const pointCount=core.length/2
                 const x=core.subarray(0,pointCount)
                 const y=core.subarray(pointCount)
-                const inputTitle=wave.metadata?.title??"input"
+                const inputTitle=wave.metadata?.sourceName??wave.metadata?.sourceWave??wave.metadata?.title??"input"
                 products.push(Wave.fromCoordinates(x,y,{
                     title:`${inputTitle} \u2192 ${this.title} (F-KMD)`,
                     "f-kmd":true,
@@ -216,6 +216,7 @@ export class FKMDNode extends NodeWithAccordion{
                     mz,
                     sourceWave:wave.metadata?.sourceWave??wave.metadata?.title,
                     sourceWaveId:wave.metadata?.sourceWaveId,
+                    sourceName:wave.metadata?.sourceName??wave.metadata?.sourceWave??wave.metadata?.title,
                     ...(Array.isArray(wave.metadata?.sourcePointIndices)
                         ?{sourcePointIndices:wave.metadata.sourcePointIndices.slice(0,pointCount)}:{}),
                     traceMode:"points"

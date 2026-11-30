@@ -1138,7 +1138,7 @@ export class TrimmerNode extends NodeWithAccordion{
             if(i>0) await new Promise(resolve=>setTimeout(resolve,0))
             if(run!==this.resolveRun) return
             const wave=waves[i]
-            const label=wave.metadata?.title??`entrée ${i+1}`
+            const label=wave.metadata?.sourceName??wave.metadata?.sourceWave??wave.metadata?.title??`entrée ${i+1}`
             try{
                 const stride=wave.degree===2&&wave.dims[1]===2?2:1
                 const histogram=await this.trimHistogramFor(wave,stride)
@@ -1207,6 +1207,7 @@ export class TrimmerNode extends NodeWithAccordion{
             total:result.totalCount,
             sourceWaveId:inputWave.metadata?.sourceWaveId,
             sourceWave:inputWave.metadata?.sourceWave??inputWave.metadata?.title,
+            sourceName:inputWave.metadata?.sourceName??inputWave.metadata?.sourceWave??inputWave.metadata?.title,
             sourcePointIndices,
             ...extra
         },["x","y"])

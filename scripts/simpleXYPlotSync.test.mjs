@@ -2,7 +2,7 @@ import {test} from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {methodBody} from "./sourceBody.mjs"
-import {isMassXAxis,matchingTracePoints,pointCoordinates,traceSourceInfo} from "./utils/plotPointSync.js"
+import {isMassXAxis,matchingTracePoints,pointCoordinates,traceSourceInfo,sourceIdentity} from "./utils/plotPointSync.js"
 
 const plotSource=readFileSync(new URL("./nodes/SimpleXYPlotNode.js",import.meta.url),"utf8")
 const fkmdSource=readFileSync(new URL("./nodes/FKMDNode.js",import.meta.url),"utf8")
@@ -12,12 +12,12 @@ globalThis.removeEventListener=eventTarget.removeEventListener.bind(eventTarget)
 globalThis.dispatchEvent=eventTarget.dispatchEvent.bind(eventTarget)
 const methods={}
 for(const [name,parameters] of Object.entries({
-    matchesCriteria:["msg","trace"],
     handlePointSelected:["e"],
     createPointSelectedEvent:["msg"]
 })){
     methods[name]=new Function(...parameters,methodBody(plotSource,name))
 }
+methods.matchesCriteria=new Function("sourceIdentity",`return function(msg,trace){${methodBody(plotSource,"matchesCriteria")}}`)(sourceIdentity)
     methods.applyPointSelection=new Function("matchingTracePoints","pointCoordinates",`return function(msg){${methodBody(plotSource,"applyPointSelection")}}`)(
         matchingTracePoints,pointCoordinates)
 methods.applyPinSync=new Function("matchingTracePoints","pointCoordinates",`return function(info){${methodBody(plotSource,"applyPinSync")}}`)(

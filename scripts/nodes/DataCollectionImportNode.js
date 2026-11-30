@@ -57,12 +57,12 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
                     return Wave.fromCoordinates(
                         new Float64Array(spec.mz),
                         new Float64Array(spec.intensity),
-                        {title:item.name,fileName:item.fileName,scanNumber:spec.scanNumber,rt:spec.rt,msLevel:spec.msLevel,sourceWaveId:`${item.sourceWaveId}:scan-${spec.scanNumber??idx}`},
+                        {title:item.name,sourceName:item.name,fileName:item.fileName,scanNumber:spec.scanNumber,rt:spec.rt,msLevel:spec.msLevel,sourceWaveId:`${item.sourceWaveId}:scan-${spec.scanNumber??idx}`},
                         ["m/z","intensity"]
                     )
                 }).filter(w=>w!==null)
             }else if(item.type==="text"&&item.pairs){
-                item.wave=[Wave.fromPairs(item.pairs,{title:item.name,fileName:item.fileName,sourceWaveId:item.sourceWaveId},item.labels)]
+                item.wave=[Wave.fromPairs(item.pairs,{title:item.name,sourceName:item.name,fileName:item.fileName,sourceWaveId:item.sourceWaveId},item.labels)]
             }
         }
         this.publishOutputs()

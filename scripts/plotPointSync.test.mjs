@@ -2,13 +2,19 @@ import {test} from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {methodBody} from "./sourceBody.mjs"
-import {matchingTracePoints,pointCoordinates,syncGraphPin,traceSourceInfo,isMassXAxis} from "./utils/plotPointSync.js"
+import {matchingTracePoints,pointCoordinates,syncGraphPin,traceSourceInfo,isMassXAxis,sourceIdentity} from "./utils/plotPointSync.js"
 
 const simpleSource=readFileSync(new URL("./nodes/SimpleXYPlotNode.js",import.meta.url),"utf8")
 const collectionSource=readFileSync(new URL("./nodes/FormulaCollectionNode.js",import.meta.url),"utf8")
 const delimitedSource=readFileSync(new URL("./nodes/DelimitedTextNode.js",import.meta.url),"utf8")
 const fkmdSource=readFileSync(new URL("./nodes/FKMDNode.js",import.meta.url),"utf8")
 const calibrationSource=readFileSync(new URL("./nodes/CalibrationNode.js",import.meta.url),"utf8")
+const trimmerSource=readFileSync(new URL("./nodes/TrimmerNode.js",import.meta.url),"utf8")
+const peakPickingSource=readFileSync(new URL("./nodes/PeakPickingNode.js",import.meta.url),"utf8")
+const attributionSource=readFileSync(new URL("./nodes/AttributionNode.js",import.meta.url),"utf8")
+const dataCollectionSource=readFileSync(new URL("./nodes/DataCollectionImportNode.js",import.meta.url),"utf8")
+const thermoSource=readFileSync(new URL("./nodes/ThermoRawNode.js",import.meta.url),"utf8")
+const brukerSource=readFileSync(new URL("./nodes/BrukerBafNode.js",import.meta.url),"utf8")
 const simpleApplyPinSync=new Function("matchingTracePoints","pointCoordinates",`return function(info){${methodBody(simpleSource,"applyPinSync")}}`)(
     matchingTracePoints,pointCoordinates)
 const collectionApplyPinSync=new Function("syncGraphPin",`return function(info){${methodBody(collectionSource,"applyPinSync")}}`)(syncGraphPin)
@@ -123,6 +129,51 @@ test("source identity is created at DelimitedText and preserved by transforms",(
     assert.match(calibrationSource,/sourceWaveId:xyWave\.metadata\?\.sourceWaveId/)
     assert.match(collectionSource,/sourceWaveId/)
     assert.match(collectionSource,/target\.source\?\.sourceWaveId/)
+})
+
+test("sourceIdentity prefers sourceName, then sourceWave, then title",()=>{
+    assert.deepEqual(sourceIdentity({metadata:{sourceName:"file.raw",sourceWave:"parent",title:"Peak Picking (peaks)",sourceWaveId:"id-1"}}),{
+        id:"id-1",name:"file.raw",pointIndices:null
+    })
+    assert.equal(sourceIdentity({metadata:{sourceWave:"older",title:"Peak Picking (peaks)"}}).name,"older")
+    assert.equal(sourceIdentity({metadata:{title:"just a title"}}).name,"just a title")
+    assert.equal(sourceIdentity({metadata:{title:"derived",collection:"c1"}}).name,"derived")
+})
+
+test("traceSourceInfo reports the original source name, not the last node title",()=>{
+    const derived=trace("Peak Picking:0","Peak Picking (peaks)",{
+        sourceName:"sample.raw",sourceWave:"sample.raw",title:"Peak Picking (peaks)",sourceWaveId:"file-1"
+    },["m/z","intensity"])
+    const info=traceSourceInfo(derived,0)
+    assert.equal(info.sourceWaveTitle,"sample.raw")
+    assert.equal(info.sourceWaveId,"file-1")
+})
+
+test("matchingTracePoints uses sourceName when no sourceWaveId is carried",()=>{
+    const derived=trace("derived:0","Peak Picking (peaks)",{
+        sourceName:"sample.raw",title:"Peak Picking (peaks)",sourcePointIndices:[2]
+    },["m/z","intensity"])
+    assert.deepEqual(matchingTracePoints([derived],{
+        sourceWaveTitle:"sample.raw",sourcePointIndex:2
+    }),[{trace:derived,pointIndex:0}])
+})
+
+test("source nodes assign sourceName and transforms propagate it",()=>{
+    assert.match(dataCollectionSource,/sourceName:item\.name/)
+    assert.match(thermoSource,/sourceName:this\.parameters\.source\.fileName/)
+    assert.match(delimitedSource,/sourceName:this\.parameters\.source\.fileName/)
+    assert.match(brukerSource,/sourceName:this\.parameters\.source\.fileName/)
+    for(const transform of [trimmerSource,peakPickingSource,fkmdSource,calibrationSource]){
+        assert.match(transform,/sourceName:/)
+    }
+    assert.match(collectionSource,/sourceName:sourceWaveTitle/)
+    assert.match(attributionSource,/sourceIdentity/)
+})
+
+test("plots name a trace from its source, not from the producing node",()=>{
+    assert.match(simpleSource,/const identity=sourceIdentity\(wave\)/)
+    assert.match(simpleSource,/title:identity\.name\?\?wave\.metadata\.title\?\?parent\.title/)
+    assert.match(simpleSource,/id:`\$\{identity\.id\?\?parentKey\}:\$\{traceIndex\}`/)
 })
 
 test("only explicitly mass-labelled x axes qualify as a mass",()=>{

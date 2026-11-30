@@ -111,6 +111,7 @@ export class BrukerBafNode extends NodeWithAccordion{
                 new Float64Array(spec.intensity),
                 {
                     title:this.title,
+                    sourceName:this.parameters.source.fileName||this.title,
                     fileName:this.parameters.source.fileName,
                     sourceWaveId:this.sourceWaveId()
                 },

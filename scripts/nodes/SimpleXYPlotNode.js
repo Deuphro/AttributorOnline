@@ -1,6 +1,6 @@
 import {NodeWithRightAccordionGraph} from "./NodeWithRightAccordionGraph.js"
 import {Wave,XYTrace} from "../formats.js"
-import {matchingTracePoints,pointCoordinates,traceSourceInfo,isMassXAxis} from "../utils/plotPointSync.js"
+import {matchingTracePoints,pointCoordinates,traceSourceInfo,isMassXAxis,sourceIdentity} from "../utils/plotPointSync.js"
 import {SOCKET} from "../socketTypes.js"
 
 export class SimpleXYPlotNode extends NodeWithRightAccordionGraph{
@@ -85,7 +85,10 @@ export class SimpleXYPlotNode extends NodeWithRightAccordionGraph{
         const {title, minPoints, maxPoints, pointIndex}=this.filterCriteria
         const count=trace.wave?trace.wave.dims[0]:0
         const titleMatch=(!title || trace.title===title)
-        const sourceMatch=(!title || trace.wave?.metadata?.sourceWave===title)
+        const identity=sourceIdentity(trace.wave)
+        const sourceMatch=(!title || identity.name===title
+            ||trace.wave?.metadata?.sourceWave===title
+            ||trace.wave?.metadata?.sourceName===title)
         const titleOrSource=titleMatch || sourceMatch
         return titleOrSource
             && (!minPoints || count>=minPoints)
@@ -628,9 +631,11 @@ export class SimpleXYPlotNode extends NodeWithRightAccordionGraph{
                             if(wave.metadata?.traceMode){
                                 options.mode=wave.metadata.traceMode
                             }
+                            const identity=sourceIdentity(wave)
+                            const parentKey=parent.events?.registrationId??parent.title
                             traces.push(new XYTrace({
-                                id:`${parent.events?.registrationId??parent.title}:${traceIndex}`,
-                                title:wave.metadata.title??parent.title,
+                                id:`${identity.id??parentKey}:${traceIndex}`,
+                                title:identity.name??wave.metadata.title??parent.title,
                                 wave,
                                 options
                             }))

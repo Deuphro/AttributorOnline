@@ -751,7 +751,7 @@ if(!this.graph) return
             if(i>0) await new Promise(resolve=>setTimeout(resolve,0))
             if(run!==this.resolveRun) return
             const wave=waves[i]
-            const label=wave.metadata?.title??`input ${i+1}`
+            const label=wave.metadata?.sourceName??wave.metadata?.sourceWave??wave.metadata?.title??`input ${i+1}`
             try{
                 const picked=await this.pickPeaksFrom(wave)
                 if(picked.output) products.push(picked.output)
@@ -829,7 +829,7 @@ if(!this.graph) return
                 console.error("[PeakPickingNode] anti-radio failed, keeping the classified peaks:",err)
             }
         }
-        const label=inputWave.metadata?.title??null
+        const label=inputWave.metadata?.sourceName??inputWave.metadata?.sourceWave??inputWave.metadata?.title??null
         let output=null
         if(radioResult){
             const masked=massThroughMask(classification.keptIntegratedMass,radioResult.isRadio,candidates)
@@ -1092,6 +1092,7 @@ if(!this.graph) return
             source,
             sourceWave:ref?.metadata?.sourceWave??ref?.metadata?.title??"unknown",
             sourceWaveId:ref?.metadata?.sourceWaveId,
+            sourceName:ref?.metadata?.sourceName??ref?.metadata?.sourceWave??ref?.metadata?.title??"unknown",
             ...(sourcePointIndices?{sourcePointIndices}:{}),
             traceMode:"sticks-to-zero"
         },["x","y"])

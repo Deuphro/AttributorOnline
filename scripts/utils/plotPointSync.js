@@ -1,3 +1,17 @@
+export function sourceIdentity(wave){
+    const metadata=wave?.metadata??{}
+    const id=typeof metadata.sourceWaveId==="string"&&metadata.sourceWaveId.length
+        ?metadata.sourceWaveId
+        :null
+    const nameValue=metadata.sourceName??metadata.sourceWave??metadata.title??metadata.collection
+    const name=typeof nameValue==="string"&&nameValue.length?nameValue:null
+    return {
+        id,
+        name,
+        pointIndices:Array.isArray(metadata.sourcePointIndices)?metadata.sourcePointIndices:null
+    }
+}
+
 export function traceSourceInfo(trace, tracePoint){
     const metadata=trace?.wave?.metadata??{}
     const sourcePointIndices=metadata.sourcePointIndices
@@ -7,9 +21,10 @@ export function traceSourceInfo(trace, tracePoint){
     const sourcePointList=Array.isArray(sourcePoint)
         ?sourcePoint.filter(Number.isInteger)
         :Number.isInteger(sourcePoint)?[sourcePoint]:[]
+    const identity=sourceIdentity(trace?.wave)
     return {
-        sourceWaveId:metadata.sourceWaveId,
-        sourceWaveTitle:metadata.sourceWave??metadata.title??metadata.collection??trace?.title,
+        sourceWaveId:identity.id??undefined,
+        sourceWaveTitle:identity.name??trace?.title,
         ...(sourcePointList.length===1?{sourcePointIndex:sourcePointList[0]}:{}),
         ...(sourcePointList.length>1?{sourcePointIndices:sourcePointList}:{}),
         formulaKey:metadata.formulaKeys?.[tracePoint]
@@ -49,7 +64,7 @@ export function matchingTracePoints(traces, info){
         const titleMatches=[]
         for(const trace of traces??[]){
             const metadata=trace.wave?.metadata??{}
-            const sourceTitle=metadata.sourceWave??metadata.title??metadata.collection??trace.title
+            const sourceTitle=sourceIdentity(trace.wave).name??trace.title
             if(sourceTitle!==info.sourceWaveTitle) continue
             const sourcePointIndices=metadata.sourcePointIndices
             if(Array.isArray(sourcePointIndices)){
@@ -76,7 +91,7 @@ export function matchingTracePoints(traces, info){
             const metadata=trace.wave?.metadata??{}
             if(typeof info.sourceWaveId==="string"&&metadata.sourceWaveId!==info.sourceWaveId) continue
             if(typeof info.sourceWaveId!=="string"&&typeof info.sourceWaveTitle==="string"){
-                const sourceTitle=metadata.sourceWave??metadata.title??metadata.collection??trace.title
+                const sourceTitle=sourceIdentity(trace.wave).name??trace.title
                 if(sourceTitle!==info.sourceWaveTitle) continue
             }
             const formulaKeys=metadata.formulaKeys

@@ -32,6 +32,7 @@ import {
     saneRatio,
     propagateForest
 } from "./attribution.js"
+import {sourceIdentity} from "./utils/plotPointSync.js"
 
 const TABLE=Element.load(JSON.parse(
     readFileSync(new URL("../data/elements.json",import.meta.url),"utf8")))
@@ -1165,9 +1166,9 @@ if(inspectStart<0||inspectEnd<inspectStart){
     console.error("the re-inspection methods could not be located in AttributionNode")
     process.exit(1)
 }
-const InspectShell=new Function(`return class {
+const InspectShell=new Function("sourceIdentity",`return class {
     ${NAME.slice(inspectStart,inspectEnd)}
-}`)()
+}`)(sourceIdentity)
 const inspectMarriage=(choices,waveKey,pointIndex,proposals)=>
     InspectShell.prototype.inspectionMarriage.call(
         {inspectionChoices:new Map(choices)},waveKey,pointIndex,proposals)
