@@ -50,6 +50,7 @@ export const NODE_SOURCE_FILES=[
     "nodes/TrimmerNode.js",
     "nodes/FKMDNode.js",
     "nodes/AttributionNode.js",
+    "nodes/IsotopicMaskNode.js",
     "nodes/PeakPickingNode.js",
     "nodes/CalibrationNode.js",
     "nodes/FormulaCollectionNode.js",

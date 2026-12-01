@@ -9,6 +9,7 @@ import {
     BrukerBafNode,
     FKMDNode,
     FormulaCollectionNode,
+    IsotopicMaskNode,
     SankeyNode,
     HoughTransformNode,
     MassCalculatorNode,
@@ -108,6 +109,15 @@ export class MainFlowMenu extends Menu{
                         }
                         case "attribution": {
                             node = new AttributionNode(
+                                title,
+                                origin,
+                                origin.channel.get("mainFlow"),
+                                {x:180,y:10}
+                            )
+                            break
+                        }
+                        case "isotopicMask": {
+                            node = new IsotopicMaskNode(
                                 title,
                                 origin,
                                 origin.channel.get("mainFlow"),

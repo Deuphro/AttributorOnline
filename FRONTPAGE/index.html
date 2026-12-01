@@ -676,6 +676,7 @@ index(i, 1)          // Y of point i</pre>
                 <tr><td>Display</td><td><strong>F-KMD</strong></td><td>1 anchor — XY waves</td><td>1 — defect wave per input</td></tr>
                 <tr><td>Chemistry</td><td><strong>Formula collections</strong></td><td>1 — FormulaCollections</td><td>1 — the current collection</td></tr>
                 <tr><td>Chemistry</td><td><strong>Attribution</strong></td><td>2 — XY waves, then pattern collections</td><td>2 — attributions, network trees</td></tr>
+                <tr><td>Chemistry</td><td><strong>Isotopic mask</strong></td><td>1 — FormulaCollections (multiplexed)</td><td>1 — one masked collection per input</td></tr>
                 <tr><td>Chemistry</td><td><strong>Stoichiometric analysis</strong></td><td>2 — collections (multiplexed), then one optional collection</td><td>— (3D views and fits)</td></tr>
                 <tr><td>Tools</td><td><strong>Mass Calculator</strong></td><td>— (formula typed or clicked)</td><td>— (dialog only)</td></tr>
                 <tr><td>Tools</td><td><strong>Chat</strong></td><td>— (WebSocket)</td><td>—</td></tr>
@@ -2251,6 +2252,48 @@ Y' = X' − round(X')             mass defect, in [−0.5, +0.5]</pre>
             in a live <code>FormulaCollection</code>. An alternative <code>cribleHeap</code> strategy
             exists but is not used by default.
         </p>
+
+        <h4 data-node="isotopicMask" data-menu="Chemistry" data-keys="isotopic mask re-inspection funnel isotope isotopologue isotopic ratio delta ppm marriage proposal em gmm gaussian mixture cluster swap simulated satellite brute force recall filter formula collection reader">Isotopic mask <span class="badge">re-inspection</span> <span class="badge">funnel</span></h4>
+        <p>
+            This node takes one or more <strong>FormulaCollections</strong> already produced by an
+            Attribution node and re-reads each of them as an attribution: every point keeps its
+            <strong>proposals</strong> and its <strong>marriage</strong> (the formula chosen for it), and an
+            interactive <strong>isotopic funnel</strong> checks whether that marriage is isotopically coherent
+            with the surrounding peaks. It is a <em>reader</em>, not a sieve — nothing is re-enumerated, so it
+            is cheap to run and keeps the attribution's decisions visible.
+        </p>
+        <p>
+            The central view draws one funnel per collected collection. The right panel is the inspection
+            panel: it can display the funnel against <strong>intensity</strong>, <strong>mass</strong>,
+            <strong>atom count</strong>, <strong>|Δ&nbsp;ppm|</strong> or <strong>Δppm</strong>, with
+            <strong>δ</strong>, <strong>ratio</strong> or <strong>I&nbsp;ratio</strong> on Y, and an optional
+            <strong>EM healthy cloud</strong> with its <em>k</em>. The <strong>ppm window</strong> re-runs the
+            matching; element, isotopes and axes are display decisions. Each input listed in the left panel can
+            be excluded from the mask with its checkbox.
+        </p>
+
+        <table class="spec">
+            <tr>
+                <th style="width:180px">Item</th>
+                <th>Specification</th>
+            </tr>
+            <tr>
+                <td>Inputs</td>
+                <td>FormulaCollections (multiplexed) — typically Attribution output 0</td>
+            </tr>
+            <tr>
+                <td>Outputs</td>
+                <td>one FormulaCollection per accepted input, carrying the same points, proposals and marriages</td>
+            </tr>
+            <tr>
+                <td>Re-runs matching</td>
+                <td>ppm window only</td>
+            </tr>
+            <tr>
+                <td>Display only</td>
+                <td>element, light/heavy A, x-axis, y-axis, EM cloud and k</td>
+            </tr>
+        </table>
 
         <h4 data-node="network" data-menu="Chemistry" data-keys="measurement network forest graph minimum spanning tree kruskal union find links gaps references merge propagation root force directed overview stoichiometric difference weight curve cut suggestion reticles">Measurement network <span class="badge">minimum spanning forest</span> <span class="badge">second right panel</span></h4>
         <p>
