@@ -79,6 +79,9 @@ const defaultMenu={
             //one thing or the other depending on which cable arrived.
             "Attribution":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Attribution',type:'attribution'}}}))},
             "Isotopic mask":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Isotopic mask',type:'isotopicMask'}}}))},
+            //The future matching referee: multiplexed Formula Collections in, no
+            //output yet — it lists the sources and the marriage candidates.
+            "Matching center":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Matching center',type:'matchingCenter'}}}))},
             "Stoichiometric Analysis":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Stoichiometric Analysis',type:'stoichiometricAnalysis'}}}))}
         },
         "Flow":{

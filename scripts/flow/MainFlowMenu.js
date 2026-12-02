@@ -10,6 +10,7 @@ import {
     FKMDNode,
     FormulaCollectionNode,
     IsotopicMaskNode,
+    MatchingCenterNode,
     SankeyNode,
     HoughTransformNode,
     MassCalculatorNode,
@@ -119,6 +120,17 @@ export class MainFlowMenu extends Menu{
                         case "isotopicMask": {
                             node = new IsotopicMaskNode(
                                 title,
+                                origin,
+                                origin.channel.get("mainFlow"),
+                                {x:180,y:10}
+                            )
+                            break
+                        }
+                        case "matchingCenter": {
+                            node = new MatchingCenterNode(
+                                title,
+                                [[]],
+                                [],
                                 origin,
                                 origin.channel.get("mainFlow"),
                                 {x:180,y:10}
