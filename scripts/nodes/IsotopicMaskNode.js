@@ -459,6 +459,27 @@ export class IsotopicMaskNode extends NodeWithAccordion {
             .filter(Boolean)
         this.funnelControlsHost.replaceChildren()
         this.funnelControlsHost.appendChild(this.renderFunnelControls(list))
+        /* LA LISTE DES SWAPS EST ICI, dans le widget droit du nœud. Une entrée
+           par spectre: l'EM a déjà tourné pendant le dessin du graphe central,
+           donc `mask.__emOriginKeys` est posée. Plusieurs spectres ne doivent
+           pas mélanger leurs mariages: chacun a son titre et sa liste. */
+        const host=CE("div",{className:"im-em-swaps"},[])
+        stylize(host,{display:"flex",flexDirection:"column",gap:"8px"})
+        for(const row of list){
+            const block=CE("div",{},[])
+            stylize(block,{display:"flex",flexDirection:"column",gap:"3px"})
+            if(list.length>1){
+                const heading=CE("div",{},[row.title??`spectrum ${row.inputIndex+1}`])
+                stylize(heading,{fontSize:"0.72em",opacity:"0.6",
+                    borderTop:"1px solid rgba(255,255,255,0.10)",
+                    paddingTop:"4px"})
+                block.appendChild(heading)
+            }
+            const mask=this.funnelMaskFor(row.inputIndex)
+            block.appendChild(this.renderFunnelEmSwaps(row,mask))
+            host.appendChild(block)
+        }
+        this.funnelControlsHost.appendChild(host)
     }
 
     renderInputPanel(){

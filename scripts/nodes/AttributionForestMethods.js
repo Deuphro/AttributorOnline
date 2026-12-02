@@ -3031,9 +3031,15 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             ])
             stylize(histogramLabel,{fontSize:"0.7em",opacity:"0.55"})
             line.appendChild(histogramLabel)
+            const chartRow=CE("div",{className:"an-recap-charts"},[])
+            stylize(chartRow,{
+                display:"flex",gap:"10px",alignItems:"flex-end",
+                minWidth:"0",overflow:"hidden"
+            })
             const recapChart=this.drawForestRecapChart(row)
             this.recapChartByInput.set(row.inputIndex,recapChart)
-            line.appendChild(recapChart)
+            chartRow.append(recapChart,this.drawBruteShareChart(row))
+            line.appendChild(chartRow)
             const parts=[`${row.readings} reading(s)`]
             if(row.keptMatches!==null) parts.push(`up to ${row.keptMatches}/peak`)
             parts.push(`median ${row.median===null
@@ -3414,40 +3420,183 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             cluster.host.appendChild(clusterSpring)
             plotRow.append(funnelCard,cluster.host)
             card.append(title,plotRow)
-            /* LE GROUPE SIMULÉ PASSE AVANT CELUI DES SWAPS: il raconte ce que
-               le crible n'a PAS proposé, alors que les swaps ne déplacent que
-               des mariages entre formules déjà présentes. Lire le premier
-               éclaire le second. */
-            card.appendChild(this.renderFunnelSimulated(row,mask,cluster))
-            card.appendChild(this.renderFunnelSwaps(row,mask,cluster))
+            /* LA LISTE DES SWAPS VIT DANS LE PANNEAU DROIT DU NŒUD ISOTOPIC
+               MASK, pas sous le graphe: le centre montre la mesure (graphe +
+               spectres), la droite porte les gestes. `renderFunnelControlsPanel`
+               appelle `renderFunnelEmSwaps` quand la carte a été dessinée, donc
+               les clés EM sont déjà posées ici. */
             host.appendChild(card)
         }
         return host
     }
 
-    /* LE GROUPE DES SIMULATIONS — ce que le crible ne savait pas dire.
+    /* LA LISTE DES SWAPS — et elle n'existe que par l'EM.
 
-       Trois faits s'y font valoir, et ils peuvent concerner le même pic:
+       Le graphe a déjà ajusté le mélange dans le plan affiché et retenu la
+       composante la plus proche de l'origine: c'est le seul filtre qui dise
+       « ce marqueur est sain ». On ne propose donc plus de swaps hors de cette
+       composante, et on ne les applique plus dos à dos: trois familles, une
+       même porte.
 
-         - NEW ISOTOPOLOGUE: le satellite est lu par sa masse, aucune formule ne
-           revendique ce pic; le rapport ajoute une lecture qui n'existait pas;
-         - MARRIAGE CHALLENGED: le satellite tombe sur un pic déjà marié à une
-           autre formule, qui ne peut pas être son isotopologue. Il y a
-           compétition, mais pas bataille de delta entre deux formules;
-         - CHALLENGED MARRIAGE: la base qui explique le rapport est plus mal
-           placée en masse que le mariage courant. Elle prend pourtant le
-           mariage, parce que l'actuel ne permet aucune lecture isotopique.
+         - new satellite        : le satellite n'est proposé par aucune formule;
+         - existing isotopologue: deux formules déjà proposées se disputent le pic;
+         - mass challenger      : le mariage courant gagne en masse mais ne lit
+                                  aucun rapport isotopique, le challenger le lit.
 
-       On les groupe par permutation stoechiométrique (`C12:-1,C13:+1`), donc
-       tous les pics que le même échange d'atome explique se lisent ensemble. */
-    renderFunnelSimulated(row,mask,cluster){
-        const host=CE("div",{className:"an-funnel-simulated"},[])
-        stylize(host,{
-            display:"flex",flexDirection:"column",gap:"4px",minWidth:"0",
-            marginTop:"2px"
-        })
-        const creations=mask?.simulatedCreations??[]
-        const replacements=mask?.simulatedReplacements??[]
+       Les entrées se groupent par permutation (`C12:-1,C13:+1`): le même échange
+       d'atome explique souvent plusieurs pics, et c'est cette lecture-là qu'on
+       veut valider d'un geste. */
+    funnelFormatPermutation(text){
+        if(typeof text!=="string"||!text.trim()) return "no common permutation"
+        const superscript={"0":"⁰","1":"¹","2":"²","3":"³","4":"⁴",
+            "5":"⁵","6":"⁶","7":"⁷","8":"⁸","9":"⁹"}
+        return text.split(",").map(term=>{
+            const match=/^([A-Z][a-z]?)(\d*):([+-]?\d+)$/.exec(term.trim())
+            if(!match) return term.trim()
+            const [,symbol,label,delta]=match
+            const mass=(label||"").split("")
+                .map(digit=>superscript[digit]??digit).join("")
+            const value=Number(delta)
+            return `${symbol}${mass} ${value>0?"+":""}${value}`
+        }).join(" · ")
+    }
+
+    funnelSwapCategoryLabel(category){
+        if(category==="new-satellite") return "new satellite"
+        if(category==="existing-isotopologue") return "existing isotopologue"
+        return "mass challenger"
+    }
+
+    /* LE CODE COULEUR DE LA LISTE: un rond vert dit « le rapport est lu »; son
+       cerne bleu dit d'où vient la lecture — plein pour un isotopologue déjà
+       proposé, pointillé pour un satellite créé. Le diamant orange reprend la
+       forme des challengers du graphe: le meilleur delta, mais aucun rapport. */
+    funnelSwapCategoryBadge(category){
+        const box=CE("span",{},[])
+        stylize(box,{display:"inline-flex",alignItems:"center",
+            justifyContent:"center",width:"14px",height:"14px",
+            flex:"0 0 auto"})
+        box.title=this.funnelSwapCategoryLabel(category)
+        if(category==="mass-challenger"){
+            const diamond=CE("span",{},[])
+            stylize(diamond,{width:"8px",height:"8px",
+                background:"rgba(255,179,71,0.95)",
+                transform:"rotate(45deg)",borderRadius:"1px"})
+            box.appendChild(diamond)
+        }else{
+            const dot=CE("span",{},[])
+            stylize(dot,{
+                width:"9px",height:"9px",borderRadius:"50%",
+                background:"rgba(143,227,106,0.95)",boxSizing:"border-box",
+                border:category==="new-satellite"
+                    ?"1.5px dashed rgba(120,200,255,0.95)"
+                    :"1.5px solid rgba(120,200,255,0.95)"
+            })
+            box.appendChild(dot)
+        }
+        return box
+    }
+
+    /* TOUT CE QUE L'EM AUTORISE, SANS DOUBLON.
+
+       On lit les trois familles et on ne garde que les marqueurs de la
+       composante d'origine (`mask.__emOriginKeys`, posée par le graphe). La clé
+       d'un satellite est sa paire simulée (`lightPoint\u0000lightKey`); celle
+       d'un swap est le pic et la formule visée (`point\u0000toKey`). */
+    funnelEmSwapItems(mask){
+        const origin=mask?.__emOriginKeys
+        if(!origin||typeof origin.has!=="function"||!origin.size) return []
+        const items=[]
+        const seen=new Set()
+        const push=item=>{
+            if(seen.has(item.id)) return
+            seen.add(item.id)
+            items.push(item)
+        }
+        for(const creation of mask.simulatedCreations??[]){
+            if(!creation.create) continue
+            const pairKey=`${creation.lightPoint}\u0000${creation.lightKey}`
+            if(!origin.has(pairKey)) continue
+            push({
+                id:`satellite|${creation.index}|${creation.satelliteSignature}`
+                    +`|${creation.lightPoint}|${creation.lightKey}`,
+                category:"new-satellite",
+                point:creation.index,
+                fromKey:creation.challengerKey??null,
+                toKey:creation.satelliteFormula?.key??null,
+                formula:creation.satelliteFormula??null,
+                signature:creation.signature,
+                groupKey:creation.groupKey,
+                delta:creation.delta,
+                mz:creation.heavyMz,
+                intensity:creation.heavyIntensity,
+                errorPpm:creation.heavySignedPpm
+            })
+        }
+        const pushSwap=(swap,category)=>{
+            if(typeof swap.toKey!=="string") return
+            if(!origin.has(`${swap.index}\u0000${swap.toKey}`)) return
+            push({
+                id:`${category}|${swap.index}|${swap.toKey}`
+                    +`|${swap.fromKey??""}`,
+                category,
+                point:swap.index,
+                fromKey:swap.fromKey??null,
+                toKey:swap.toKey,
+                formula:null,
+                signature:swap.signature,
+                groupKey:swap.groupKey,
+                delta:swap.toDelta,
+                fromDelta:swap.fromDelta,
+                gain:swap.gain
+            })
+        }
+        for(const swap of mask.swaps??[]) pushSwap(swap,"existing-isotopologue")
+        for(const swap of mask.simulatedReplacements??[])
+            pushSwap(swap,"mass-challenger")
+        return items
+    }
+
+    /* LE GROUPE EST LA PERMUTATION, pas la famille: un même échange d'atome
+       peut à la fois créer un satellite et déplacer un mariage existant. */
+    funnelEmSwapGroups(items){
+        const map=new Map()
+        for(const item of items){
+            const key=item.groupKey||""
+            let group=map.get(key)
+            if(!group){
+                group={key:key||null,signature:null,items:[]}
+                map.set(key,group)
+            }
+            if(group.signature==null&&item.signature!=null)
+                group.signature=item.signature
+            group.items.push(item)
+        }
+        return [...map.values()].sort((a,b)=>
+            b.items.length-a.items.length
+            ||String(a.key??"").localeCompare(String(b.key??"")))
+    }
+
+    /* LA LISTE EST CELLE DES PERMUTATIONS, pas des pics: un groupe porte son
+       en-tête (signature, catégories, compteur) et ses entrées défilent dans
+       une fenêtre à hauteur bornée. On garde ainsi la lecture par permutation
+       même quand le spectre porte des centaines de pics, sans peindre une
+       ligne par pic. */
+    renderFunnelEmSwaps(row,mask){
+        const host=CE("div",{className:"an-funnel-em-swaps"},[])
+        stylize(host,{display:"flex",flexDirection:"column",gap:"5px",
+            minWidth:"0",marginTop:"2px"})
+        if(!mask||mask.available===false) return host
+        const items=this.funnelEmSwapItems(mask)
+        if(!this.funnelEm){
+            const note=CE("div",{},[
+                "Swaps are validated by the EM cluster only — turn EM on to "
+                +"review them."
+            ])
+            stylize(note,{fontSize:"0.78em",opacity:"0.6",lineHeight:"1.4"})
+            host.appendChild(note)
+            return host
+        }
         const wave=(()=>{
             try{ return this.collectInputWaves?.().waves?.[row.inputIndex]??null }
             catch{ return null }
@@ -3458,91 +3607,76 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
         const hasUndo=typeof this.hasEmClusterUndo==="function"
             ?this.hasEmClusterUndo(waveKey)
             :!!this.emClusterUndo?.has?.(waveKey)
-        if(!creations.length&&!replacements.length&&!hasUndo) return host
+        const applicable=item=>item.category!=="new-satellite"||!!item.formula
 
-        /* L'EM DIT QUELS SATELLITES SIMULÉS SONT DANS LE NUAGE SAIN. On range
-           ceux-là en tête et on les marque d'un badge vert: le vert ne sert
-           qu'à ça, il ne colore jamais un compteur qui mélange les familles. */
-        const emOrigin=mask?.__emOriginSimKeys??null
-        const creationKey=creation=>`${creation.lightPoint}\u0000${creation.lightKey}`
-        const swapKey=swap=>`${swap.index}\u0000${swap.toKey}`
-        const creationInEm=creation=>!!emOrigin?.has(creationKey(creation))
-        const swapInEm=swap=>!!emOrigin?.has(swapKey(swap))
-        const newCount=creations.filter(creation=>
-            creation.create&&!creation.challenge&&!creation.replace).length
-        const challengedCount=creations.filter(creation=>
-            creation.challenge||creation.replace).length
-        const emCount=creations.filter(creationInEm).length
-        const emReplacements=replacements.filter(swapInEm)
-        const emBadge=()=>{
-            const badge=CE("span",{},["EM"])
-            badge.title="This simulated satellite lies in the EM component "
-                +"nearest the origin"
-            stylize(badge,{
-                fontSize:"0.82em",lineHeight:"1.4",padding:"0 4px",
-                borderRadius:"3px",fontWeight:"bold",
-                color:"rgba(22,42,16,0.95)",
-                background:"rgba(143,227,106,0.92)"
-            })
-            return badge
-        }
-
-        if(creations.length||replacements.length){
-            const header=CE("div",{},[
-                `Simulated satellites — ${newCount} new isotopologue(s) · `
-                +`${challengedCount} marriage challenged`
-            ])
-            stylize(header,{fontSize:"0.92em",fontWeight:"bold",opacity:"0.92",
-                display:"flex",gap:"6px",alignItems:"center",flexWrap:"wrap"})
-            if(emCount){
-                const emItem=CE("span",{},[])
-                stylize(emItem,{display:"inline-flex",gap:"4px",
-                    alignItems:"center",color:"rgba(143,227,106,0.95)"})
-                emItem.append(emBadge(),CE("span",{},[
-                    `${emCount} in the cluster`
-                ]))
-                header.appendChild(emItem)
-            }
-            host.appendChild(header)
+        if(!items.length){
             const note=CE("div",{},[
-                "A new isotopologue adds a satellite no formula claimed; a "
-                +"challenged marriage competes with a formula already in place. "
-                +"Satellites carrying the green EM badge are listed first."
+                mask?.__emOriginKeys?.size
+                    ?"No swap inside the EM component nearest the origin."
+                    :"EM: waiting for the fit, or no healthy cluster to read."
             ])
-            stylize(note,{fontSize:"0.82em",opacity:"0.75",lineHeight:"1.4"})
+            stylize(note,{fontSize:"0.78em",opacity:"0.6",lineHeight:"1.4"})
             host.appendChild(note)
+            if(hasUndo){
+                const revert=CE("button",{type:"button"},["revert EM marriages"])
+                stylize(revert,{fontSize:"0.84em",padding:"1px 6px",
+                    cursor:"pointer",alignSelf:"flex-start"})
+                revert.addEventListener("click",()=>
+                    this.revertEmClusterMarriages?.(waveKey))
+                host.appendChild(revert)
+            }
+            return host
         }
 
-        /* VALIDER LE CLUSTER EM, puis pouvoir l'annuler. Le bouton ne vise que
-           les satellites badgés: les autres familles ont leurs propres gestes. */
-        const actionRow=CE("div",{},[])
-        stylize(actionRow,{display:"flex",gap:"6px",alignItems:"center",
-            flexWrap:"wrap"})
-        if(emCount||emReplacements.length){
-            const validate=CE("button",{type:"button"},["validate EM marriages"])
-            validate.title="Marry the EM-cluster formulas: add new "
-                +"isotopologues and replace in-place formulas by their challenger"
-            stylize(validate,{fontSize:"0.86em",padding:"1px 6px",
-                cursor:"pointer"})
-            validate.addEventListener("click",()=>{
-                if(typeof this.applyEmClusterMarriages!=="function") return
-                this.applyEmClusterMarriages({
-                    waveIndex:row.inputIndex,
-                    waveKey,
-                    additions:creations.filter(creationInEm).map(creation=>({
-                        point:creation.index,
-                        formula:creation.satelliteFormula,
-                        mz:creation.heavyMz,
-                        intensity:creation.heavyIntensity,
-                        errorPpm:creation.heavySignedPpm
-                    })),
-                    marriages:emReplacements.map(swap=>({
-                        point:swap.index,key:swap.toKey
-                    }))
-                })
+        const applyItems=list=>{
+            const additions=[]
+            const marriages=[]
+            for(const item of list){
+                if(!applicable(item)) continue
+                if(item.category==="new-satellite"){
+                    additions.push({
+                        point:item.point,formula:item.formula,
+                        mz:item.mz,intensity:item.intensity,
+                        errorPpm:item.errorPpm
+                    })
+                }else if(typeof item.toKey==="string"){
+                    marriages.push({point:item.point,key:item.toKey})
+                }
+            }
+            if(!additions.length&&!marriages.length) return
+            this.applyEmClusterMarriages?.({
+                waveIndex:row.inputIndex,waveKey,additions,marriages
             })
-            actionRow.appendChild(validate)
         }
+
+        const groups=this.funnelEmSwapGroups(items)
+        const selected=new Set()
+        const selectable=items.filter(applicable)
+
+        const header=CE("div",{},[])
+        stylize(header,{display:"flex",gap:"8px",alignItems:"center",
+            flexWrap:"wrap",fontSize:"0.9em"})
+        const heading=CE("span",{},[
+            `EM-validated swaps — ${items.length} in `
+            +`${groups.length} permutation(s)`
+        ])
+        stylize(heading,{fontWeight:"bold",opacity:"0.92"})
+        header.appendChild(heading)
+
+        const selectAll=CE("input",{type:"checkbox"},[])
+        selectAll.title="Select every applicable swap in the EM component"
+        const selectAllLabel=CE("label",{},[])
+        stylize(selectAllLabel,{display:"inline-flex",alignItems:"center",
+            gap:"4px",cursor:"pointer",opacity:"0.85"})
+        selectAllLabel.append(selectAll,CE("span",{},["select all"]))
+        header.appendChild(selectAllLabel)
+
+        const applySelected=CE("button",{type:"button"},["swap selected (0)"])
+        stylize(applySelected,{fontSize:"0.86em",padding:"1px 6px",
+            cursor:"pointer"})
+        applySelected.disabled=true
+        header.appendChild(applySelected)
+
         if(hasUndo){
             const revert=CE("button",{type:"button"},["revert"])
             revert.title="Undo the EM marriage validation for this spectrum"
@@ -3550,217 +3684,131 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
                 cursor:"pointer"})
             revert.addEventListener("click",()=>
                 this.revertEmClusterMarriages?.(waveKey))
-            actionRow.appendChild(revert)
+            header.appendChild(revert)
         }
-        if(actionRow.childElementCount) host.appendChild(actionRow)
+        host.appendChild(header)
 
-        /* MÊMES GESTES QUE POUR LES SWAPS PROPOSÉS. Un remplacement simulé
-           reste un remplacement: on doit pouvoir l'appliquer seul ou par
-           groupe, et voir les spectres de la paire. Sans ça, séparer les deux
-           familles (ce qui est juste) faisait disparaître les boutons de la
-           seconde. */
-        const preview=on=>this.recapChartByInput?.get(row.inputIndex)?.showPreview?.(on)
-        const applyMany=list=>{
-            preview(false)
-            this.applyInspectionChoices?.(list.map(swap=>({
-                key:`${waveKey}#${swap.index}`,marriage:swap.toKey
-            })))
-        }
-        const addActionButtons=(line,swaps)=>{
-            if(!swaps?.length) return
-            const applyButton=CE("button",{type:"button"},["apply group"])
-            stylize(applyButton,{fontSize:"0.9em",padding:"0 5px",cursor:"pointer"})
-            applyButton.addEventListener("click",()=>applyMany(swaps))
-            applyButton.addEventListener("mouseenter",()=>preview(true))
-            applyButton.addEventListener("mouseleave",()=>preview(false))
-            const spectraButton=CE("button",{type:"button"},["show pair spectra"])
-            stylize(spectraButton,{
-                fontSize:"0.9em",padding:"0 5px",cursor:"pointer"
-            })
-            spectraButton.addEventListener("click",()=>
-                cluster?.showPairSpectra?.(swaps))
-            line.append(applyButton,spectraButton)
-        }
-        const addGroupList=(groups,fieldText,itemsOf,inEm)=>{
-            if(!groups.length) return
-            const countEm=group=>itemsOf?itemsOf(group).filter(inEm).length:0
-            const ordered=[...groups].sort((a,b)=>
-                countEm(b)-countEm(a)||b.count-a.count||(a.key<b.key?-1:1))
-            const list=CE("div",{},[])
-            stylize(list,{display:"flex",flexDirection:"column",gap:"2px",
-                fontSize:"0.86em"})
-            for(const group of ordered){
-                const em=countEm(group)>0
-                const line=CE("div",{},[])
-                stylize(line,{display:"flex",gap:"6px",alignItems:"center",
-                    flexWrap:"wrap"})
-                const label=CE("span",{},[
-                    `${group.count}× ${group.signature||"(same composition)"}`
-                    +(fieldText?` · ${fieldText(group)}`:"")
-                ])
-                stylize(label,{opacity:"0.82"})
-                line.appendChild(label)
-                if(em) line.appendChild(emBadge())
-                addActionButtons(line,group.swaps)
-                list.appendChild(line)
+        const groupHooks=[]
+        const sync=()=>{
+            applySelected.textContent=`swap selected (${selected.size})`
+            applySelected.disabled=!selected.size
+            const total=selectable.length
+            selectAll.checked=total>0&&selected.size===total
+            selectAll.indeterminate=selected.size>0&&selected.size<total
+            for(const {check,list:groupList} of groupHooks){
+                const picked=groupList.filter(item=>
+                    selected.has(item.id)).length
+                check.checked=picked>0&&picked===groupList.length
+                check.indeterminate=picked>0&&picked<groupList.length
             }
-            host.appendChild(list)
         }
-        addGroupList(mask?.simulatedCreationGroups??[],
-            group=>{
-                const fresh=(group.entries??[]).filter(creation=>
-                    creation.create&&!creation.challenge&&!creation.replace).length
-                return `${fresh} new isotopologue(s)`
-                    +(group.challenged?` · ${group.challenged} marriage challenged`:"")
-            },
-            group=>group.entries??[],creationInEm)
-        addGroupList(mask?.simulatedReplacementGroups??[],
-            group=>{
-                const gain=group.swaps.reduce((sum,swap)=>
-                    sum+(Number.isFinite(swap.gain)?swap.gain:0),0)
-                return `${group.count} marriage challenged`
-                    +(Number.isFinite(gain)?` · ${(gain*100).toFixed(2)} % δ gained`:"")
-            },
-            group=>group.swaps??[],swapInEm)
-
-        /* LA LISTE DES CRÉATIONS, POUR VOIR QUEL PIC GAGNE UNE LECTURE. Elle
-           reste courte: un pic par satellite simulé, et rien de plus. Les
-           satellites du cluster EM montent en tête, puis ceux qui challengent
-           un mariage en place. */
-        const list=CE("div",{},[])
-        stylize(list,{
-            display:"flex",flexDirection:"column",gap:"2px",fontSize:"0.86em",
-            maxHeight:"18vh",overflowY:"auto"
-        })
-        const orderedCreations=[...creations].sort((a,b)=>
-            (creationInEm(b)?1:0)-(creationInEm(a)?1:0)
-            ||(Number(b.challenge||b.replace)-Number(a.challenge||a.replace))
-            ||a.index-b.index)
-        for(const creation of orderedCreations){
-            const em=creationInEm(creation)
-            const line=CE("div",{},[])
-            stylize(line,{display:"flex",gap:"6px",alignItems:"center",
-                flexWrap:"wrap"})
-            const tags=[]
-            if(creation.create&&!creation.challenge&&!creation.replace)
-                tags.push("new isotopologue")
-            if(creation.challenge)
-                tags.push(`marriage challenged`
-                    +(creation.challengerKey?` (${creation.challengerKey})`:""))
-            else if(creation.replace) tags.push("marriage challenged")
-            const label=CE("span",{},[
-                `peak ${creation.index} · ${creation.lightKey} → `
-                +`${creation.satelliteSignature??creation.signature}`
-                +` · δ ${(creation.delta*100).toFixed(2)} %`
-                +` · ${tags.join(" + ")||"no change"}`
-            ])
-            stylize(label,{opacity:"0.82",overflow:"hidden"})
-            line.appendChild(label)
-            if(em) line.appendChild(emBadge())
-            list.appendChild(line)
-        }
-        if(creations.length) host.appendChild(list)
-        return host
-    }
-
-    renderFunnelSwaps(row,mask,cluster){
-        const host=CE("div",{className:"an-funnel-swaps"},[])
-        stylize(host,{
-            display:"flex",flexDirection:"column",gap:"4px",minWidth:"0",
-            marginTop:"2px"
-        })
-        const swaps=mask?.swaps??[]
-        if(!swaps.length) return host
-        const preview=on=>this.recapChartByInput?.get(row.inputIndex)?.showPreview?.(on)
-        const wave=(()=>{
-            try{ return this.collectInputWaves?.().waves?.[row.inputIndex]??null }
-            catch{ return null }
-        })()
-        const waveKey=typeof this.inspectionWaveKey==="function"
-            ?this.inspectionWaveKey(wave,row.inputIndex)
-            :`index:${row.inputIndex}`
-        const applyOne=swap=>{
-            preview(false)
-            this.applyInspectionChoice?.(`${waveKey}#${swap.index}`,swap.toKey)
-        }
-        const applyMany=list=>{
-            preview(false)
-            this.applyInspectionChoices?.(list.map(swap=>({
-                key:`${waveKey}#${swap.index}`,marriage:swap.toKey
-            })))
-        }
-
-        const header=CE("div",{},[
-            `Swap to a better δ — ${swaps.length} peak(s) in ${mask.swapGroups?.length??0} permutation group(s)`
-        ])
-        stylize(header,{fontSize:"0.92em",fontWeight:"bold",opacity:"0.92"})
-        const applyAll=CE("button",{type:"button"},["apply all"])
-        stylize(applyAll,{fontSize:"0.82em",padding:"1px 6px",cursor:"pointer"})
-        applyAll.addEventListener("click",()=>applyMany(swaps))
-        applyAll.addEventListener("mouseenter",()=>preview(true))
-        applyAll.addEventListener("mouseleave",()=>preview(false))
-        const headRow=CE("div",{},[])
-        stylize(headRow,{display:"flex",gap:"6px",alignItems:"center",flexWrap:"wrap"})
-        headRow.append(header,applyAll)
-        host.appendChild(headRow)
-        if(row.previewAvailable&&row.previewChanged>0
-            &&row.median!==null&&row.previewMedian!==null){
-            const note=CE("div",{},[
-                `all swaps: median ${this.formatPPM(row.median)} → `
-                +`${this.formatPPM(row.previewMedian)} ppm on ${row.previewChanged} peak(s)`
-            ])
-            stylize(note,{fontSize:"0.82em",opacity:"0.75"})
-            host.appendChild(note)
-        }
-
-        if(mask.swapGroups?.length){
-            const groups=CE("div",{},[])
-            stylize(groups,{display:"flex",flexDirection:"column",gap:"2px",fontSize:"0.86em"})
-            for(const group of mask.swapGroups){
-                const line=CE("div",{},[])
-                stylize(line,{display:"flex",gap:"6px",alignItems:"center",flexWrap:"wrap"})
-                const label=CE("span",{},[`${group.count}× ${group.signature||"(same composition)"}`])
-                stylize(label,{opacity:"0.8"})
-                const button=CE("button",{type:"button"},["apply group"])
-                stylize(button,{fontSize:"0.9em",padding:"0 5px",cursor:"pointer"})
-                button.addEventListener("click",()=>applyMany(group.swaps))
-                button.addEventListener("mouseenter",()=>preview(true))
-                button.addEventListener("mouseleave",()=>preview(false))
-                const spectraButton=CE("button",{type:"button"},["show pair spectra"])
-                stylize(spectraButton,{
-                    fontSize:"0.9em",padding:"0 5px",cursor:"pointer"
-                })
-                spectraButton.addEventListener("click",()=>
-                    cluster?.showPairSpectra?.(group.swaps))
-                line.append(label,button,spectraButton)
-                groups.appendChild(line)
+        selectAll.addEventListener("change",()=>{
+            selected.clear()
+            if(selectAll.checked)
+                for(const item of selectable) selected.add(item.id)
+            sync()
+            for(const box of host.querySelectorAll?.("input[data-swap-id]")??[]){
+                box.checked=selected.has(box.dataset.swapId)
             }
-            host.appendChild(groups)
-        }
-
-        const list=CE("div",{},[])
-        stylize(list,{
-            display:"flex",flexDirection:"column",gap:"2px",fontSize:"0.86em",
-            maxHeight:"18vh",overflowY:"auto"
         })
-        for(const swap of swaps){
-            const line=CE("div",{},[])
-            stylize(line,{display:"flex",gap:"6px",alignItems:"center",flexWrap:"wrap"})
-            const from=swap.fromDelta===null?"no δ":`δ ${(swap.fromDelta*100).toFixed(2)} %`
-            const to=`δ ${(swap.toDelta*100).toFixed(2)} %`
-            const label=CE("span",{},[
-                `peak ${swap.index} · ${swap.fromKey} (${from}) → ${swap.toKey} (${to})`
-            ])
-            stylize(label,{opacity:"0.82",overflow:"hidden"})
-            const button=CE("button",{type:"button"},["swap"])
-            stylize(button,{fontSize:"0.9em",padding:"0 5px",cursor:"pointer"})
-            button.addEventListener("click",()=>applyOne(swap))
-            button.addEventListener("mouseenter",()=>preview(true))
-            button.addEventListener("mouseleave",()=>preview(false))
-            line.append(label,button)
-            list.appendChild(line)
-        }
+        applySelected.addEventListener("click",()=>
+            applyItems(items.filter(item=>selected.has(item.id))))
+
+        const list=CE("div",{className:"an-funnel-em-swap-list"},[])
+        stylize(list,{display:"flex",flexDirection:"column",gap:"4px",
+            maxHeight:"32vh",overflowY:"auto",paddingRight:"2px"})
         host.appendChild(list)
+
+        const categoryRank={"new-satellite":0,"existing-isotopologue":1,
+            "mass-challenger":2}
+        for(const group of groups){
+            const groupItems=group.items
+            const groupSelectable=groupItems.filter(applicable)
+            const groupBox=CE("div",{className:"an-funnel-swap-group"},[])
+            stylize(groupBox,{display:"flex",flexDirection:"column",gap:"2px",
+                border:"1px solid rgba(255,255,255,0.10)",borderRadius:"4px",
+                padding:"3px 5px",background:"rgba(255,255,255,0.02)"})
+
+            const head=CE("div",{},[])
+            stylize(head,{display:"flex",gap:"6px",alignItems:"center",
+                flexWrap:"wrap",fontSize:"0.86em"})
+            const groupCheck=CE("input",{type:"checkbox"},[])
+            groupCheck.title="Select this whole permutation"
+            if(!groupSelectable.length) groupCheck.disabled=true
+            const signature=CE("span",{},[
+                this.funnelFormatPermutation(group.signature??group.key)
+            ])
+            stylize(signature,{fontWeight:"bold",opacity:"0.9"})
+            const counts=CE("span",{},[`${groupItems.length} peak(s)`])
+            stylize(counts,{opacity:"0.6"})
+            const badges=CE("span",{},[])
+            stylize(badges,{display:"inline-flex",gap:"3px",alignItems:"center"})
+            const categories=[...new Set(groupItems.map(item=>item.category))]
+                .sort((a,b)=>categoryRank[a]-categoryRank[b])
+            for(const category of categories) badges.appendChild(
+                this.funnelSwapCategoryBadge(category))
+            const swapGroup=CE("button",{type:"button"},[
+                `swap group (${groupSelectable.length})`
+            ])
+            stylize(swapGroup,{fontSize:"0.84em",padding:"0 5px",
+                cursor:groupSelectable.length?"pointer":"default"})
+            swapGroup.disabled=!groupSelectable.length
+            swapGroup.addEventListener("click",()=>applyItems(groupItems))
+            head.append(groupCheck,badges,signature,counts,swapGroup)
+            groupBox.appendChild(head)
+
+            groupHooks.push({check:groupCheck,list:groupSelectable})
+            groupCheck.addEventListener("change",()=>{
+                for(const item of groupSelectable){
+                    if(groupCheck.checked) selected.add(item.id)
+                    else selected.delete(item.id)
+                }
+                sync()
+                for(const box of groupBox.querySelectorAll?.(
+                    "input[data-swap-id]")??[]){
+                    box.checked=selected.has(box.dataset.swapId)
+                }
+            })
+
+            const detail=CE("div",{},[])
+            stylize(detail,{display:"flex",flexDirection:"column",gap:"1px",
+                marginLeft:"18px",maxHeight:"14vh",overflowY:"auto"})
+            for(const item of groupItems){
+                const rowBox=CE("label",{},[])
+                stylize(rowBox,{display:"flex",gap:"5px",alignItems:"center",
+                    fontSize:"0.82em",opacity:applicable(item)?0.88:0.5,
+                    cursor:applicable(item)?"pointer":"default"})
+                const box=CE("input",{type:"checkbox"},[])
+                box.dataset.swapId=item.id
+                if(!applicable(item)) box.disabled=true
+                box.addEventListener("change",()=>{
+                    if(box.checked) selected.add(item.id)
+                    else selected.delete(item.id)
+                    sync()
+                })
+                rowBox.appendChild(box)
+                rowBox.appendChild(this.funnelSwapCategoryBadge(item.category))
+                const where=CE("span",{},[`peak ${item.point} · `])
+                stylize(where,{opacity:"0.65"})
+                rowBox.appendChild(where)
+                const move=CE("span",{},[
+                    `${item.fromKey??"—"} → ${item.toKey??"(new satellite)"}`
+                ])
+                stylize(move,{fontFamily:"monospace"})
+                rowBox.appendChild(move)
+                if(Number.isFinite(item.delta)){
+                    const delta=CE("span",{},[
+                        ` δ ${(item.delta*100).toFixed(2)} %`
+                    ])
+                    stylize(delta,{opacity:"0.6"})
+                    rowBox.appendChild(delta)
+                }
+                detail.appendChild(rowBox)
+            }
+            groupBox.appendChild(detail)
+            list.appendChild(groupBox)
+        }
+        sync()
         return host
     }
 
@@ -4799,6 +4847,34 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
                     })
                 }
             }
+            /* QUELS MARQUEURS TOMBENT DANS LE CLUSTER SAIN. On garde l'identité
+               de TOUS les marqueurs de la composante d'origine, pas seulement
+               des paires simulées: un swap entre deux formules déjà proposées
+               doit aussi pouvoir être reconnu par la liste, et les segments du
+               graphe ne doivent tracer que ceux-là. La clé est celle des swaps
+               (`point\u0000key`); pour un marqueur simulé (point nul), on
+               retombe sur la paire (`lightPoint\u0000lightKey`) que la
+               simulation a lue. Le calcul est fait AVANT les segments. */
+            if(emFit){
+                const originKeys=new Set()
+                const originSimKeys=new Set()
+                for(const marker of plotted){
+                    if(marker.emLabel!==emFit.originComponent) continue
+                    const pairKey=marker.point!==null&&marker.point!==undefined
+                        ?`${marker.point}\u0000${marker.key}`
+                        :(marker.ratio&&typeof marker.ratio==="object"
+                            ?`${marker.ratio.lightPoint}\u0000${marker.ratio.lightKey}`
+                            :null)
+                    if(!pairKey) continue
+                    originKeys.add(pairKey)
+                    if(marker.simulatedPair) originSimKeys.add(pairKey)
+                }
+                mask.__emOriginKeys=originKeys
+                mask.__emOriginSimKeys=originSimKeys
+            }else{
+                mask.__emOriginKeys=null
+                mask.__emOriginSimKeys=null
+            }
             const origin=emFit?emFit.originComponent:-1
             const isOrigin=marker=>!!emFit&&marker.emLabel===origin
             /* UNE CATÉGORIE SE SCINDE EN DEUX QUAND L'EM EST ACTIF: le nuage
@@ -4843,9 +4919,14 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
                 if(marker.point===null||marker.point===undefined) continue
                 markerAt.set(`${marker.point}\u0000${marker.key}`,marker)
             }
+            /* LE SEGMENT N'A DE SENS QUE SI L'EM LE VALIDE. Le mariage ne se
+               déplace plus hors du cluster sain: tracer tous les swaps ferait
+               croire à des propositions que la liste refuse. */
             const swapX=[]
             const swapY=[]
+            const originKeys=mask.__emOriginKeys
             for(const swap of mask.swaps??[]){
+                if(!originKeys?.has?.(`${swap.index}\u0000${swap.toKey}`)) continue
                 const from=markerAt.get(`${swap.index}\u0000${swap.fromKey}`)
                 const to=markerAt.get(`${swap.index}\u0000${swap.toKey}`)
                 if(!from||!to) continue
@@ -4947,26 +5028,6 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
                 }
             }else{
                 emState=null
-            }
-            /* QUELS SATELLITES SIMULÉS TOMBENT DANS LE CLUSTER SAIN. On garde
-               l'identité de leur paire (base) pour que la liste des simulations
-               puisse les reconnaître sans refaire l'ajustement: la clé est la
-               même que celle des swaps (`point\u0000key`). */
-            if(emFit){
-                const originSimKeys=new Set()
-                for(const marker of plotted){
-                    if(!marker.simulatedPair) continue
-                    if(marker.emLabel!==emFit.originComponent) continue
-                    const pairKey=marker.point!==null&&marker.point!==undefined
-                        ?`${marker.point}\u0000${marker.key}`
-                        :(marker.ratio&&typeof marker.ratio==="object"
-                            ?`${marker.ratio.lightPoint}\u0000${marker.ratio.lightKey}`
-                            :null)
-                    if(pairKey) originSimKeys.add(pairKey)
-                }
-                mask.__emOriginSimKeys=originSimKeys
-            }else{
-                mask.__emOriginSimKeys=null
             }
             showDefault()
             plot.setTraces(traces)
@@ -5218,23 +5279,49 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             .attr("width",width)
             .attr("height",HEIGHT)
             .attr("viewBox",`0 0 ${width} ${HEIGHT}`)
-            .attr("preserveAspectRatio","none")
+            /* PAS DE `preserveAspectRatio="none"`: il étirait le dessin dès que
+               la largeur disponible différait du `viewBox`, et un histogramme
+               étiré donne des barres de largeurs inégales. `meet` garde les
+               proportions. */
+            .attr("preserveAspectRatio","xMinYMid meet")
             .style("display","block")
+            .style("shape-rendering","geometricPrecision")
 
-        /* LES BARRES D'ABORD, ET DERRIÈRE: la courbe passe dessus. */
-        svg.append("g").selectAll("rect").data(row.counts).join("rect")
-            .attr("x",(count,index)=>x(row.domain*index/bins))
-            .attr("width",Math.max(1,innerW/bins-1))
-            .attr("y",count=>yPeak(count))
-            .attr("height",count=>PAD.top+innerH-yPeak(count))
+        /* LES BARRES D'ABORD, ET DERRIÈRE: la courbe passe dessus.
+
+           UNE BARRE EST UN CHEMIN À COINS ARRONDIS EN HAUT, pas un `rect`
+           `crispEdges`: le rendu net forçait des coordonnées fractionnaires à
+           se coller au pixel, ce qui donnait des largeurs irrégulières et un
+           aspect « pixelisé ». Le chemin est antialiasé et garde la même largeur
+           pour toutes les tranches. */
+        const baseline=PAD.top+innerH
+        const binWidth=innerW/bins
+        const barGap=Math.min(2.5,binWidth*0.22)
+        const roundedTopBar=(x0,barWidth,top)=>{
+            const height=Math.max(1,baseline-top)
+            const radius=height>3?Math.min(2.5,barWidth/2,height-1):0
+            if(radius<=0){
+                return `M${x0},${baseline} L${x0},${top} `
+                    +`L${x0+barWidth},${top} L${x0+barWidth},${baseline} Z`
+            }
+            return `M${x0},${baseline} `
+                +`L${x0},${top+radius} `
+                +`Q${x0},${top} ${x0+radius},${top} `
+                +`L${x0+barWidth-radius},${top} `
+                +`Q${x0+barWidth},${top} ${x0+barWidth},${top+radius} `
+                +`L${x0+barWidth},${baseline} Z`
+        }
+        svg.append("g").selectAll("path").data(row.counts).join("path")
+            .attr("d",(count,index)=>
+                roundedTopBar(PAD.left+index*binWidth+barGap/2,
+                    Math.max(0.6,binWidth-barGap),yPeak(count)))
             /* ZÉRO COMPRIS ET IL SE VOIT: une tranche vide garde une hauteur
                d'un pixel, sinon elle se lit comme une absence de donnée alors
                que c'est une mesure nulle — et « rien ici » et « zéro ici » ne
                se ressemblent pas. */
             .attr("fill",(count,index)=>count>0
                 ?this.constructor.forestErrorColor((index+0.5)/bins)
-                :"rgba(127,140,155,0.30)")
-            .attr("shape-rendering","crispEdges")
+                :"rgba(127,140,155,0.28)")
             .append("title")
             .text((count,index)=>{
                 const low=row.domain*index/bins
@@ -5303,8 +5390,8 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             svg.append("text")
                 .attr("x",Math.min(wx+3,PAD.left+innerW-1))
                 .attr("y",PAD.top-1)
-                .attr("fill","rgba(255,255,255,0.75)")
-                .attr("font-size",8)
+                .attr("fill","rgba(255,255,255,0.8)")
+                .attr("font-size",8.5)
                 .attr("text-anchor",wx>PAD.left+innerW*0.7?"end":"start")
                 .text(`${this.formatPPM(row.window)} ppm`)
         }
@@ -5316,8 +5403,8 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
                 .tickSize(3)
                 .tickFormat(value=>`${this.formatPPM(value)}`))
             .call(group=>group.selectAll("text")
-                .attr("fill","rgba(255,255,255,0.6)")
-                .attr("font-size",8))
+                .attr("fill","rgba(255,255,255,0.65)")
+                .attr("font-size",8.5))
             .call(group=>group.selectAll("line,path")
                 .attr("stroke","rgba(255,255,255,0.35)"))
             .call(group=>group.select(".domain").attr("stroke","rgba(255,255,255,0.35)"))
@@ -5329,8 +5416,8 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             .call(d3.axisRight(yShare).tickValues([0,0.5,1]).tickSize(0)
                 .tickFormat(value=>`${Math.round(value*100)}%`))
         shareAxis.selectAll("text")
-            .attr("fill","rgba(255,255,255,0.6)")
-            .attr("font-size",8)
+            .attr("fill","rgba(255,255,255,0.65)")
+            .attr("font-size",8.5)
             .attr("dx",2)
         shareAxis.select(".domain").remove()
 
@@ -5352,6 +5439,69 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
            fenêtre, que la courbe ne montre qu'à l'œil. */
         host.showPreview=on=>previewLayer?.style("opacity",on?0.95:0)
         host.hasPreview=!!previewLayer
+        return host
+    }
+
+    /* LA PART ATTRIBUÉE, À CÔTÉ DE L'HISTOGRAMME.
+
+       L'histogramme dit COMBIEN l'erreur est faible; il ne dit pas SUR COMBIEN
+       de pics elle porte. Un anneau de couverture répond en un coup d'œil: la
+       part des cibles qui ont un mariage, l'autre n'ayant reçu aucune formule
+       dans la fenêtre. Les deux valeurs sortent déjà du même `row`, donc
+       l'anneau et la ligne chiffrée ne peuvent pas se contredire. */
+    drawBruteShareChart(row){
+        const SIZE=78
+        const HEIGHT=78
+        const host=CE("div",{className:"an-recap-share"},[])
+        const targets=Number(row?.targets)>0?Number(row.targets):0
+        const attributed=Math.max(0,Math.min(targets,Number(row?.attributed)||0))
+        const unattributed=Math.max(0,targets-attributed)
+        stylize(host,{
+            display:"flex",flexDirection:"column",alignItems:"center",
+            justifyContent:"center",width:`${SIZE}px`,height:`${HEIGHT}px`,
+            flex:"0 0 auto"
+        })
+        if(!targets){
+            const empty=CE("span",{},["—"])
+            stylize(empty,{fontSize:"0.7em",opacity:"0.5"})
+            host.appendChild(empty)
+            return host
+        }
+        const svg=d3.select(host).append("svg")
+            .attr("width",SIZE).attr("height",HEIGHT)
+            .attr("viewBox",`0 0 ${SIZE} ${HEIGHT}`)
+            .style("display","block")
+            .style("shape-rendering","geometricPrecision")
+        const radius=Math.min(SIZE,HEIGHT)/2-3
+        const innerRadius=radius*0.6
+        const center=svg.append("g")
+            .attr("transform",`translate(${SIZE/2},${HEIGHT/2})`)
+        const data=[
+            {label:"attributed",value:attributed,color:"#8fe36a"},
+            {label:"with no formula",value:unattributed,
+                color:"rgba(127,140,155,0.4)"}
+        ].filter(item=>item.value>0)
+        /* `d3.pie` + `d3.arc` avec un `cornerRadius` et un `padAngle`: les
+           segments restent séparés et les angles adoucis, sans le rendu net
+           forcé qui cassait les courbes sur les petits rayons. */
+        const pie=d3.pie().value(item=>item.value).sort(null).padAngle(0.035)
+        const arc=d3.arc().innerRadius(innerRadius).outerRadius(radius)
+            .cornerRadius(1.6)
+        center.selectAll("path").data(pie(data)).join("path")
+            .attr("d",arc)
+            .attr("fill",item=>item.data.color)
+            .append("title")
+            .text(item=>`${item.data.label}: ${item.data.value}/${targets} `
+                +`(${Math.round(100*item.data.value/targets)}%)`)
+        center.append("text")
+            .attr("text-anchor","middle").attr("dy","0.32em")
+            .attr("fill","#ffffff").attr("font-size",14).attr("font-weight","bold")
+            .text(`${Math.round(100*attributed/targets)}%`)
+        center.append("text")
+            .attr("text-anchor","middle").attr("dy","1.85em")
+            .attr("fill","rgba(255,255,255,0.55)").attr("font-size",7)
+            .attr("letter-spacing","0.06em")
+            .text("ATTRIBUTED")
         return host
     }
 
