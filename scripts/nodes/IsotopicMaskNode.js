@@ -444,13 +444,11 @@ export class IsotopicMaskNode extends NodeWithAccordion {
             gap:"6px",
             padding:"6px"
         })
-        const heading=CE("div",{},["Isotopic mask — controls"])
-        stylize(heading,{fontWeight:"bold",fontSize:"0.9em"})
         this.funnelControlsHost=CE("div",{className:"im-controls"},[])
         stylize(this.funnelControlsHost,{
             display:"flex",flexDirection:"column",gap:"6px"
         })
-        content.append(heading,this.funnelControlsHost)
+        content.appendChild(this.funnelControlsHost)
         this.renderFunnelControlsPanel()
     }
 

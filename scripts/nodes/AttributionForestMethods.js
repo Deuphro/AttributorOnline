@@ -2944,6 +2944,7 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             plot.dispose?.()
         }
         this.funnelPlots=[]
+        this.funnelFocusActions=[]
         host?.replaceChildren()
         bruteHost?.replaceChildren()
         const rows=(this.attributions??[])
@@ -2955,6 +2956,7 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
                 stylize(target.appendChild(CE("div",{},["run the brute force to fill this in"])),
                     {fontSize:"0.75em",opacity:"0.55"})
             }
+            this.renderFunnelControlsPanel?.([])
             return
         }
         /* LE RÉCAPITULATIF DOIT DIRE CE QU'IL RÉCAPITULE, ET IL L'A AVAIT CESSÉ
@@ -3141,7 +3143,7 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
     renderFunnelControls(rows){
         const host=CE("div",{className:"an-funnel-controls"},[])
         stylize(host,{
-            display:"flex",gap:"6px",alignItems:"center",flexWrap:"wrap",
+            display:"flex",flexDirection:"column",gap:"6px",
             fontSize:"0.76em",margin:"2px 0 4px"
         })
         const firstIndex=rows[0]?.inputIndex??0
@@ -3215,8 +3217,6 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             ],
             title:"Funnel x-axis: signal, average pair mass, element count, cumulative |mass error|, or signed error difference between the two peaks"
         })
-        const note=CE("span",{},["δ = measured/natural − 1 · ratio = (I(M+1)/I(M))/N · I ratio = I(M+1)/I(M) · |Δ ppm| = |ppm light| + |ppm heavy| · Δppm = err(M+1) − err(M)"])
-        stylize(note,{opacity:"0.55",fontSize:"0.92em",marginLeft:"auto"})
         /* L'ORDONNÉE EST GLOBALE ELLE AUSSI, pour la même raison: deux spectres
            du même lot doivent se comparer sur la même échelle verticale. */
         const yAxisToggle=segmentToggle({
@@ -3253,9 +3253,49 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             if(typeof this.resolveAndPropagate==="function") this.resolveAndPropagate()
             else this.resolve?.()
         })
-        host.append(label("element"),elementSelect,label("pair"),
-            lightSelect,arrow,heavySelect,label("x-axis"),axisToggle,
-            label("y-axis"),yAxisToggle,label("ppm"),ppmInput,resolveButton,note)
+        const emToggle=CE("input",{type:"checkbox"},[])
+        emToggle.checked=!!this.funnelEm
+        emToggle.title="Fit a 2D Gaussian mixture (expectation-maximization) and set apart the component nearest (0,0)"
+        emToggle.addEventListener("change",()=>{
+            this.funnelEm=emToggle.checked
+            refresh()
+        })
+        const emSelect=CE("select",{},[])
+        for(const value of ["auto","2","3","4","5","6"]){
+            emSelect.appendChild(CE("option",{value},[
+                value==="auto"?"k auto":`k=${value}`
+            ]))
+        }
+        emSelect.value=String(this.funnelEmK)
+        emSelect.title="Number of Gaussian components: auto (BIC) or fixed"
+        stylize(emSelect,{fontSize:"0.92em",padding:"0 2px"})
+        emSelect.addEventListener("change",()=>{
+            this.funnelEmK=emSelect.value
+            this.funnelEm=true
+            emToggle.checked=true
+            refresh()
+        })
+        const focusButton=CE("button",{type:"button",title:"Zoom on the EM component nearest (0,0)"},["Focus (0,0)"])
+        stylize(focusButton,{fontSize:"0.9em",padding:"1px 8px",cursor:"pointer"})
+        focusButton.addEventListener("click",()=>{
+            for(const action of this.funnelFocusActions??[]) action?.()
+        })
+        const note=CE("span",{},["δ = measured/natural − 1 · ratio = (I(M+1)/I(M))/N · I ratio = I(M+1)/I(M) · |Δ ppm| = |ppm light| + |ppm heavy| · Δppm = err(M+1) − err(M)"])
+        stylize(note,{opacity:"0.55",fontSize:"0.92em"})
+        const group=(...children)=>{
+            const row=CE("div",{},[])
+            stylize(row,{display:"flex",gap:"4px",alignItems:"center",flexWrap:"wrap"})
+            row.append(...children)
+            return row
+        }
+        host.append(
+            group(label("element"),elementSelect,label("pair"),lightSelect,arrow,heavySelect),
+            group(label("x-axis"),axisToggle),
+            group(label("y-axis"),yAxisToggle),
+            group(label("ppm"),ppmInput,resolveButton),
+            group(emToggle,label("EM healthy cloud"),label("k"),emSelect,focusButton),
+            note
+        )
         return host
     }
 
@@ -5023,37 +5063,6 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             button.addEventListener("click",action)
             return button
         }
-        const rerenderFunnel=()=>{
-            this.renderForestRecap?.()
-            this.renderInspection?.()
-        }
-        const emButton=makeButton("EM",
-            "Fit a 2D Gaussian mixture (expectation-maximization) and set apart "
-            +"the component nearest (0,0)",()=>{
-                this.funnelEm=!this.funnelEm
-                rerenderFunnel()
-            })
-        stylize(emButton,{
-            width:"auto",padding:"0 6px",lineHeight:"18px",fontSize:"0.85em",
-            ...(this.funnelEm?{
-                background:"rgba(143,227,106,0.25)",
-                border:"1px solid rgba(143,227,106,0.85)"
-            }:{})
-        })
-        const emSelect=CE("select",{},[])
-        for(const value of ["auto","2","3","4","5","6"]){
-            emSelect.appendChild(CE("option",{value},[
-                value==="auto"?"k auto":`k=${value}`
-            ]))
-        }
-        emSelect.value=String(this.funnelEmK)
-        emSelect.title="Number of Gaussian components: auto (BIC) or fixed"
-        stylize(emSelect,{fontSize:"0.9em",height:"20px",padding:"0 2px"})
-        emSelect.addEventListener("change",()=>{
-            this.funnelEmK=emSelect.value
-            this.funnelEm=true
-            rerenderFunnel()
-        })
         const focusOrigin=()=>{
             if(!emFit) return
             const component=emFit.originComponent
@@ -5074,13 +5083,13 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             ]
             plot.drawGraph()
         }
-        const zoomControls=[emButton]
-        if(this.funnelEm){
-            zoomControls.push(emSelect)
-            if(emFit){
-                zoomControls.push(makeButton("◎",
-                    "zoom on the EM component nearest (0,0)",focusOrigin))
-            }
+        /* La copie du focus reste près du graphique; les contrôles EM (on/off,
+           k, focus) vivent désormais dans le widget de droite. */
+        if(Array.isArray(this.funnelFocusActions)) this.funnelFocusActions.push(focusOrigin)
+        const zoomControls=[]
+        if(this.funnelEm&&emFit){
+            zoomControls.push(makeButton("◎",
+                "zoom on the EM component nearest (0,0)",focusOrigin))
         }
         zoomControls.push(CE("span",{},[
             "wheel or drag to zoom · double-click to reset"
