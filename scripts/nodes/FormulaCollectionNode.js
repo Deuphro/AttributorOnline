@@ -2861,7 +2861,15 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
        Two reasons, and the second is the decisive one: a downstream node that
        wants the chemistry re-parses `key` against the same table (it never
        abbreviates, so it round-trips exactly), and a session that stored live
-       formulas would store a periodic table along with each of them. */
+       formulas would store a periodic table along with each of them.
+
+       THE DESCRIPTOR ALSO CARRIES `points`. The marriage is a decision taken
+       on the peaks — re-inspection, EM cluster — and a node that re-published
+       a collection without it would silently remarry every peak to its DEFAULT
+       proposal: the one decision the user made would not survive the chain.
+       `points` rides beside `formulas`, and the reader re-derives the targets
+       from it through `setPoints` → `match()`. A reader that never looks at
+       points loses nothing: an extra field is only due to those who search. */
     /* LES DEUX SORTIES, ET ELLES NAISSENT ENSEMBLE.
 
        Une boucle, deux représentations. C'est la seule façon d'éviter que les
@@ -2915,7 +2923,35 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                     sourceWaveId:t.source?.sourceWaveId??t.sourceWaveId
                 }))
             }))
-            published.push({name:collection.name,formulas})
+            /* LE POINT VOYAGE AVEC SON MARIAGE, OU IL N'EN A JAMAIS EU.
+               `{name, formulas}` ne portait que les cibles RECALCULÉES par le
+               mariage par défaut. Un choix de réinspection ou un mariage par
+               cluster EM s'évanouissait au nœud suivant, qui remariait chaque
+               pic à sa meilleure proposition sans un mot — la chaîne oubliait
+               la seule décision que l'utilisateur avait prise. Le descripteur
+               porte donc aussi `points`: mz, marriage, propositions, identité
+               de la vague source. Le lecteur en face re-dérive déjà les cibles
+               par `setPoints` → `match()` (adoptAll/buildCollection), et
+               conseille la fenêtre ppm qui a décidé — rien d'autre ne change.
+               Ce sont des COPIES, jamais des références aux points du
+               producteur: nul ne doit pouvoir muter une collection par le
+               descripteur qui la porte. */
+            published.push({
+                name:collection.name,
+                formulas,
+                points:(collection.points??[]).map(point=>({
+                    mz:Number.isFinite(point.mz??point.mass)?(point.mz??point.mass):null,
+                    key:typeof point.key==="string"?point.key:undefined,
+                    marriage:Object.prototype.hasOwnProperty.call(point,"marriage")
+                        ?(point.marriage??null):undefined,
+                    index:point.index,
+                    intensity:Number.isFinite(point.intensity)?point.intensity:0,
+                    proposals:(point.proposals??[]).map(spec=>(typeof spec==="string"?spec:{...spec})),
+                    ...(typeof point.sourceWaveTitle==="string"?{sourceWaveTitle:point.sourceWaveTitle}:{}),
+                    ...(typeof point.sourceWaveId==="string"?{sourceWaveId:point.sourceWaveId}:{}),
+                    ...(typeof point.sourceName==="string"?{sourceName:point.sourceName}:{})
+                }))
+            })
 
             /* UN m/z INFINI OU ABSENT SORT DE LA VAGUE, et il est compté. Un NaN
                dans une onde ne se voit pas: le tracé l'ignore, une dichotomie
@@ -3255,11 +3291,15 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
            `setPoints` appelle `match()`, et `match()` remet À ZÉRO targets,
            target, errorPpm et intensity de CHAQUE entrée avant de les
            recalculer depuis `this.points` (chemistry.js:2455 et 2482-2487).
-           Or `publishOutput` ne relaie QUE `{name, formulas}`, jamais les
-           points qui ont produit ces erreurs — donc `this.points` est vide,
-           `match()` n'apparie rien, et tout retombe à null/0/[]. Une
-           restauration placée AVANT `setPoints` était donc écrasée dans la
-           seconde qui suivait: les erreurs perdues en cours de route.
+           Depuis que `publishOutput` relaie les `points` (mariage compris),
+           un producteur FCN envoie la matière complète: `this.points` est
+           pleine, et `match()` recalcule tout à partir d'elle — la
+           restauration ci-dessous n'a alors rien à faire, chaque entrée a sa
+           cible. Pour un producteur qui ne publie encore que
+           `{name, formulas}` sans points, les points manquent, `match()`
+           n'apparie rien et tout retomberait à null/0/[] — une restauration
+           placée AVANT `setPoints` serait alors écrasée dans la seconde qui
+           suivait: les erreurs perdues en cours de route.
 
            On ne comble que les LACUNES: si `match()` a trouvé une cible avec
            les points de CE nœud, c'est elle qui fait foi — une mesure fraîche
