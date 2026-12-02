@@ -27,20 +27,6 @@ const INSPECTION_METHODS=[
     "republishInspection"
 ]
 
-const X_AXIS_STATES=[
-    {label:"signal",value:"intensity"},
-    {label:"mass",value:"mass"},
-    {label:"atoms",value:"atoms"},
-    {label:"|Δ ppm|",value:"massError"},
-    {label:"Δppm",value:"massErrorDiff"}
-]
-
-const Y_AXIS_STATES=[
-    {label:"δ",value:"delta"},
-    {label:"ratio",value:"ratio"},
-    {label:"I ratio",value:"intensityRatio"}
-]
-
 export class IsotopicMaskNode extends NodeWithAccordion {
     static menuTitle="Isotopic mask"
     static socketTypes={
@@ -85,13 +71,13 @@ export class IsotopicMaskNode extends NodeWithAccordion {
     registered(e){
         super.registered(e)
         const {channel,registrationName,label,caster}=e.detail.msg
-        if(caster!==this||this.accordionRight){
+        if(caster!==this||this.funnelDialog){
             return
         }
         const rightContent=this.origin.main.querySelector(".vertical.right.content")
-        this.accordionRight=new Accordion(`${label} — settings`,this.origin,rightContent)
+        this.accordionRight=new Accordion(`${label} — controls`,this.origin,rightContent)
         this.accordionRight.setSizingMode("content")
-        channel.register(`${registrationName}:settings`,this.accordionRight,`${label} — settings`)
+        channel.register(`${registrationName}:settings`,this.accordionRight,`${label} — controls`)
         this.funnelDialog=new Dialog(`${label} — funnel`,this.origin,this.origin.midCentralContent)
         const dismisser=this.funnelDialog.DOMelt.dismisser
         if(dismisser){
@@ -438,81 +424,14 @@ export class IsotopicMaskNode extends NodeWithAccordion {
             boxSizing:"border-box"
         })
         content.appendChild(scroller)
-        const intro=CE("div",{},[
-            "Isotopic mask — every collected formula collection is re-read as an "
-            +"attribution: its points keep their proposals and their marriage, "
-            +"and the funnel checks whether that marriage is isotopically coherent."
-        ])
-        stylize(intro,{fontSize:"0.8em",opacity:"0.72",lineHeight:"1.4"})
-        this.forestBruteHost=CE("div",{className:"im-histograms"},[])
-        this.forestBruteRows=this.forestBruteHost
         this.forestRecapHost=CE("div",{className:"im-funnels"},[])
         this.inspectionBox=CE("div",{className:"im-inspection"},[])
         stylize(this.inspectionBox,{
             borderTop:"1px solid rgba(255,255,255,0.14)",
             paddingTop:"6px"
         })
-        stylize(this.forestBruteHost,{display:"flex",flexDirection:"column",gap:"6px"})
         stylize(this.forestRecapHost,{display:"flex",flexDirection:"column",gap:"6px"})
-        scroller.append(intro,this.forestBruteHost,this.forestRecapHost,this.inspectionBox)
-    }
-
-    row(label,control){
-        const host=CE("label",{},[])
-        stylize(host,{
-            display:"grid",
-            gridTemplateColumns:"7.5em minmax(0,1fr)",
-            gap:"6px",
-            alignItems:"center",
-            fontSize:"0.8em"
-        })
-        const text=CE("span",{},[label])
-        stylize(text,{opacity:"0.7"})
-        host.append(text,control)
-        return host
-    }
-
-    numberInput(value,{step=0.1,min=0,placeholder=""}={}){
-        const input=CE("input",{
-            type:"number",
-            step:String(step),
-            min:String(min),
-            placeholder,
-            value:value===null||value===undefined?"":String(value)
-        },[])
-        stylize(input,{
-            width:"100%",
-            boxSizing:"border-box",
-            fontSize:"0.95em",
-            padding:"2px 4px"
-        })
-        return input
-    }
-
-    textInput(value,{placeholder=""}={}){
-        const input=CE("input",{
-            type:"text",
-            spellcheck:false,
-            placeholder,
-            value:value===null||value===undefined?"":String(value)
-        },[])
-        stylize(input,{
-            width:"100%",
-            boxSizing:"border-box",
-            fontSize:"0.95em",
-            padding:"2px 4px"
-        })
-        return input
-    }
-
-    selectInput(states,value){
-        const select=CE("select",{},[])
-        for(const state of states){
-            select.appendChild(CE("option",{value:state.value},[state.label]))
-        }
-        select.value=value
-        stylize(select,{width:"100%",fontSize:"0.95em"})
-        return select
+        scroller.append(this.forestRecapHost,this.inspectionBox)
     }
 
     setupRightPanel(){
@@ -525,95 +444,23 @@ export class IsotopicMaskNode extends NodeWithAccordion {
             gap:"6px",
             padding:"6px"
         })
-        const heading=CE("div",{},["Isotopic mask — settings"])
+        const heading=CE("div",{},["Isotopic mask — controls"])
         stylize(heading,{fontWeight:"bold",fontSize:"0.9em"})
-        const ppmInput=this.numberInput(this.parameters.ppm,{step:0.1,min:0})
-        ppmInput.addEventListener("change",()=>{
-            const value=Number(ppmInput.value)
-            if(!Number.isFinite(value)||value<=0) return
-            this.parameters.ppm=value
-            this.inspectionScores.clear()
-            this.resolveAndPropagate()
+        this.funnelControlsHost=CE("div",{className:"im-controls"},[])
+        stylize(this.funnelControlsHost,{
+            display:"flex",flexDirection:"column",gap:"6px"
         })
-        const elementInput=this.textInput(this.funnelElement??"",{placeholder:"auto (C)"})
-        elementInput.addEventListener("change",()=>{
-            const value=elementInput.value.trim()
-            this.funnelElement=value||null
-            this.funnelLightA=null
-            this.funnelHeavyA=null
-            this.applyDisplaySettings()
-        })
-        const lightInput=this.numberInput(this.funnelLightA,{step:1,min:0,placeholder:"auto"})
-        lightInput.addEventListener("change",()=>{
-            const value=Number(lightInput.value)
-            this.funnelLightA=Number.isInteger(value)&&value>0?value:null
-            this.applyDisplaySettings()
-        })
-        const heavyInput=this.numberInput(this.funnelHeavyA,{step:1,min:0,placeholder:"auto"})
-        heavyInput.addEventListener("change",()=>{
-            const value=Number(heavyInput.value)
-            this.funnelHeavyA=Number.isInteger(value)&&value>0?value:null
-            this.applyDisplaySettings()
-        })
-        const xAxisSelect=this.selectInput(X_AXIS_STATES,this.funnelXAxis)
-        xAxisSelect.addEventListener("change",()=>{
-            this.funnelXAxis=xAxisSelect.value
-            this.applyDisplaySettings()
-        })
-        const yAxisSelect=this.selectInput(Y_AXIS_STATES,this.funnelYAxis)
-        yAxisSelect.addEventListener("change",()=>{
-            this.funnelYAxis=yAxisSelect.value
-            this.applyDisplaySettings()
-        })
-        const emToggle=CE("input",{type:"checkbox"},[])
-        emToggle.checked=!!this.funnelEm
-        emToggle.addEventListener("change",()=>{
-            this.funnelEm=emToggle.checked
-            this.applyDisplaySettings()
-        })
-        const emRow=CE("label",{},[])
-        stylize(emRow,{display:"flex",gap:"6px",alignItems:"center",fontSize:"0.8em"})
-        emRow.append(emToggle,CE("span",{},["EM healthy cloud"]))
-        const emKInput=this.textInput(this.funnelEmK,{placeholder:"auto"})
-        emKInput.addEventListener("change",()=>{
-            const raw=emKInput.value.trim()
-            if(!raw||raw.toLowerCase()==="auto"){
-                this.funnelEmK="auto"
-            }else{
-                const value=Number(raw)
-                if(!Number.isFinite(value)||value<1) return
-                this.funnelEmK=Math.round(value)
-            }
-            this.applyDisplaySettings()
-        })
-        const resolveButton=CE("button",{type:"button"},["Resolve"])
-        stylize(resolveButton,{padding:"4px 10px",cursor:"pointer",marginTop:"4px"})
-        resolveButton.addEventListener("click",()=>this.resolveAndPropagate())
-        const note=CE("div",{},[
-            "Element, isotopes and axes are display decisions; ppm re-runs the "
-            +"matching. The central view keeps its own funnel controls."
-        ])
-        stylize(note,{fontSize:"0.72em",opacity:"0.6",lineHeight:"1.35"})
-        content.append(
-            heading,
-            this.row("ppm window",ppmInput),
-            this.row("element",elementInput),
-            this.row("light A",lightInput),
-            this.row("heavy A",heavyInput),
-            this.row("x-axis",xAxisSelect),
-            this.row("y-axis",yAxisSelect),
-            this.row("EM",emRow),
-            this.row("EM k",emKInput),
-            resolveButton,
-            note
-        )
+        content.append(heading,this.funnelControlsHost)
+        this.renderFunnelControlsPanel()
     }
 
-    applyDisplaySettings(){
-        this.funnelMaskCache.clear()
-        this.inspectionScores.clear()
-        this.renderForestRecap()
-        this.renderInspection()
+    renderFunnelControlsPanel(rows){
+        if(!this.funnelControlsHost) return
+        const list=rows??(this.attributions??[])
+            .map((_,index)=>this.forestRecap(index))
+            .filter(Boolean)
+        this.funnelControlsHost.replaceChildren()
+        this.funnelControlsHost.appendChild(this.renderFunnelControls(list))
     }
 
     renderInputPanel(){

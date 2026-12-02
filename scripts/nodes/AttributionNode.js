@@ -1511,21 +1511,6 @@ export class AttributionNode extends NodeWithAccordion{
         this.armProbe()
         this.readout=CE("div",{style:{fontSize:"0.8em",lineHeight:"1.35",whiteSpace:"pre-wrap"}},[])
         content.appendChild(this.readout)
-        /* L'ÉCRAN DE RÉINSPECTION, sous la lecture: il ne sert qu'une fois
-           qu'il y a des attributions, mais il doit exister au montage pour que
-           le resolve puisse simplement le redessiner. */
-        this.inspectionBox=CE("div",{className:"an-inspection"},[])
-        stylize(this.inspectionBox,{
-            borderTop:"1px solid rgba(255,255,255,0.14)",
-            paddingTop:"4px",marginTop:"4px"
-        })
-        /* LA RÉINSPECTION VIT DANS LE SOUS-GRAPHE "BRUTE FORCE RECAP" du
-           panneau réseau, avec l'histogramme des ppm. Si ce panneau n'existe
-           pas encore (aucun accordéon réseau), elle retombe dans le panneau de
-           gauche plutôt que de disparaître. */
-        const inspectionParent=this.bruteRecapInspectionMount??content
-        inspectionParent.appendChild(this.inspectionBox)
-        this.renderInspection()
     }
 
     /* LE TABLEAU DES GROUPES, et il est reconstruit à chaque changement.

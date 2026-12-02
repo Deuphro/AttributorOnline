@@ -2507,54 +2507,21 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
         this.forestPlotPanel.append(forestHead,this.forestPlotBox)
         content.appendChild(this.forestPlotPanel)
 
-        /* LE RÉCAPITULATIF, SOUS LE GRAPHE — MAIS DANS UN PANNEAU REPLIABLE.
+        /* LE RÉCAPITULATIF DE LA FORCE BRUTE, SOUS LE GRAPHE — DANS UN PANNEAU
+           REPLIABLE.
 
-           Il a GRANDI: aux quelques chiffres d'origine sont venus l'histogramme,
-           le funnel isotopique, le cluster et la liste des swaps. Laissé en
-           rangée `auto` sans plafond, il prenait toute la hauteur du panneau et
-           écrasait le graphe d'arbres — celui qu'on est justement venu voir.
+           Il a GRANDI: l'histogramme des erreurs ppm et la re-inspection. Laissé
+           en rangée `auto` sans plafond, il prenait toute la hauteur du panneau
+           et écrasait le graphe d'arbres — celui qu'on est justement venu voir.
 
            Il vit donc dans un panneau à hauteur plafonnée, avec son propre
            défilement, et une barre de titre discrète qui le replie d'un clic.
            La rangée du graphe garde un minimum, et le récap ne peut plus lui
-           disputer l'écran. */
-        this.forestRecapPanel=CE("div",{className:"an-recap-panel"},[])
-        stylize(this.forestRecapPanel,{
-            display:"flex",flexDirection:"column",
-            minHeight:"0",minWidth:"0",overflow:"hidden"
-        })
-        const recapHead=CE("div",{className:"an-recap-head",role:"button"},[])
-        recapHead.setAttribute("tabindex","0")
-        stylize(recapHead,{
-            display:"flex",alignItems:"center",gap:"6px",cursor:"pointer",
-            padding:"3px 6px",borderRadius:"4px",
-            border:"1px solid rgba(255,255,255,0.12)",
-            background:"rgba(255,255,255,0.05)",
-            fontSize:"0.72em",fontWeight:"bold",opacity:"0.85",
-            userSelect:"none",flex:"0 0 auto"
-        })
-        const recapCaret=CE("span",{},["▾"])
-        stylize(recapCaret,{width:"1em",display:"inline-block",textAlign:"center"})
-        const recapTitle=CE("span",{},["Isotopic Mask"])
-        stylize(recapTitle,{flex:"1 1 auto"})
-        const recapHint=CE("span",{},["click to fold"])
-        stylize(recapHint,{fontWeight:"normal",opacity:"0.5"})
-        recapHead.append(recapCaret,recapTitle,recapHint)
-        this.forestRecapHost=CE("div",{className:"an-recap"},[])
-        /* UN BLOC UNIQUE, BORDÉ, EN COLONNE FLEX — pas une grille: les blocs
-           doivent s'empiler strictement, et une grille dont la hauteur est
-           contrainte peut placer deux enfants dans des rangées qui se
-           recouvrent visuellement. Chaque bloc porte `flex:0 0 auto`, donc
-           aucun ne se comprime: c'est `overflow:auto` qui fait défiler. */
-        stylize(this.forestRecapHost,{display:"flex",flexDirection:"column",gap:"8px",
-            minHeight:"0",minWidth:"0",flex:"1 1 auto",overflow:"auto",
-            padding:"5px 7px",borderRadius:"4px",fontSize:"1em",
-            border:"1px solid rgba(255,255,255,0.12)",
-            background:"rgba(255,255,255,0.03)"})
-        this.forestRecapPanel.append(recapHead,this.forestRecapHost)
-        /* LE SOUS-GRAPHE "BRUTE FORCE RECAP", À PART: l'histogramme des erreurs
-           ppm et la re-inspection. "Isotopic Mask" ne raconte pas la même
-           chose: il confronte le mariage au rapport isotopique. */
+           disputer l'écran.
+
+           LE RECAP ISOTOPIQUE N'EST PLUS ICI: il vit dans son propre nœud
+           (IsotopicMaskNode). Ce panneau ne garde que la lecture de la force
+           brute. */
         this.forestBrutePanel=CE("div",{className:"an-recap-panel an-brute-panel"},[])
         stylize(this.forestBrutePanel,{
             display:"flex",flexDirection:"column",
@@ -2598,57 +2565,32 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             display:"flex",flexDirection:"column",gap:"4px",
             minHeight:"0",minWidth:"0",overflow:"hidden",flex:"0 0 auto"
         })
-        this.forestRecapPanel.style.flex="1 1 0"
         this.forestBrutePanel.style.flex="1 1 0"
-        this.forestRecapStack.append(this.forestRecapPanel,this.forestBrutePanel)
+        this.forestRecapStack.append(this.forestBrutePanel)
         content.appendChild(this.forestRecapStack)
         const applyRecapFolded=()=>{
-            const folded=!!this.forestRecapFolded
             const bruteFolded=!!this.forestBruteFolded
             /* LA HAUTEUR EST LUE SUR LA FENÊTRE, pas sur l'écran: `46vh` peut
                dépasser un dialogue court et écraser le graphe. On donne ~60 %
-               aux deux récaps, en laissant toujours de la place à la rangée du
-               graphe pour qu'elle ne tombe pas à zéro. */
+               au récap, en laissant toujours de la place à la rangée du graphe
+               pour qu'elle ne tombe pas à zéro. */
             const usable=content.clientHeight||600
             const panelHeight=Math.max(160,
                 Math.min(Math.round(usable*0.6),usable-90))
-            this.forestRecapHost.style.display=folded?"none":"flex"
             this.forestBruteHost.style.display=bruteFolded?"none":"flex"
-            recapCaret.textContent=folded?"▸":"▾"
-            recapHint.textContent=folded?"click to unfold":"click to fold"
             bruteCaret.textContent=bruteFolded?"▸":"▾"
             bruteHint.textContent=bruteFolded?"click to unfold":"click to fold"
-            recapHead.setAttribute("aria-expanded",folded?"false":"true")
             bruteHead.setAttribute("aria-expanded",bruteFolded?"false":"true")
-            this.forestRecapPanel.style.flex=folded?"0 0 auto":"1 1 0"
             this.forestBrutePanel.style.flex=bruteFolded?"0 0 auto":"1 1 0"
             if(this.forestPlotFolded){
                 this.forestRecapStack.style.height="100%"
             }else{
-                this.forestRecapStack.style.height=(folded&&bruteFolded)
+                this.forestRecapStack.style.height=bruteFolded
                     ?"auto":`${panelHeight}px`
             }
             this.forestRecapStack.style.maxHeight="none"
         }
         this.applyRecapFolded=applyRecapFolded
-        /* LE REPLI DU RÉCAP, ET IL DOIT RESTER CLOS SUR LUI-MÊME.
-
-           Ce corps contenait auparavant tout le montage du repli du GRAPHE.
-           L'accolade fermante était placée après ce montage, donc l'écouteur du
-           graphe n'existait qu'après un premier clic sur le récap: le graphe
-           semblait « impossible à replier » au démarrage. Les deux replis sont
-           indépendants et chacun possède sa fermeture. */
-        const toggleRecap=()=>{
-            this.forestRecapFolded=!this.forestRecapFolded
-            applyRecapFolded()
-            if(!this.forestRecapFolded){
-                /* LE RÉCAP S'ÉTAIT DESSINÉ DANS UNE BOÎTE FERMÉE: ses
-                   histogrammes et ses plots ont été mesurés à zéro et gardent
-                   cette largeur. On le reconstruit une fois la place rendue,
-                   plutôt que de déplacer une à une des échelles périmées. */
-                requestAnimationFrame(()=>this.renderForestRecap?.())
-            }
-        }
         const toggleBrute=()=>{
             this.forestBruteFolded=!this.forestBruteFolded
             applyRecapFolded()
@@ -2697,13 +2639,6 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
         })
         applyForestFolded()
 
-        recapHead.addEventListener("click",toggleRecap)
-        recapHead.addEventListener("keydown",event=>{
-            if(event.key==="Enter"||event.key===" "){
-                event.preventDefault()
-                toggleRecap()
-            }
-        })
         bruteHead.addEventListener("click",toggleBrute)
         bruteHead.addEventListener("keydown",event=>{
             if(event.key==="Enter"||event.key===" "){
@@ -2992,7 +2927,7 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
     renderForestRecap(){
         const host=this.forestRecapHost
         const bruteHost=this.forestBruteRows??this.forestBruteHost
-        if(!host||!bruteHost) return
+        if(!host&&!bruteHost) return
         this.forestRecapWidth=(this.forestPlotBox?.clientWidth
             ||this.forestRecapHost?.clientWidth
             ||this.forestBruteHost?.clientWidth||null)
@@ -3009,13 +2944,14 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             plot.dispose?.()
         }
         this.funnelPlots=[]
-        host.replaceChildren()
-        bruteHost.replaceChildren()
+        host?.replaceChildren()
+        bruteHost?.replaceChildren()
         const rows=(this.attributions??[])
             .map((_,index)=>this.forestRecap(index))
             .filter(Boolean)
         if(!rows.length){
             for(const target of [host,bruteHost]){
+                if(!target) continue
                 stylize(target.appendChild(CE("div",{},["run the brute force to fill this in"])),
                     {fontSize:"0.75em",opacity:"0.55"})
             }
@@ -3042,6 +2978,7 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
            pointillé du graphique est sa position — et le panneau forest ne
            l'affiche nulle part: sans elle, la règle en pointillés est une
            ligne sans raison d'être. */
+        if(bruteHost){
         const ppm=Number(this.parameters.ppm)>0?Number(this.parameters.ppm):null
         const caption=CE("div",{},[
             "Brute force — the sieve, not the trees above"
@@ -3112,7 +3049,9 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             line.appendChild(stats)
             bruteHost.appendChild(line)
         }
-        host.appendChild(this.renderFunnelSection(rows))
+        }
+        if(host) host.appendChild(this.renderFunnelSection(rows))
+        this.renderFunnelControlsPanel?.(rows)
     }
 
     /* =====================================================================
@@ -3210,6 +3149,8 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
         const selection=this.funnelSelection(result)
         if(!selection) return host
         const refresh=()=>{
+            this.inspectionScores?.clear?.()
+            this.funnelMaskCache?.clear?.()
             this.renderForestRecap?.()
             this.renderInspection?.()
         }
@@ -3292,9 +3233,29 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             ],
             title:"Funnel y-axis: delta, isotopic ratio (Ih/Il/N), or raw intensity ratio (≈ N × natural)"
         })
+        const ppmInput=CE("input",{
+            type:"number",step:"0.1",min:"0",
+            value:String(this.parameters?.ppm??10),
+            title:"ppm window: re-runs the matching"
+        },[])
+        stylize(ppmInput,{width:"5.5em",fontSize:"0.92em",padding:"1px 3px"})
+        ppmInput.addEventListener("change",()=>{
+            const value=Number(ppmInput.value)
+            if(!Number.isFinite(value)||value<=0) return
+            this.parameters.ppm=value
+            this.inspectionScores?.clear?.()
+            if(typeof this.resolveAndPropagate==="function") this.resolveAndPropagate()
+            else this.resolve?.()
+        })
+        const resolveButton=CE("button",{type:"button"},["Resolve"])
+        stylize(resolveButton,{fontSize:"0.9em",padding:"1px 8px",cursor:"pointer"})
+        resolveButton.addEventListener("click",()=>{
+            if(typeof this.resolveAndPropagate==="function") this.resolveAndPropagate()
+            else this.resolve?.()
+        })
         host.append(label("element"),elementSelect,label("pair"),
             lightSelect,arrow,heavySelect,label("x-axis"),axisToggle,
-            label("y-axis"),yAxisToggle,note)
+            label("y-axis"),yAxisToggle,label("ppm"),ppmInput,resolveButton,note)
         return host
     }
 
@@ -3360,21 +3321,9 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
     renderFunnelSection(rows){
         const host=CE("section",{className:"an-funnel-section"},[])
         stylize(host,{
-            marginTop:"10px",paddingTop:"8px",
-            borderTop:"1px solid rgba(255,255,255,0.18)",
             display:"flex",flexDirection:"column",gap:"6px",
             minWidth:"0",flex:"0 0 auto"
         })
-        const head=CE("div",{},["Funnel mask — isotopic coherence"])
-        stylize(head,{fontSize:"0.82em",fontWeight:"bold",opacity:"0.92"})
-        const sub=CE("div",{},[
-            "The histogram above scores the CURRENT marriage on mass error alone. "
-            +"Here the same marriage is confronted with the isotopic ratio it implies; "
-            +"challengers are the other formulas proposed for the same peak."
-        ])
-        stylize(sub,{fontSize:"0.72em",opacity:"0.6",lineHeight:"1.4"})
-        host.append(head,sub)
-        host.appendChild(this.renderFunnelControls(rows))
         for(const row of rows){
             const card=CE("div",{},[])
             stylize(card,{display:"flex",flexDirection:"column",gap:"4px",minWidth:"0"})
