@@ -15,15 +15,9 @@ const INSPECTION_METHODS=[
     "applyHoverSync",
     "inspectionWaveKey",
     "inspectionMarriage",
-    "inspectionScoresFor",
-    "fillInspectionBody",
-    "renderInspection",
-    "applyInspectionChoice",
-    "applyInspectionChoices",
     "applyEmClusterMarriages",
     "hasEmClusterUndo",
     "revertEmClusterMarriages",
-    "resetInspectionChoice",
     "republishInspection"
 ]
 
@@ -56,11 +50,7 @@ export class IsotopicMaskNode extends NodeWithAccordion {
         this.inputWaves=[]
         this.lastCollections=[]
         this.inspectionChoices=new Map()
-        this.inspectionScores=new Map()
         this.emClusterUndo=new Map()
-        this.inspectionWaveIndex=0
-        this.inspectionOnlyAmbiguous=false
-        this.inspectionOpenKey=null
         this.excludedInputs=new Set()
         this.forestInputTitlesOf=null
         this.forestInputTitles=[]
@@ -96,7 +86,6 @@ export class IsotopicMaskNode extends NodeWithAccordion {
         this.setupRightPanel()
         this.renderInputPanel()
         this.renderForestRecap()
-        this.renderInspection()
         this.setFunnelVisible(true)
     }
 
@@ -144,7 +133,6 @@ export class IsotopicMaskNode extends NodeWithAccordion {
             this.outputs[0]=[]
             this.renderInputPanel()
             this.renderForestRecap()
-            this.renderInspection()
             this.setStatus("floating")
         })
     }
@@ -161,7 +149,6 @@ export class IsotopicMaskNode extends NodeWithAccordion {
         this.inputCollections=chosen
         this.inputWaves=chosen.map((collection,index)=>this.waveFromCollection(collection,index))
         this.attributions=chosen.map((collection,index)=>this.attributionFromCollection(collection,index))
-        this.inspectionScores=new Map()
         this.emClusterUndo=new Map()
         this.funnelMaskCache=new Map()
         this.clusterEnvelopeCache=new Map()
@@ -170,7 +157,6 @@ export class IsotopicMaskNode extends NodeWithAccordion {
         this.outputs[0]=this.publishable(this.attributions)
         this.renderInputPanel()
         this.renderForestRecap()
-        this.renderInspection()
         this.setStatus(collections.length?"resolved":"floating")
     }
 
@@ -425,13 +411,8 @@ export class IsotopicMaskNode extends NodeWithAccordion {
         })
         content.appendChild(scroller)
         this.forestRecapHost=CE("div",{className:"im-funnels"},[])
-        this.inspectionBox=CE("div",{className:"im-inspection"},[])
-        stylize(this.inspectionBox,{
-            borderTop:"1px solid rgba(255,255,255,0.14)",
-            paddingTop:"6px"
-        })
         stylize(this.forestRecapHost,{display:"flex",flexDirection:"column",gap:"6px"})
-        scroller.append(this.forestRecapHost,this.inspectionBox)
+        scroller.append(this.forestRecapHost)
     }
 
     setupRightPanel(){

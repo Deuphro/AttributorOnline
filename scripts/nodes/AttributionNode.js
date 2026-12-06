@@ -2725,7 +2725,7 @@ export class AttributionNode extends NodeWithAccordion{
         this.funnelMaskCache?.clear()
         this.clusterEnvelopeCache?.clear()
         this.outputs[0]=this.publishable(this.attributions??[])
-        this.renderInspection()
+        this.renderInspection?.()
         this.renderForestRecap?.()
         try{ await this.resolveChildren() }catch{}
     }
