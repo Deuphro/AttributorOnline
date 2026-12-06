@@ -19,6 +19,13 @@ export class Dialog{
         }
         this.origin=origin;
         this.destination=destination;
+        /* LE NŒUD DONT CETTE FENÊTRE MONTRE QUELQUE CHOSE, S'IL Y EN A UN.
+           Quand on clique la fenêtre, on veut le même geste que le clic sur le
+           nœud : ramener les panneaux gauche/droite qui lui correspondent.
+           `owner` est posé par le nœud après création, et reste nul pour les
+           fenêtres qui n'appartiennent à aucun nœud (chargement de fichier,
+           à propos, …). */
+        this.owner=null;
         this.DOMelt={};
         this.DOMelt.dismisser=CE('div',{className:"dismisser",pilot:this},[]);
         this.DOMelt.dismisser.handleClick=(e)=>e.target.pilot.suicide();
@@ -111,7 +118,8 @@ export class Dialog{
         this.focus()
     }
     focus(event){
-        if(Dialog.focused!==this){
+        const wasFocused=Dialog.focused===this
+        if(!wasFocused){
             Dialog.focused?.DOMelt.window.classList.remove("selected")
             Dialog.focused=this
         }
@@ -119,6 +127,14 @@ export class Dialog{
         this.DOMelt.window.style.zIndex=String(++Dialog.zIndex)
         if(event||!this.DOMelt.window.contains(document.activeElement)){
             dispatchEvent(this.events.broadcast.selected)
+        }
+        /* LE CLIC SUR LA FENÊTRE RAMÈNE LES PANNEAUX DU NŒUD, COMME LE CLIC SUR
+           LE NŒUD. Uniquement au passage du focus vers CETTE fenêtre : sinon
+           chaque frappe dans un champ relancerait le défilement des panneaux
+           pendant la saisie. Le constructeur appelle `focus()` sans événement,
+           ce qui ne déclenche donc rien. */
+        if(event&&!wasFocused&&this.owner?.revealPanels){
+            this.owner.revealPanels()
         }
     }
     blur(){

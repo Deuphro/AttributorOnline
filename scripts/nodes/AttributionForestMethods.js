@@ -2338,6 +2338,7 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
     setupForestGraphDialog(channel,registrationName,label){
         this.forestDialog=new Dialog(
             `${label} network`,this.origin,this.origin.midCentralContent)
+        this.forestDialog.owner=this
         /* COMME NodeWithAccordionGraph, ET POUR LA MÊME RAISON: une fenêtre de
            graphe fermable n'a aucun moyen de se rouvrir, faute d'un bouton qui
            la réouvre. La dismisser est donc grisée et inerte plutôt que

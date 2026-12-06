@@ -238,7 +238,16 @@ export class Node{
     registered(e){
     }
     reveal(){
-        const panels=[this.accordion,this.accordionRight].filter(Boolean)
+        this.revealPanels()
+    }
+    /* LES PANNEAUX QUE CE NŒUD TIENT, RAMENÉS AU JOUR.
+
+       Séparé de `reveal()` pour que les sous-classes qui rafraîchissent leurs
+       données (Sankey, IsotopicMask, …) puissent continuer à le faire sans que
+       le simple focus d'une fenêtre liée ne relance ce rafraîchissement. Un
+       Dialogue ne veut que le focus des panneaux, pas un nouveau resolve. */
+    revealPanels(){
+        const panels=[this.accordion,this.accordionRight,this.forestAccordion].filter(Boolean)
         for(const accordion of panels){
             if(accordion.parameters?.folded){
                 accordion.unfold()

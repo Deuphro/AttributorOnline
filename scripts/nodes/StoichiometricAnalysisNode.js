@@ -130,6 +130,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.accordionRight.setSizingMode("content")
         channel.register(`${registrationName}:analysis`,this.accordionRight,`${label} — analysis`)
         this.analysisDialog=new Dialog(`${label} — views`,this.origin,this.origin.midCentralContent)
+        this.analysisDialog.owner=this
         const dismisser=this.analysisDialog.DOMelt.dismisser
         if(dismisser){
             dismisser.handleClick=undefined

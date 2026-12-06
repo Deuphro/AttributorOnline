@@ -17,6 +17,7 @@ export class NodeWithAccordionGraph extends Node{
         )
         channel.register(`${registrationName}:accordion`,this.accordion,label)
         this.graphDialog=new Dialog(`${label} graph`,this.origin,this.origin.midCentralContent)
+        this.graphDialog.owner=this
         const dismisser=this.graphDialog.DOMelt.dismisser
         delete dismisser.handleClick
         dismisser.classList.add("disabled")

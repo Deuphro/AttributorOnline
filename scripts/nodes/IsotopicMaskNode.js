@@ -69,6 +69,7 @@ export class IsotopicMaskNode extends NodeWithAccordion {
         this.accordionRight.setSizingMode("content")
         channel.register(`${registrationName}:settings`,this.accordionRight,`${label} — controls`)
         this.funnelDialog=new Dialog(`${label} — funnel`,this.origin,this.origin.midCentralContent)
+        this.funnelDialog.owner=this
         const dismisser=this.funnelDialog.DOMelt.dismisser
         if(dismisser){
             dismisser.handleClick=undefined
