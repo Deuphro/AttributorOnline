@@ -16,6 +16,12 @@ import {
     vennRegions,
     patternLabel
 } from "../binaryTests.js"
+import {
+    analyseMarriageDeltas,
+    marriageDeltaForTarget,
+    MARRIAGE_DELTA_ORDER,
+    MARRIAGE_DELTA_META
+} from "../marriageDeltas.js"
 import {prettyNotation, formatCount} from "./formulaCollectionHelpers.js"
 import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7/+esm"
 
@@ -56,6 +62,16 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
         this.binaryDetail = null
         this.openTargetKey = null
         this.marriageOnlyAmbiguous = false
+        /* Collapse state of the re-inspection groups, preserved across the
+           `render()` that rebuilds the DOM. */
+        this.marriageGroupsOpen = {modified: true, unchanged: false}
+        /* Snapshot the dashboard redraws from, so a resize can repaint the SVG
+           without rebuilding the whole re-inspection list. */
+        this.dashboardHost = null
+        this.mcBarHost = null
+        this.mcStripHost = null
+        this._dashResult = null
+        this._dashDeltas = null
         this.anchorPrepared = false
         this.centerPrepared = false
         this.centerHost = null
@@ -138,6 +154,7 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
             const view = this.currentBinaryView()
             this.drawDendrogram(view)
             if (view?.id === "selection") this.drawVenn(view)
+            this.drawMarriageDashboard()
         })
     }
 
@@ -833,7 +850,7 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
             section.append(this.note("This source produced no matching result."))
             return section
         }
-        const ruleLine = CE("div", {style: {fontSize: "0.78em", opacity: 0.7, lineHeight: 1.35}}, [])
+        const ruleLine = CE("div", {style: {fontSize: "0.9em", opacity: 0.85, lineHeight: 1.35}}, [])
         const names = this.activeRuleIds().map(id => matchingRuleById(id)?.label ?? id)
         ruleLine.textContent = names.length
             ? `Rule priority: ${names.join(" › ")}`
@@ -841,11 +858,35 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
         section.append(ruleLine)
         const marriedCount = [...result.byTarget.values()].filter(entry => entry.key).length
         const ambiguous = result.targets.filter(target => (target.proposals?.length ?? 0) > 1).length
-        section.append(CE("div", {style: {fontSize: "0.8em", opacity: 0.65}}, [
-            `${result.targets.length} target(s) · ${marriedCount} married · ${ambiguous} ambiguous`
-        ]))
-        const filter = CE("label", {style: {display: "flex", gap: "5px", alignItems: "center", fontSize: "0.78em", opacity: 0.85}}, [])
+        const allEntries = [...result.byTarget.values()]
+        const allDeltas = analyseMarriageDeltas(result, allEntries)
+        const modifiedCount = allDeltas.modified
+        const summaryLine = CE("div", {style: {fontSize: "0.95em", opacity: 0.85}}, [
+            `${result.targets.length} target(s) · ${marriedCount} married · ${ambiguous} ambiguous · ` +
+            `${modifiedCount} marriage change(s)`
+        ])
+        section.append(summaryLine)
+        const filter = CE("label", {style: {display: "flex", gap: "6px", alignItems: "center", fontSize: "0.9em", opacity: 0.9}}, [])
         const checkbox = CE("input", {type: "checkbox"}, [])
+        /* WHERE the marriages moved. Two small SVG graphs above the re-inspection
+           list: a distribution bar of the change categories and a strip of every
+           target's m/z tiled by that category. Both are reproduced through the
+           legend below, so a user never has to keep the category colours in mind. */
+        const dashboard = CE("div", {className: "mc-dashboard", style: {display: "grid", gap: "8px", margin: "2px 0"}}, [])
+        const barHost = CE("div", {className: "mc-marriage-bar", style: {height: "40px", position: "relative"}}, [])
+        const stripHostWrap = CE("div", {style: {height: "96px", position: "relative"}}, [])
+        const stripHost = CE("div", {className: "mc-marriage-strip", style: {height: "100%", position: "absolute", inset: 0}}, [])
+        stripHostWrap.append(stripHost)
+        const legendHost = CE("div", {className: "mc-marriage-legend", style: {display: "flex", flexWrap: "wrap", gap: "6px 14px", fontSize: "0.9em", opacity: 0.95}}, [])
+        for (const id of MARRIAGE_DELTA_ORDER) {
+            const meta = MARRIAGE_DELTA_META[id]
+            legendHost.append(CE("span", {style: {display: "inline-flex", alignItems: "center", gap: "6px"}}, [
+                CE("span", {style: {width: "12px", height: "12px", display: "inline-block", background: meta.color, borderRadius: "3px"}}, []),
+                CE("span", {}, [`${meta.label} (${allDeltas.counts.get(id) ?? 0})`])
+            ]))
+        }
+        dashboard.append(barHost, stripHostWrap, legendHost)
+        section.append(dashboard)
         checkbox.checked = !!this.marriageOnlyAmbiguous
         checkbox.addEventListener("change", () => {
             this.marriageOnlyAmbiguous = checkbox.checked
@@ -853,7 +894,7 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
         })
         filter.append(checkbox, CE("span", {}, ["ambiguous only"]))
         section.append(filter)
-        const list = CE("div", {style: {display: "flex", flexDirection: "column", gap: "4px", maxHeight: "52vh", overflowY: "auto", padding: "2px"}}, [])
+        const list = CE("div", {style: {display: "flex", flexDirection: "column", gap: "8px", maxHeight: "52vh", overflowY: "auto", padding: "2px"}}, [])
         const mzOrder = target => Number.isFinite(target.mz) ? target.mz : Infinity
         const ordered = [...result.byTarget.values()]
             .filter(entry => !this.marriageOnlyAmbiguous || (entry.target.proposals?.length ?? 0) > 1)
@@ -863,30 +904,119 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
                 if (left === right) return a.target.index - b.target.index
                 return left - right
             })
-        if (!ordered.length) {
+        if (ordered.length) {
+            const modified = ordered.filter(e => marriageDeltaForTarget(e) !== "same")
+            const unchanged = ordered.filter(e => marriageDeltaForTarget(e) === "same")
+            let expanded = true
+            for (const [id, members, title] of [
+                ["modified", modified, `Modified marriages (${modified.length})`],
+                ["unchanged", unchanged, `Unchanged (${unchanged.length})`]
+            ]) {
+                if (!members.length) continue
+                const open = this.marriageGroupsOpen[id] ?? expanded
+                if (expanded && members.length) {
+                    this.marriageGroupsOpen[id] = open
+                    expanded = false
+                }
+                const folder = CE("details", {style: {marginTop: "2px"}}, [])
+                folder.open = open
+                folder.addEventListener("toggle", () => {
+                    this.marriageGroupsOpen[id] = folder.open
+                })
+                folder.append(CE("summary", {style: {
+                    cursor: "pointer",
+                    fontWeight: "600",
+                    fontSize: "0.95em",
+                    opacity: 0.9,
+                    padding: "3px 0"
+                }}, [title]))
+                if (open) {
+                    const inner = CE("div", {style: {display: "flex", flexDirection: "column", gap: "4px", margin: "2px 0 0", paddingLeft: "4px"}}, [])
+                    for (const entry of members) inner.append(this.renderTargetCard(source, entry))
+                    folder.append(inner)
+                }
+                list.append(folder)
+            }
+        } else {
             list.append(this.note(this.marriageOnlyAmbiguous
                 ? "No ambiguous target in this source."
                 : "No target to re-inspect."))
         }
-        for (const entry of ordered) list.append(this.renderTargetCard(source, entry))
         section.append(list)
+        /* Snapshot what the dashboard should show, then draw the SVG graphs once
+           the (just-built) strip and bar hosts are in the DOM. */
+        this.dashboardHost = dashboard
+        this.mcBarHost = barHost
+        this.mcStripHost = stripHost
+        this._dashResult = result
+        this._dashDeltas = allDeltas
+        queueMicrotask(() => {
+            if (this.mcBarHost && this.mcStripHost) this.drawMarriageDashboard()
+        })
         return section
+    }
+
+    /* One categorical strip and one small bar. Both read `this._dashResult` and
+       `this._dashDeltas`, so a window resize can repaint them without rebuilding
+       the re-inspection list. */
+    drawMarriageDashboard() {
+        if (!this.mcBarHost || !this.mcStripHost) return
+        const source = this.includedSources[this.activeSourceIndex]
+        const sourceKey = source?.key
+        drawMarriageStrip(this._dashResult, this._dashDeltas, this.mcStripHost,
+            sourceKey ? index => {
+                this.openTargetKey = `${sourceKey}#${index}`
+                this.render()
+            } : null)
+        drawFlatBar(this._dashResult, this._dashDeltas, this.mcBarHost)
     }
 
     renderTargetCard(source, entry) {
         const target = entry.target
         const cardKey = `${source.key}#${target.index}`
-        const details = CE("details", {}, [])
+        const delta = marriageDeltaForTarget(entry)
+        const deltaMeta = MARRIAGE_DELTA_META[delta]
+        const details = CE("details", {className: `mc-target mc-delta-${delta}`}, [])
         details.open = this.openTargetKey === cardKey
         details.addEventListener("toggle", () => {
             if (details.open) this.openTargetKey = cardKey
             else if (this.openTargetKey === cardKey) this.openTargetKey = null
         })
+        const before = entry.target?.marriage
+            ? this.candidateLabel({key: entry.target.marriage})
+            : null
         const current = entry.key ? this.candidateLabel(entry.item?.candidate) : "(none)"
-        const summary = CE("summary", {style: {cursor: "pointer", fontSize: "0.83em", lineHeight: 1.55}}, [])
         const mz = target.mz != null ? target.mz.toFixed(5) : "?"
-        summary.textContent = `${mz}  ·  ${target.proposals.length} candidate(s)  ·  ${current}` +
+        const summary = CE("summary", {style: {
+            cursor: "pointer",
+            fontSize: "0.95em",
+            lineHeight: 1.5,
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            flexWrap: "wrap"
+        }}, [])
+        summary.append(CE("span", {className: "mc-delta-chip", style: {
+            display: "inline-block",
+            fontSize: "0.85em",
+            lineHeight: "1.3",
+            padding: "2px 9px",
+            borderRadius: "10px",
+            background: deltaMeta.color,
+            color: "#0b0e14",
+            whiteSpace: "nowrap",
+            flexShrink: "0"
+        }}, [deltaMeta.label]))
+        const text = CE("span", {}, [])
+        text.textContent = `${mz}  ·  ${target.proposals.length} candidate(s)  ·  ${current}` +
             (entry.manual ? "  ·  manual" : "")
+        summary.append(text)
+        if ((delta === "changed" || delta === "removed") && before) {
+            const arrow = CE("span", {style: {opacity: 0.65, whiteSpace: "nowrap"}}, [
+                `← ${before}`
+            ])
+            summary.append(arrow)
+        }
         details.append(summary)
         const body = CE("div", {style: {display: "flex", flexDirection: "column", gap: "3px", padding: "3px 4px 6px"}}, [])
         const actions = CE("div", {style: {display: "flex", gap: "5px", margin: "2px 0 4px"}}, [])
@@ -929,12 +1059,12 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
         })
         const text = CE("div", {style: {display: "flex", flexDirection: "column", gap: "2px", minWidth: 0}}, [])
         const line1 = CE("div", {style: {display: "flex", gap: "7px", alignItems: "baseline", flexWrap: "wrap"}}, [])
-        const notation = CE("span", {style: {fontFamily: "monospace", fontSize: "0.86em", fontWeight: married ? "bold" : "normal"}}, [
+        const notation = CE("span", {style: {fontFamily: "monospace", fontSize: "0.95em", fontWeight: married ? "bold" : "normal"}}, [
             this.candidateLabel(candidate)
         ])
         line1.append(notation)
         const ppm = Number.isFinite(proposal?.errorPpm) ? proposal.errorPpm : null
-        line1.append(CE("span", {style: {fontSize: "0.78em", opacity: 0.75}}, [
+        line1.append(CE("span", {style: {fontSize: "0.88em", opacity: 0.8}}, [
             ppm != null ? `${ppm >= 0 ? "+" : ""}${ppm.toFixed(2)} ppm` : "no ppm"
         ]))
         const stat = this.matchingResults.get(source.key)?.ctx.stats.get(item.key)
@@ -945,7 +1075,7 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
         }
         text.append(line1)
         if (item.scores?.length) {
-            const scoreLine = CE("div", {style: {fontSize: "0.7em", opacity: 0.55, fontFamily: "monospace"}}, [])
+            const scoreLine = CE("div", {style: {fontSize: "0.8em", opacity: 0.65, fontFamily: "monospace"}}, [])
             scoreLine.textContent = item.scores
                 .map((score, index) => `${matchingRuleById(this.activeRuleIds()[index])?.id ?? "?"}=${formatScore(score)}`)
                 .join("  ")
@@ -957,9 +1087,9 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
 
     chip(text, color) {
         return CE("span", {style: {
-            fontSize: "0.7em",
-            padding: "0 6px",
-            borderRadius: "8px",
+            fontSize: "0.82em",
+            padding: "1px 8px",
+            borderRadius: "9px",
             border: `1px solid ${color}`,
             color,
             opacity: 0.95
@@ -1357,7 +1487,7 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
     }
 
     note(text) {
-        return CE("div", {style: {fontSize: "0.8em", opacity: 0.65, fontStyle: "italic"}}, [text])
+        return CE("div", {style: {fontSize: "0.9em", opacity: 0.75, fontStyle: "italic"}}, [text])
     }
 
     /* --------------------------------------------------------------- */
@@ -1571,3 +1701,106 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
         super.suicide(options)
     }
 }
+
+/* --------------------------------------------------------------------------
+   Module-level helpers for the marriage-change dashboard. Pure SVG drawing:
+   they never touch node state, they just render `result` + `deltas` into a
+   host element. `result` is a resolved source (matchingRules.js), `deltas`
+   comes from `analyseMarriageDeltas`.
+   ------------------------------------------------------------------------ */
+
+function drawFlatBar(result, deltas, host) {
+    host.replaceChildren()
+    if (!result || !deltas || !host.clientWidth) return
+    const width = host.clientWidth
+    const height = 40
+    const svg = d3.select(host).append("svg")
+        .attr("width", width)
+        .attr("height", height)
+        .attr("viewBox", `0 0 ${width} ${height}`)
+    const total = Math.max(1, deltas.total)
+    let cursor = 0
+    for (const id of MARRIAGE_DELTA_ORDER) {
+        const count = deltas.counts.get(id) ?? 0
+        if (!count) continue
+        const meta = MARRIAGE_DELTA_META[id]
+        const segmentWidth = (count / total) * width
+        const segment = svg.append("rect")
+            .attr("x", cursor)
+            .attr("y", 4)
+            .attr("width", Math.max(0, segmentWidth - 1))
+            .attr("height", 22)
+            .attr("rx", 3)
+            .attr("fill", meta.color)
+            .attr("fill-opacity", id === "same" ? 0.35 : 0.85)
+        segment.append("title")
+            .text(`${meta.label}: ${count}`)
+        cursor += segmentWidth
+    }
+    svg.append("text")
+        .attr("x", 4)
+        .attr("y", 36)
+        .attr("fill", "currentColor")
+        .attr("font-size", 11)
+        .text(`${deltas.modified} modified · ${deltas.unchanged} unchanged`)
+}
+
+function drawMarriageStrip(result, deltas, host, onClick = null) {
+    host.replaceChildren()
+    if (!result || !deltas || !host.clientWidth) return
+    const width = host.clientWidth
+    const height = 96
+    const svg = d3.select(host).append("svg")
+        .attr("width", width)
+        .attr("height", height)
+        .attr("viewBox", `0 0 ${width} ${height}`)
+    const entries = [...(result?.byTarget?.values?.() ?? [])]
+        .filter(entry => typeof entry?.target?.index === "number")
+    if (!entries.length) return
+    const finiteMZ = entries.map(entry => entry.target.mz).filter(Number.isFinite)
+    const mzMin = finiteMZ.length ? Math.min(...finiteMZ) : 0
+    const mzMax = finiteMZ.length ? Math.max(...finiteMZ) : 1
+    const mzSpan = Math.max(1e-9, mzMax - mzMin)
+    const laneHeight = height / MARRIAGE_DELTA_ORDER.length
+    const laneOf = index => index * laneHeight + laneHeight / 2
+    const labelWidth = 100
+    const plotWidth = Math.max(10, width - labelWidth)
+    const plotX = labelWidth
+    const x = value => plotX + (Number.isFinite(value) ? (value - mzMin) / mzSpan : 0) * (plotWidth - 8)
+    const laneTitle = [
+        ["manual", "Manual choice"], ["changed", "Re-married"], ["added", "Newly married"],
+        ["removed", "Engaged only"], ["same", "Unchanged"]
+    ]
+    svg.append("g").selectAll("text")
+        .data(laneTitle.map(([id, label], index) => ({label, index})))
+        .join("text")
+        .attr("x", 6)
+        .attr("y", d => laneOf(d.index) + 4)
+        .attr("text-anchor", "start")
+        .attr("fill", "currentColor")
+        .attr("font-size", 12)
+        .attr("opacity", 0.9)
+        .text(d => d.label)
+    const rects = svg.append("g").selectAll("rect")
+        .data(entries)
+        .join("rect")
+        .attr("x", entry => x(entry.target.mz))
+        .attr("y", entry => {
+            const delta = marriageDeltaForTarget(entry)
+            return laneOf(MARRIAGE_DELTA_ORDER.indexOf(delta))
+        })
+        .attr("width", 7)
+        .attr("height", 7)
+        .attr("rx", 1.5)
+        .attr("fill", entry => MARRIAGE_DELTA_META[marriageDeltaForTarget(entry)].color)
+        .attr("fill-opacity", entry => marriageDeltaForTarget(entry) === "same" ? 0.35 : 0.9)
+        .attr("index", entry => entry.target.index)
+        .style("cursor", onClick ? "pointer" : null)
+        .on("click", onClick ? (event, entry) => onClick(entry.target.index) : null)
+    rects.append("title")
+        .text(entry => {
+            const delta = marriageDeltaForTarget(entry)
+            return `m/z ${Number.isFinite(entry.target.mz) ? entry.target.mz.toFixed(5) : "?"} · ${MARRIAGE_DELTA_META[delta].label} · ${entry.key ?? "engaged only"}`
+        })
+}
+
