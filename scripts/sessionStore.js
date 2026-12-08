@@ -237,6 +237,65 @@ export function exportSkeleton(app){
     return JSON.stringify(encode(buildSkeleton(app)))
 }
 
+/* --- a flow WITHOUT its data ------------------------------------------- */
+
+/* What a flow export keeps is the PIPELINE: the nodes, their settings, their
+   pins and their cables. What it drops is every payload the pipeline was fed —
+   the text of a delimited file, the parsed spectra of a .raw, the rows of a data
+   collection. A colleague can then rebuild the exact shape and point it at
+   their own file.
+
+   This is the skeleton minus its last data carriers, and those are only three
+   kinds, so they are removed by NAME rather than by a deep walk: a deep walk
+   cannot tell a settings array (`labels`, `signatureCharges`) from a payload
+   one (`raw`, `spectra`), and dropping the former would silently unship the
+   knobs the export exists to preserve.
+
+     node.source.raw                the delimited text the skeleton whitelists
+     node.state.source.raw|pairs    the same text, and its parse
+     node.state.source.spectra      Bruker/Thermo parsed points
+     node.state.dataItems           the imported rows (raw + spectra inside)
+
+   The file name, the separators and the labels stay: they say WHICH file the
+   pipeline expects, which is a setting, not the data itself. */
+function stripNodeData(node){
+    if(isObject(node.source)){
+        delete node.source.raw
+    }
+    const state=node.state
+    if(!isObject(state)){
+        return
+    }
+    if(isObject(state.source)){
+        delete state.source.raw
+        delete state.source.pairs
+        delete state.source.spectra
+    }
+    if(Array.isArray(state.dataItems)){
+        //emptied rather than trimmed: DataCollectionImportNode.restoreState turns
+        //absent rows into [], and an empty list is exactly "a reader with nothing
+        //loaded yet", the state a data-free node should come back in
+        state.dataItems=[]
+    }
+}
+
+export function buildDataFreeSkeleton(app){
+    const skeleton=buildSkeleton(app)
+    for(const flow of skeleton.flows){
+        for(const node of flow.nodes){
+            stripNodeData(node)
+        }
+    }
+    //a marker, so an import can tell this from a full session even before it
+    //reads a node, and a future reader knows the payload was removed on purpose
+    skeleton.dataPolicy="without-data"
+    return skeleton
+}
+
+export function exportDataFreeSkeleton(app){
+    return JSON.stringify(encode(buildDataFreeSkeleton(app)))
+}
+
 export function writeSession(app,storage=globalThis.sessionStorage){
     if(!storage){
         return false

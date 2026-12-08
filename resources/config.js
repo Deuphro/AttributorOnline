@@ -109,6 +109,13 @@ const defaultMenu={
             "Select all":(e)=>{dispatchEvent(new CustomEvent('selectAllNodes',{detail:{msg:""}}))},
             "Clear selection":(e)=>{dispatchEvent(new CustomEvent('clearNodeSelection',{detail:{msg:""}}))},
             hr:{},
+            /* Le FLUX ENTIER, sans ses données: la forme du graphe et ses
+               réglages, à rouvrir avec un autre fichier ou à partager. Le
+               fichier complet - données comprises - reste File > "Export
+               session". */
+            "Export flow (without data)...":(e)=>{dispatchEvent(new CustomEvent('exportFlow',{detail:{msg:""}}))},
+            "Import flow...":(e)=>{dispatchEvent(new CustomEvent('importFlow',{detail:{msg:""}}))},
+            hr:{},
             /* Un patron, c'est une FORME réutilisable: les nœuds avec leurs
                réglages, sans les données. Le nom est demandé parce qu'un
                patron sans nom ne se retrouve pas — et parce que ce menu ne

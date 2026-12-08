@@ -13,8 +13,10 @@ import {
     SKELETON_KEY,
     SKELETON_VERSION,
     buildSkeleton,
+    buildDataFreeSkeleton,
     clearSession,
     debounce,
+    exportDataFreeSkeleton,
     exportSkeleton,
     hasLocalSession,
     importOptions,
@@ -203,6 +205,52 @@ console.log("the skeleton is a list, not a copy of whatever the node holds")
         ok(restored.parameters.source.raw instanceof Uint8Array,
             "the RAW node gets bytes back, not an object with numeric keys")
         eq([...restored.parameters.source.raw].join(","),"1,161,70,0,105")
+    })
+}
+
+console.log("a flow can be exported WITHOUT its data")
+{
+    const source={
+        fileName:"a.txt",labels:["x","y"],
+        lineSeparator:"\\r\\n|\\r|\\n",columnSeparator:"\\t|,|\\s",
+        raw:"1\t2\n3\t4",
+        pairs:[[1,2],[3,4]]
+    }
+    const node=makeNode({
+        type:"DelimitedTextNode",
+        source,
+        state:{source:{...source},status:"resolved",method:"keep"}
+    })
+    const bare=makeNode({
+        type:"DataCollectionImportNode",
+        state:{dataItems:[{id:"i1",raw:[1,2,3],spectra:[{mz:[1,2],intensity:[3,4]}]}],status:"resolved"}
+    })
+    const skeleton=buildDataFreeSkeleton(makeApp([node,bare]))
+    const saved=skeleton.flows[0].nodes[0]
+    const savedCollection=skeleton.flows[0].nodes[1]
+
+    test("the marker says the payload was removed on purpose",()=>{
+        eq(skeleton.dataPolicy,"without-data")
+    })
+    test("the file text does not travel, but the file NAME does",()=>{
+        eq(saved.source.raw,undefined)
+        eq(saved.source.fileName,"a.txt")
+        eq(saved.source.labels.join(","),"x,y")
+    })
+    test("the state keeps its settings and loses its source payload",()=>{
+        eq(saved.state.status,"resolved")
+        eq(saved.state.method,"keep")
+        ok(!("source" in saved.state)||saved.state.source.raw===undefined,
+            `state.source still carries text: ${JSON.stringify(saved.state.source)}`)
+    })
+    test("the imported rows are emptied, so the reader comes back empty",()=>{
+        eq(savedCollection.state.dataItems.length,0)
+        eq(savedCollection.state.status,"resolved")
+    })
+    test("the exported JSON parses back through the normal skeleton gate",()=>{
+        const document=parseSkeleton(exportDataFreeSkeleton(makeApp([node,bare])))
+        ok(document,"the data-free flow was refused by parseSkeleton")
+        eq(document.dataPolicy,"without-data")
     })
 }
 

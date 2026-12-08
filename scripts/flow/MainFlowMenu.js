@@ -76,6 +76,19 @@ export class MainFlowMenu extends Menu{
                         origin.savePreferencesSoon?.()
                     }
                 },
+                /* Le flux sans ses données: la FORME du graphe, à réutiliser
+                   avec un autre fichier. Le fichier complet reste le rôle de
+                   File > "Export session". */
+                exportFlow(e){
+                    try{
+                        origin.exportFlowWithoutData()
+                    }catch(error){
+                        origin.notice?.("Flow not exported",error.message)
+                    }
+                },
+                importFlow(e){
+                    origin.importFlow().catch(error=>origin.notice?.("Flow not imported",error.message))
+                },
                 createNode(e){
                     const {title,type,source} = e.detail.msg
                     let node

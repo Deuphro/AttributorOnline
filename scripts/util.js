@@ -131,12 +131,12 @@ function DC(obj,visited=new WeakMap()){
     return clone
 }
 
-function SingleJsonFile(jsonStr){
+function SingleJsonFile(jsonStr,fileName='attributor-session.json'){
     const blob = new Blob([jsonStr],{type:'application/json'})
     const url=window.URL.createObjectURL(blob)
     const fakeLink=document.createElement('a')
     fakeLink.href=url
-    fakeLink.download='attributor-session.json'
+    fakeLink.download=fileName
     fakeLink.click()
     window.URL.revokeObjectURL(url)
 }

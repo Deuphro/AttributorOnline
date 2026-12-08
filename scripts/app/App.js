@@ -12,7 +12,7 @@ import {Dialog} from "../ui/Dialog.js"
 import {Accordion,accordionRows} from "../ui/Accordion.js"
 import {buildNode} from "../utils/index.js"
 import {registerNodeTypes} from "./registerNodeTypes.js"
-import {clearLocalSession,debounce,exportSkeleton,parseSkeleton,readLocalSession,readPreferences,saveLocalSession,savePreferences,writeSession} from "../sessionStore.js"
+import {clearLocalSession,debounce,exportDataFreeSkeleton,exportSkeleton,parseSkeleton,readLocalSession,readPreferences,saveLocalSession,savePreferences,writeSession} from "../sessionStore.js"
 import {restoreSession} from "./restoreSession.js"
 import {OrbiSpinner,CycloSpinner} from "./Spinners.js"
 import {computePool} from "../workerPool.js"
@@ -939,6 +939,66 @@ export class App{
             //would fail again on every opening, with no way past it
             console.error("[App] the local copy could not be opened:",error)
             clearLocalSession()
+        }
+        if(!restored){
+            //never leave the user with nothing: an empty app beats no app
+            globalThis.Attributor=new App()
+            return globalThis.Attributor
+        }
+        globalThis.Attributor=restored
+        restored.applyPanelParameters()
+        restored.applyPanelOrder()
+        restored.resolveAfterRestore()
+        return restored
+    }
+    /* THE FLOW, WITHOUT ITS DATA.
+
+       "Export session" is the COMPLETE copy - the file text, the parsed pairs,
+       the resolved outputs - and it is the right thing to reopen a fixed result.
+       It is also the wrong thing to hand someone a pipeline: a 4 MB spectrum
+       rides along to describe a shape that is four numbers and a cable.
+
+       This exports the shape alone: node types, settings, pins and links. The
+       sources come back EMPTY on purpose, so the imported flow is a skeleton to
+       point at new data, never a silent copy of the data it was first run on. */
+    exportFlowWithoutData(){
+        SingleJsonFile(exportDataFreeSkeleton(this),"attributor-flow.json")
+        return true
+    }
+    /* And the way back in. It reads the SAME skeleton a reload reads, through the
+       SAME restore + resolve, so a data-free import and a reload cannot drift:
+       one path, one set of guarantees. A file that is a full session (no
+       skeletonVersion) is refused rather than half-read. */
+    async importFlow(){
+        const input=CE('input',{type:"file",accept:"application/json,.json"},[])
+        const text=await new Promise((resolve,reject)=>{
+            input.addEventListener("change",async()=>{
+                const file=input.files?.[0]
+                if(!file){
+                    reject(new Error("No flow file selected"))
+                    return
+                }
+                try{
+                    resolve(await file.text())
+                }catch(error){
+                    reject(error)
+                }
+            },{once:true})
+            input.click()
+        })
+        const document=parseSkeleton(text)
+        if(!document){
+            throw new Error(
+                "That file is not an Attributor flow. \"Export flow\" writes one; "+
+                "\"Export session\" writes a full session, which \"Import session\" opens."
+            )
+        }
+        this.dispose()
+        let restored=null
+        try{
+            restored=restoreSession(document)
+        }catch(error){
+            console.error("[App] the flow could not be opened:",error)
         }
         if(!restored){
             //never leave the user with nothing: an empty app beats no app
