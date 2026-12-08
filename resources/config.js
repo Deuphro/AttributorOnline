@@ -45,6 +45,7 @@ const defaultMenu={
             "Delimited text":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Delimited text',type:'delimitedText'}}}))},
             "Thermo .raw file":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Thermo .raw file',type:'thermoRaw'}}}))},
             "Bruker .d (BAF)":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Bruker .d (BAF)',type:'brukerBaf'}}}))},
+            "mzML file":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'mzML file',type:'mzmlImport'}}}))},
             "Data collection import":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Data collection import',type:'dataCollectionImport'}}}))},
             hr:{},
             //Le nœud SINK: on branche des sorties spectrales dessus pour les exporter.

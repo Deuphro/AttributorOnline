@@ -20,7 +20,8 @@ import {
     StoichiometricAnalysisNode,
     ThermoRawNode,
     TrimmerNode,
-    MZMLExportNode
+    MZMLExportNode,
+    MzmlImportNode
 } from "../nodes/index.js"
 import {NODE_CONSTRUCTORS,SELF_SHAPED_NODES} from "../utils/index.js"
 
@@ -49,7 +50,8 @@ export function registerNodeTypes(){
         HoughTransformNode,
         DataCollectionImportNode,
         StoichiometricAnalysisNode,
-        MZMLExportNode
+        MZMLExportNode,
+        MzmlImportNode
     })
     for(const NodeType of [
         DelimitedTextNode,
@@ -68,7 +70,8 @@ export function registerNodeTypes(){
         HoughTransformNode,
         DataCollectionImportNode,
         StoichiometricAnalysisNode,
-        MZMLExportNode
+        MZMLExportNode,
+        MzmlImportNode
     ]){
         SELF_SHAPED_NODES.add(NodeType)
     }

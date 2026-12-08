@@ -62,6 +62,7 @@ export const NODE_SOURCE_FILES=[
     "nodes/DataCollectionImportNode.js",
     "nodes/StoichiometricAnalysisNode.js",
     "nodes/MZMLExportNode.js",
+    "nodes/MzmlImportNode.js",
     "utils/index.js",
     "app/registerNodeTypes.js"
 ]

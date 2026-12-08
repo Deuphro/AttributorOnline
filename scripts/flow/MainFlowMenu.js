@@ -21,8 +21,8 @@ import {
     StoichiometricAnalysisNode,
     ThermoRawNode,
     TrimmerNode,
-    MZMLExportNode
-} from "../nodes/index.js"
+    MZMLExportNode,
+    MzmlImportNode } from "../nodes/index.js"
 
 export class MainFlowMenu extends Menu{
     constructor(configObject,title,origin,destination){
@@ -162,6 +162,14 @@ export class MainFlowMenu extends Menu{
                         }
                         case "delimitedText":
                             node = new DelimitedTextNode(
+                                title,
+                                origin,
+                                origin.channel.get("mainFlow"),
+                                {x:180,y:10}
+                            )
+                            break
+                        case "mzmlImport":
+                            node = new MzmlImportNode(
                                 title,
                                 origin,
                                 origin.channel.get("mainFlow"),
