@@ -176,6 +176,14 @@ function runKernelLocally(kernel,payload){
         //workers cannot import BAF, and must say so instead of resolving empty.
         throw new Error("Bruker BAF parsing requires Web Workers and the WASM build")
     }
+    if(kernel==="mzmlEncode"){
+        /* The encoder lives in Rust (XML escaping, little-endian packing,
+           base64) and there is no pure-JS twin: a second encoder is a second
+           contract, and the two would drift. A browser without workers exports
+           nothing and must say so rather than hand back a file that parses into
+           noise. */
+        throw new Error("mzML export requires Web Workers and the WASM build")
+    }
     if(kernel==="legacyPersistentHomology0D"){
         const {core,params}=payload
         const mode=params?.mode??"sublevel"

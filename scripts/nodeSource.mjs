@@ -61,6 +61,7 @@ export const NODE_SOURCE_FILES=[
     "nodes/HoughTransformNode.js",
     "nodes/DataCollectionImportNode.js",
     "nodes/StoichiometricAnalysisNode.js",
+    "nodes/MZMLExportNode.js",
     "utils/index.js",
     "app/registerNodeTypes.js"
 ]

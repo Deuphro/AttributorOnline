@@ -10,6 +10,11 @@ const defaultMenu={
               //layout. The label was the only thing out of date.
               "Import session":(e)=>{dispatchEvent(new CustomEvent('importSession',{detail:{msg:{format:"json",source:"file"}}}))},
               "Export session":(e)=>{dispatchEvent(new CustomEvent('exportSession',{detail:{msg:{format:"json",target:"file"}}}))},
+              hr:{},
+              //The whole-graph export: it opens a window that inventories every
+              //spectral output and writes ONE multi-spectrum mzML. The per-link
+              //export lives on the mzML Export node (below), never on a producer.
+              "Export mzML (all streams)...":(e)=>{dispatchEvent(new CustomEvent('openMzmlExport',{detail:{msg:""}}))},
         },
         Edit:{
             Undo:(e)=>{dispatchEvent(new CustomEvent('undo',{detail:{msg:""}}))},
@@ -127,6 +132,13 @@ const defaultMenu={
         "Tools":{
             "Chat":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Chat',type:'chat'}}}))},
             "Mass Calculator":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Mass Calculator',type:'massCalculator'}}}))}
+        },
+        "Export":{
+            //The sink node: branch spectrum outputs onto it to export them.
+            "mzML export node":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'mzML Export',type:'mzmlExport'}}}))},
+            //The whole-graph window: inventory every spectral stream and export
+            //the checked ones as one mzML file.
+            "Export mzML (all streams)...":()=>{dispatchEvent(new CustomEvent('openMzmlExport',{detail:{msg:""}}))}
         },
     }
 }

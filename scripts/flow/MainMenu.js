@@ -54,6 +54,7 @@ export class MainMenu extends Menu{
                 }
             },
             about(e){origin.about()},
+            openMzmlExport(e){origin.showMzmlExportDialog()},
             newSession(e){
                 origin.saveSessionSoon?.cancel()
                 purgeAll()

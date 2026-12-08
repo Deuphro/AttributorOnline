@@ -19,7 +19,8 @@ import {
     SimpleXYPlotNode,
     StoichiometricAnalysisNode,
     ThermoRawNode,
-    TrimmerNode
+    TrimmerNode,
+    MZMLExportNode
 } from "../nodes/index.js"
 import {NODE_CONSTRUCTORS,SELF_SHAPED_NODES} from "../utils/index.js"
 
@@ -47,7 +48,8 @@ export function registerNodeTypes(){
         MassCalculatorNode,
         HoughTransformNode,
         DataCollectionImportNode,
-        StoichiometricAnalysisNode
+        StoichiometricAnalysisNode,
+        MZMLExportNode
     })
     for(const NodeType of [
         DelimitedTextNode,
@@ -65,7 +67,8 @@ export function registerNodeTypes(){
         MassCalculatorNode,
         HoughTransformNode,
         DataCollectionImportNode,
-        StoichiometricAnalysisNode
+        StoichiometricAnalysisNode,
+        MZMLExportNode
     ]){
         SELF_SHAPED_NODES.add(NodeType)
     }

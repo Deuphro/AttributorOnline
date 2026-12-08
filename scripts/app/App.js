@@ -15,6 +15,8 @@ import {registerNodeTypes} from "./registerNodeTypes.js"
 import {clearLocalSession,debounce,exportSkeleton,parseSkeleton,readLocalSession,readPreferences,saveLocalSession,savePreferences,writeSession} from "../sessionStore.js"
 import {restoreSession} from "./restoreSession.js"
 import {OrbiSpinner,CycloSpinner} from "./Spinners.js"
+import {computePool} from "../workerPool.js"
+import {buildMzmlRequest,spectraInventory,describeStream,cvParamsFor} from "../mzmlOntology.js"
 
 registerNodeTypes()
 
@@ -1140,6 +1142,218 @@ export class App{
            where the import is over and every panel exists. */
         importedApp.applyPanelOrder()
         return importedApp
+    }
+    /* --------------------------------------------------------------------
+       LA FENÊTRE GLOBALE « Export mzML » — la surface d'export « par inventaire ».
+
+       Elle n'appartient à aucun nœud : elle parcourt le graphe, liste CHAQUE
+       sortie spectrale avec ses métadonnées et ses chips d'ontologie PSI-MS, et
+       laisse cocher plusieurs flux pour écrire UN fichier mzML multi-spectres.
+       Rien n'est mis en cache : l'inventaire est recalculé à chaque ouverture,
+       donc il ne peut pas rester périmé après un re-resolve. */
+    showMzmlExportDialog(){
+        const flow=this.channel.get("mainFlow")
+        const entries=spectraInventory(flow?.nodeSet??[])
+        const dialog=new Dialog("Export mzML",this,this.main)
+        stylize(dialog.DOMelt.window,{width:"44%",height:"62%",top:"18%",left:"28%"})
+        const content=dialog.DOMelt.content
+        content.replaceChildren()
+
+        const selection=new Set(entries.filter(entry=>entry.valid))
+        let exporting=false
+        const diagnostics=CE("div",{style:{display:"grid",gap:"3px"}},[])
+
+        const root=CE("div",{
+            style:{
+                display:"grid",
+                gridTemplateRows:"auto auto 1fr auto auto",
+                gap:"10px",
+                padding:"12px",
+                height:"100%",
+                boxSizing:"border-box",
+                fontSize:"13px",
+                color:"#e6ebf2"
+            }
+        },[])
+
+        root.appendChild(CE("div",{style:{color:"#c9d2e0",lineHeight:"1.4"}},[
+            "Every spectral output in the graph. Check the streams to include; the export writes a single mzML file."
+        ]))
+
+        /* Barre de contrôles : tout cocher / rien, nom de fichier, exporter.
+           Les checkboxes sont mémorisées dans une Map pour que ces boutons les
+           pilotent DIRECTEMENT : reconstruire la fenêtre réinitialiserait la
+           sélection (un « Select none » qui se recoche tout seul serait un
+           mensonge à l'utilisateur). */
+        const boxes=new Map()
+        const selectAll=CE("button",{
+            type:"button",
+            handleClick:()=>{
+                for(const entry of entries){
+                    if(!entry.valid) continue
+                    selection.add(entry)
+                    const box=boxes.get(entry)
+                    if(box) box.checked=true
+                }
+            },
+            style:this.smallButtonStyle()
+        },["Select all"])
+        const selectNone=CE("button",{
+            type:"button",
+            handleClick:()=>{
+                selection.clear()
+                for(const box of boxes.values()) box.checked=false
+            },
+            style:this.smallButtonStyle()
+        },["Select none"])
+        const fileName=CE("input",{
+            type:"text",
+            value:"attributor.mzML",
+            style:{...this.smallButtonStyle(),width:"180px",cursor:"text"}
+        })
+        const exportButton=CE("button",{
+            type:"button",
+            style:{
+                background:"rgba(201,224,43,0.16)",
+                color:"#c9e02b",
+                border:"1px solid #495162",
+                borderRadius:"6px",
+                padding:"6px 12px",
+                fontSize:"13px",
+                cursor:"pointer"
+            }
+        },["Exporter .mzML"])
+        exportButton.handleClick=async()=>{
+            if(exporting) return
+            const selected=entries.filter(entry=>entry.valid&&selection.has(entry))
+            if(!selected.length) return
+            exporting=true
+            exportButton.textContent="Encoding…"
+            exportButton.disabled=true
+            diagnostics.replaceChildren()
+            try{
+                const request=buildMzmlRequest({
+                    software:{name:"AttributorOnline",version:"0.1.0"},
+                    streams:selected,
+                    options:{precision:64}
+                })
+                const result=await computePool.run("mzmlEncode",request)
+                const messages=[...(request.skipped??[]).map(s=>`${s.title}: ${s.reason}`)]
+                if(Array.isArray(result?.diagnostics)) messages.push(...result.diagnostics)
+                for(const message of messages) diagnostics.appendChild(this.mzmlBadge(message))
+                this.downloadBlob(result.bytes,fileName.value||"attributor.mzML")
+            }catch(error){
+                console.error("[App] mzML export failed",error)
+                diagnostics.replaceChildren(this.mzmlBadge(`Export failed: ${error?.message??String(error)}`))
+            }finally{
+                exporting=false
+                exportButton.textContent="Exporter .mzML"
+                exportButton.disabled=false
+            }
+        }
+        root.appendChild(CE("div",{style:{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap"}},[
+            selectAll,selectNone,fileName,exportButton
+        ]))
+
+        /* Liste groupée par nœud producteur, en folders pliables. */
+        const list=CE("div",{style:{overflow:"auto",display:"grid",gap:"8px",alignContent:"start"}},[])
+        const groups=new Map()
+        for(const entry of entries){
+            const key=entry.nodeTitle
+            if(!groups.has(key)) groups.set(key,[])
+            groups.get(key).push(entry)
+        }
+        for(const [title,groupEntries] of groups){
+            const details=CE("details",{
+                open:true,
+                style:{border:"1px solid #2a3242",borderRadius:"6px",padding:"6px 8px",background:"#11151d"}
+            },[])
+            details.appendChild(CE("summary",{style:{cursor:"pointer",color:"#c9d2e0",fontSize:"13px"}},[
+                `${title} · ${groupEntries.length} stream(s)`
+            ]))
+            const groupList=CE("div",{style:{display:"grid",gap:"4px",marginTop:"6px"}},[])
+            for(const entry of groupEntries) groupList.appendChild(row(entry))
+            details.appendChild(groupList)
+            list.appendChild(details)
+        }
+        if(!entries.length){
+            list.appendChild(CE("div",{style:{color:"#8592a6",padding:"8px"}},[
+                "No spectral output found in the graph. Import a spectrum first."
+            ]))
+        }
+        root.appendChild(list)
+        root.appendChild(diagnostics)
+
+        /* Function DECLARATION (hoisted) rather than a const arrow: the list is
+           built above this point, and an arrow in the temporal dead zone would
+           throw the moment the first group is filled. */
+        function row(entry){
+            const checkbox=CE("input",{type:"checkbox",checked:entry.valid&&selection.has(entry),style:{marginTop:"3px"}})
+            boxes.set(entry,checkbox)
+            if(!entry.valid){checkbox.disabled=true}
+            checkbox.handleChange=e=>{
+                if(e.target.checked) selection.add(entry)
+                else selection.delete(entry)
+            }
+            const chips=CE("div",{style:{display:"flex",flexWrap:"wrap",gap:"4px",marginTop:"3px"}},[])
+            for(const param of cvParamsFor(entry)){
+                chips.appendChild(CE("span",{
+                    title:param.accession,
+                    style:{
+                        fontSize:"13px",
+                        color:"#9fb2cc",
+                        border:"1px solid #2a3242",
+                        borderRadius:"10px",
+                        padding:"1px 7px",
+                        background:"#0b0e14"
+                    }
+                },[`${param.accession} ${param.name}`]))
+            }
+            const line=CE("div",{style:{display:"grid",gap:"1px"}},[
+                CE("div",{style:{color:entry.valid?"#e6ebf2":"#ff9a9a",fontWeight:"600"}},[describeStream(entry)]),
+                CE("div",{style:{color:"#8592a6"}},[`source: ${entry.source??"unknown"}`])
+            ])
+            if(chips.childNodes.length) line.appendChild(chips)
+            if(!entry.valid) line.appendChild(CE("div",{style:{color:"#ff9a9a"}},[`not exportable: ${entry.reason}`]))
+            return CE("label",{
+                style:{display:"grid",gridTemplateColumns:"auto 1fr",gap:"8px",padding:"4px 6px",borderRadius:"4px",opacity:entry.valid?"1":"0.6"}
+            },[checkbox,line])
+        }
+        content.appendChild(root)
+    }
+    smallButtonStyle(){
+        return {
+            background:"#11151d",
+            color:"#e6ebf2",
+            border:"1px solid #2a3242",
+            borderRadius:"5px",
+            padding:"5px 8px",
+            fontSize:"13px",
+            cursor:"pointer"
+        }
+    }
+    mzmlBadge(message){
+        return CE("div",{
+            style:{
+                border:"1px solid #5a3030",
+                background:"#1c1216",
+                color:"#ffb3b3",
+                borderRadius:"5px",
+                padding:"4px 8px",
+                fontSize:"13px"
+            }
+        },[message])
+    }
+    downloadBlob(bytes,fileName){
+        const blob=new Blob([bytes],{type:"application/x-mzml"})
+        const url=URL.createObjectURL(blob)
+        const link=document.createElement("a")
+        link.href=url
+        link.download=fileName
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        setTimeout(()=>URL.revokeObjectURL(url),1000)
     }
     about(){
         let aboutDialog=new Dialog("About Attributor",this,this.main)

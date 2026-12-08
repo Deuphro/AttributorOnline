@@ -1478,6 +1478,21 @@ export function kmeans_cluster(data, n_samples, n_features, n_clusters, max_iter
 }
 
 /**
+ * The result of an encode: the file bytes and the names of any spectra that were
+ * refused. Returned as a plain JS object so the worker can postMessage it
+ * without a wasm-bindgen class (which would not survive structuredClone).
+ * @param {any} input
+ * @returns {any}
+ */
+export function mzml_encode(input) {
+    const ret = wasm.mzml_encode(input);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * Parse a Bruker BAF acquisition from its three in-memory files.
  *
  * `baf`, `idx` and `xtr` are the contents of the `.baf`, `.baf_idx` and
@@ -1755,6 +1770,16 @@ function __wbg_get_imports() {
             const ret = Reflect.get(arg0, arg1);
             return ret;
         }, arguments); },
+        __wbg_instanceof_Float64Array_6b453db2f8fb0d8f: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Float64Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
         __wbg_instanceof_Object_9108547bac1f91b1: function(arg0) {
             let result;
             try {
@@ -1770,6 +1795,10 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbg_length_0a535d686ab9ab83: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
+        __wbg_length_c2836cec62fd1752: function(arg0) {
             const ret = arg0.length;
             return ret;
         },
@@ -1796,6 +1825,10 @@ function __wbg_get_imports() {
             const ret = new Uint32Array(arg0);
             return ret;
         },
+        __wbg_new_f3375b05b49ca4cb: function(arg0) {
+            const ret = new Uint8Array(arg0);
+            return ret;
+        },
         __wbg_new_with_byte_offset_and_length_6e0f16f74ff694f8: function(arg0, arg1, arg2) {
             const ret = new Float64Array(arg0, arg1 >>> 0, arg2 >>> 0);
             return ret;
@@ -1808,6 +1841,10 @@ function __wbg_get_imports() {
             const ret = new Uint32Array(arg0, arg1 >>> 0, arg2 >>> 0);
             return ret;
         },
+        __wbg_new_with_byte_offset_and_length_c74776d039a72b10: function(arg0, arg1, arg2) {
+            const ret = new Uint8Array(arg0, arg1 >>> 0, arg2 >>> 0);
+            return ret;
+        },
         __wbg_push_21bb9239c3345f03: function(arg0, arg1) {
             const ret = arg0.push(arg1);
             return ret;
@@ -1815,6 +1852,9 @@ function __wbg_get_imports() {
         __wbg_reading_new: function(arg0) {
             const ret = Reading.__wrap(arg0);
             return ret;
+        },
+        __wbg_set_4ea5383d55dc7b9d: function(arg0, arg1, arg2) {
+            arg0.set(arg1, arg2 >>> 0);
         },
         __wbg_set_b332ac4f23f35c19: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = Reflect.set(arg0, arg1, arg2);

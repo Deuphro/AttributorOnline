@@ -20,7 +20,8 @@ import {
     SimpleXYPlotNode,
     StoichiometricAnalysisNode,
     ThermoRawNode,
-    TrimmerNode
+    TrimmerNode,
+    MZMLExportNode
 } from "../nodes/index.js"
 
 export class MainFlowMenu extends Menu{
@@ -296,6 +297,15 @@ export class MainFlowMenu extends Menu{
                                 {x:180,y:10}
                             )
                             break
+                        case "mzmlExport": {
+                            node = new MZMLExportNode(
+                                title,
+                                origin,
+                                origin.channel.get("mainFlow"),
+                                {x:180,y:10}
+                            )
+                            break
+                        }
                         default:
                             node = new Node(
                                 title,

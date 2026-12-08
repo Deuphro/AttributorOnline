@@ -11,6 +11,10 @@ mod fkmd;
 mod forest;
 mod hough;
 mod kmeans;
+//the mzML encoder: XML escaping, little-endian packing and base64 done in Rust
+//so the front needs no XML library and no npm dependency. It serialises
+//vocabulary decisions made in scripts/mzmlOntology.js; it does not invent them.
+mod mzml;
 mod pca;
 mod persistence;
 mod spectral;
@@ -53,6 +57,7 @@ pub use emgmm::gmm2d_em;
 //is estimated from the data — from the grid, because asking it of the pairs is
 //O(n^4) and asking it of a few thousand cells is not.
 pub use hough::{hough_accumulate, hough_prepare, hough_smooth, hough_transform};
+pub use mzml::mzml_encode;
 
 #[wasm_bindgen]
 pub fn compute(a: i32, b: i32) -> i32 {

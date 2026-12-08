@@ -47,6 +47,21 @@ const kernels={
         }
         return {core}
     },
+    /* mzML export: the spectra arrive as Float64Arrays already extracted from
+       their Waves; the kernel escapes, packs little-endian and base64s the file.
+       The vocabulary decisions (source format, processing steps, polarity) were
+       made in scripts/mzmlOntology.js and travel in the payload — the kernel
+       serialises them rather than deciding them, so the "verify the accession"
+       rule lives in one testable JS module. It returns {bytes, diagnostics}; a
+       spectrum whose m/z is not strictly increasing is dropped and named there,
+       never written as invalid markup. */
+    async mzmlEncode(payload){
+        await ensureWasm()
+        if(typeof rust.mzml_encode!=="function"){
+            throw new Error("rust mzml_encode is missing (stale pkg build?)")
+        }
+        return rust.mzml_encode(payload)
+    },
     async persistentHomology0D({core,params}){
         const mode=params?.mode??"sublevel"
         const stride=params?.stride??1
