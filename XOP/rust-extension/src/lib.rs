@@ -15,6 +15,10 @@ mod kmeans;
 //so the front needs no XML library and no npm dependency. It serialises
 //vocabulary decisions made in scripts/mzmlOntology.js; it does not invent them.
 mod mzml;
+//the mzML parser: the byte-level twin of scripts/mzmlParse.js parseMzmlRaw, so
+//scripts/mzmlParseParity.test.mjs can prove both sides agree byte for byte. It
+//does NOT decode numbers — that stays in finishSpectra (JS only).
+mod mzml_parse;
 mod pca;
 mod persistence;
 mod spectral;
@@ -58,6 +62,7 @@ pub use emgmm::gmm2d_em;
 //O(n^4) and asking it of a few thousand cells is not.
 pub use hough::{hough_accumulate, hough_prepare, hough_smooth, hough_transform};
 pub use mzml::mzml_encode;
+pub use mzml_parse::mzml_parse;
 
 #[wasm_bindgen]
 pub fn compute(a: i32, b: i32) -> i32 {

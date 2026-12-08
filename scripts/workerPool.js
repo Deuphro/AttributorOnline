@@ -23,6 +23,13 @@ import {growForest} from "./forest.js"
 //Le repli local de l'EM est le module de référence, comme le worker l'importe.
 import {fitGmm2d} from "./emGmm.js"
 import {fitDistributionKernelJS} from "./distributionFitKernel.js"
+/* L'import mzML sans worker: le scanner XML et la base64 vivent dans le jumeau
+   JS pur (parseMzmlRaw), strictement identique au noyau Rust (les deux sont
+   testés octet à octet par mzmlParseParity.test.mjs). Le décodage numérique
+   arrive ensuite par finishSpectra — la MÊME fonction que le worker importe.
+   Sans ce sas, un navigateur sans worker importerait en secouant des exemples
+   ou pas du tout: ici il ne peut pas dériver, c'est le même module. */
+import {parseMzmlRaw,finishSpectra} from "./mzmlParse.js"
 class WorkerPool{
     constructor(size){
         this.size=Math.max(1,Math.min(size??((navigator.hardwareConcurrency||2)-1),4))
@@ -183,6 +190,14 @@ function runKernelLocally(kernel,payload){
            nothing and must say so rather than hand back a file that parses into
            noise. */
         throw new Error("mzML export requires Web Workers and the WASM build")
+    }
+    if(kernel==="mzmlParse"){
+        /* Pas de worker ici: parseMzmlRaw est le jumeau pur du noyau Rust —
+           c'est un fait prouvé par le test de parité byte à byte — et
+           finishSpectra est le MÊME module que le worker importe, donc le
+           décodage numérique ne peut pas diverger entre les deux chemins. */
+        const {text,fileName,sourceWaveId}=payload
+        return finishSpectra(parseMzmlRaw(text),{fileName,sourceWaveId})
     }
     if(kernel==="legacyPersistentHomology0D"){
         const {core,params}=payload

@@ -10,6 +10,12 @@ import {growForest} from "./forest.js"
    copie dériverait du noyau sans que rien ne le dise. */
 import {fitGmm2d,unpackGmm2dFlat} from "./emGmm.js"
 import {fitDistributionKernelJS} from "./distributionFitKernel.js"
+/* L'import mzML en deux étages: le noyau Rust (mzml_parse) scanne le XML et
+   décode la base64 — le jumeau octet à octet de scripts/mzmlParse.js — puis
+   finishSpectra décode les nombres en Float64Array. CE décodage n'existe
+   QU'ICI (module partagé), jamais côté Rust, pour que l'endianness et
+   l'arrondi n'aient qu'une implémentation. */
+import {parseMzmlRaw,finishSpectra} from "./mzmlParse.js"
 
 let wasmReady=null
 //Log-histogram bar density, kept in step with LOG_BINS_PER_DECADE in trim.rs
@@ -61,6 +67,26 @@ const kernels={
             throw new Error("rust mzml_encode is missing (stale pkg build?)")
         }
         return rust.mzml_encode(payload)
+    },
+    /* mzML import: the Rust byte-twin mzml_parse scans the XML and decodes the
+       base64, then finishSpectra turns the raw bytes+flags into Float64Arrays.
+       The numeric decode lives ONLY in finishSpectra (shared module), so the
+       worker path and the no-worker path cannot drift. A stale pkg build (no
+       mzml_parse) falls back to the pure-JS twin — same contract, same bytes. */
+    async mzmlParse(payload){
+        const {text,fileName,sourceWaveId}=payload
+        let raw
+        try{
+            await ensureWasm()
+            if(typeof rust.mzml_parse!=="function"){
+                throw new Error("rust mzml_parse is missing (stale pkg build?)")
+            }
+            raw=rust.mzml_parse(text)
+        }catch(err){
+            console.warn("[kernelWorker] rust mzml_parse unavailable, JS twin:",err)
+            raw=parseMzmlRaw(text)
+        }
+        return finishSpectra(raw,{fileName,sourceWaveId})
     },
     async persistentHomology0D({core,params}){
         const mode=params?.mode??"sublevel"
