@@ -167,7 +167,7 @@ export class MzmlImportNode extends NodeWithAccordion{
             for(const file of e.dataTransfer.files) this.readFile(file)
         })
         const loader = CE("input",{type:"file",accept:".mzml",style:{display:"none"}},[])
-        loader.addEventListener("change",()=>{for(const f of e.target.files) this.readFile(f); e.target.value=""})
+        loader.addEventListener("change",(e)=>{for(const f of e.target.files) this.readFile(f); e.target.value=""})
         dropzone.addEventListener("click",()=>loader.click())
         content.appendChild(dropzone)
         if(state.fileName){
