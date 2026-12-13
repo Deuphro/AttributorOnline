@@ -1,6 +1,7 @@
-import * as THREE from "https://unpkg.com/three@0.160.1/build/three.module.js"
+import * as THREE from "../resources/vendor/three.module.js"
 
-export const THREE_CDN_3D="https://unpkg.com/three@0.160.1/build/three.module.js"
+/* exact copy of the module, vendored locally for offline use (desktop) */
+export const THREE_CDN_3D="/resources/vendor/three.module.js"
 
 /* =====================================================================
    GLSceneLayer — the BACK layer of the 3D sandwich.

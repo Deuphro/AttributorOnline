@@ -1,0 +1,83 @@
+# ---------------------------------------------------------------------------
+# Attributor Online — desktop release pipeline.
+#
+# Builds the Electron packages for the three desktop OSes:
+#   - Windows : NSIS installer + portable .exe
+#   - macOS   : .dmg + .zip (Intel & Apple Silicon)
+#   - Linux   : AppImage + .deb
+#
+# Triggers:
+#   - workflow_dispatch : "Run workflow" button in GitHub Actions (build on demand)
+#   - push tag v*       : builds and attaches the packages to a GitHub Release
+#
+# A packaged app is not "compiled on the fly" by end users: the three
+# installers are produced by this pipeline and distributed from the GitHub
+# Release page. Users only download and run the installer for their OS.
+# ---------------------------------------------------------------------------
+name: Build desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: --win nsis portable
+            patterns: desktop/dist/*.exe
+          - os: ubuntu-latest
+            target: --linux AppImage deb
+            patterns: |
+              desktop/dist/*.AppImage
+              desktop/dist/*.deb
+          - os: macos-latest
+            target: --mac dmg zip
+            patterns: |
+              desktop/dist/*.dmg
+              desktop/dist/*.zip
+    runs-on: ${{ matrix.os }}
+    env:
+      # No code-signing certificate in CI for now: build unsigned packages
+      # (macOS Gatekeeper will warn; fine for a first public release).
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build package
+        working-directory: desktop
+        run: npm run dist -- ${{ matrix.target }}
+
+      - name: Upload artifact (manual run)
+        uses: actions/upload-artifact@v4
+        with:
+          name: attributor-${{ matrix.os }}
+          path: ${{ matrix.patterns }}
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release (tag push)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.patterns }}

@@ -1,5 +1,4 @@
 // Importation des modules nécessaires
-console.log(process.env)
 const http = require('http');
 const https = require('https')
 const { exec , spawn } = require('child_process');
@@ -17,10 +16,15 @@ if (process.env.ENABLE_CHAT === 'true') {
   }
 }
 
-// Configuration du serveur HTTP
-const hostname = '0.0.0.0';
-const port = 8080;
-const toolsPort=3001
+// Configuration du serveur HTTP.
+// Le shell desktop (Electron) lance ce fichier avec des ports libres pilotés
+// par l'environnement: HOST/PORT/TOOLS_PORT/ENABLE_TOOLS/UPLOADS_DIR.
+const hostname = process.env.HOST || '0.0.0.0';
+const port = Number(process.env.PORT) || 8080;
+const toolsPort = Number(process.env.TOOLS_PORT) || 3001;
+// Racine des uploads MsConvert: déplaçable (la desktop l'installe dans
+// userData, là où le dossier de l'application n'est pas toujours en écriture).
+const UPLOADS_DIR = process.env.UPLOADS_DIR || path.join(__dirname, 'uploads');
 /*
 const SSLoptions={
     key:fs.readFileSync('/etc/letsencrypt/live/attributor.fr/privkey.pem'),
@@ -112,8 +116,8 @@ function serveStaticFileLimited(req, res) {
 function serveUploadsFile(req, res) {
     const urlPath = req.url.replace(/^\/uploads\/outputs\//, '')
     const safePath = path.basename(urlPath)
-    const filePath = path.join(__dirname, 'uploads', 'outputs', safePath)
-    const uploadsDir = path.join(__dirname, 'uploads', 'outputs')
+    const filePath = path.join(UPLOADS_DIR, 'outputs', safePath)
+    const uploadsDir = path.join(UPLOADS_DIR, 'outputs')
     if (!filePath.startsWith(uploadsDir)) {
         res.writeHead(403, { 'Content-Type': 'text/plain' })
         res.end('Forbidden')
@@ -177,8 +181,8 @@ const server = http.createServer((req, res) => {
                                     res.end('Only .raw files are accepted')
                                     return
                                 }
-                                const filePath=path.join(__dirname,'uploads',safeName)
-                                const uploadsDir=path.join(__dirname,'uploads')
+                                const filePath=path.join(UPLOADS_DIR,safeName)
+                                const uploadsDir=path.join(UPLOADS_DIR)
                                 if(!filePath.startsWith(uploadsDir)){
                                     res.writeHead(403, { 'Content-Type': "text/html" })
                                     res.end('Forbidden')
@@ -186,14 +190,19 @@ const server = http.createServer((req, res) => {
                                 }
                                 fs.writeFileSync(filePath,content)//,{encoding:'binary'})
                                 res.writeHead(201, { 'Content-Type': "text/html" })
-                                res.write(`${fileName} is on the server waiting for msConvert.\r\n`)
-                                const winePath = '/usr/bin/wine'; // Assurez-vous que c'est le chemin correct vers l'exécutable wine
-                                const msconvertPath = path.join(__dirname, 'msConverter', 'msconvert.exe'); // Chemin absolu vers msconvert.exe
-                                const inputFilePath = path.join(__dirname, 'uploads', fileName); // Chemin absolu vers le fichier d'entrée
-                                const outputDirPath = path.join(__dirname, 'uploads', 'outputs'); // Chemin absolu vers le répertoire de sortie
-                                // Arguments pour le processus spawn
-                                const args = [msconvertPath, inputFilePath, '-o', outputDirPath, '--text'];
-                                const child = spawn(winePath, args)
+                                res.write(`${safeName} is on the server waiting for msConvert.\r\n`)
+                                const msconvertPath = path.join(__dirname, 'msConverter', 'msconvert.exe');
+                                const inputFilePath = path.join(UPLOADS_DIR, safeName);
+                                const outputDirPath = path.join(UPLOADS_DIR, 'outputs');
+                                // Sur Windows (notamment la desktop), msconvert.exe tourne en
+                                // natif ; sur le serveur Linux de production, il passe par wine.
+                                let child;
+                                if (process.platform === 'win32') {
+                                    child = spawn(msconvertPath, [inputFilePath, '-o', outputDirPath, '--text']);
+                                } else {
+                                    const winePath = '/usr/bin/wine';
+                                    child = spawn(winePath, [msconvertPath, inputFilePath, '-o', outputDirPath, '--text']);
+                                }
                                 child.stdout.on('data', (data) => {
                                     console.log(`stdout: ${data}`);
                                 });
@@ -203,11 +212,11 @@ const server = http.createServer((req, res) => {
                                 child.on('close', (code) => {
                                     console.log(`Child process exited with code ${code}`);
                                     if(code===0){
-                                        const textFileName=fileName.replace(".raw",".txt")
-                                        res.write(`${fileName} has been correctly converted and is ready for download.`)
+                                        const textFileName=safeName.replace(".raw",".txt")
+                                        res.write(`${safeName} has been correctly converted and is ready for download.`)
                                         res.end(textFileName)
                                     }else{
-                                        res.write(`${fileName} has NOT been correctly converted.`)
+                                        res.write(`${safeName} has NOT been correctly converted.`)
                                         res.end()
                                     }
                                 })

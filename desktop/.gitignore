@@ -1,0 +1,3 @@
+# Node & build output
+node_modules/
+dist/

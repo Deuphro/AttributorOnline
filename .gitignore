@@ -116,3 +116,8 @@ resources/rtms/R/rtmsPeak.R
 resources/rtms/R/rtmsPlotting.R
 resources/rtms/R/rtmsSample.R
 resources/rtms/R/rtmsSpectrum.R
+
+# --- desktop (Electron shell) ---
+desktop/node_modules/
+desktop/dist/
+

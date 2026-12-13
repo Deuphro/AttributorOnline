@@ -1,5 +1,5 @@
 import {App,restoreSession} from "./app/index.js"
-import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7/+esm"
+import * as d3 from "../resources/vendor/d3.module.js"
 import * as util from "./util.js"
 import {clearSession,readSession} from "./sessionStore.js"
 import init,* as rust from '../XOP/rust-extension/pkg/attribrustor.js'

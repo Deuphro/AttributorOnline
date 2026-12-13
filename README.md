@@ -118,7 +118,7 @@
 
 ## <span style="color:#9b59b6">📚 Documentation</span>
 - **In-app technical documentation** (node catalog, node reference, compute layer conventions, memory layouts) is available on the **homepage**.
-- A **desktop version** for offline use is **under development**.
+- A **desktop version** (Electron, fully offline) lives in [`desktop/`](desktop/README.md).
 
 ---
 ---

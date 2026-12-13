@@ -1,0 +1,93 @@
+# Attributor Online — packaging configuration (electron-builder).
+# The web app + its Node backend live one level up; they are copied as
+# extraResources (not asar) so the in-process server can serve and write them.
+
+appId: fr.attributor.desktop
+productName: Attributor Online
+copyright: Copyright (C) 2026 Deuphro
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - main.js
+  - package.json
+
+extraResources:
+  - from: ..
+    to: app
+    filter:
+      - "**/*"
+      - "!**/node_modules/**"
+      - "!desktop/**"
+      - "!**/.git/**"
+      - "!**/.cache/**"
+      - "!**/.vscode/**"
+      - "!**/uploads/**"
+      - "!nist/**"
+      - "!certificates/**"
+      - "!TOOLS/**"
+      - "!FRONTPAGE/**"
+      - "!data/testData/**"
+      - "!XOP/rust-extension/target/**"
+      - "!XOP/thermorawfile-patched/**"
+      - "!resources/rtms/**"
+      - "!resources/ProcAttributorLegacy/**"
+      - "!resources/prototype_chat/**"
+      - "!scripts/**/*.mjs"
+      - "!**/*.test.mjs"
+      - "!*.raw"
+      - "!*.txt"
+      - "!*.log"
+      - "!package-lock.json"
+      - "!package.json"
+      - "!README*"
+      - "!LICENSE"
+      - "!THIRD_PARTY_LICENSES.md"
+      - "!EXPORT_MZML_PROMPT.md"
+
+npmRebuild: false
+asar: true
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  # No global win.artifactName: the NSIS and the portable target both produce
+  # a .exe and would silently overwrite each other. Each target sets its own
+  # distinct name below, so the smart download button can tell them apart.
+
+mac:
+  # .icns is generated automatically from build/icon.png (512x512) by
+  # electron-builder. arch is omitted on purpose: on CI each runner builds
+  # for its own architecture (Intel or Apple Silicon).
+  icon: build/icon.png
+  target:
+    - target: dmg
+    - target: zip
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
+linux:
+  icon: build/icon.png
+  category: Science
+  maintainer: Deuphro
+  synopsis: Attributor Online desktop (offline)
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${productName}-${version}-setup-${arch}.${ext}
+
+portable:
+  artifactName: ${productName}-${version}-portable-${arch}.${ext}
