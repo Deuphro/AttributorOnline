@@ -151,7 +151,7 @@ We welcome contributions! Here’s how you can help:
 ---
 ---
 ## <span style="color:#e67e22">📜 License</span>
-This project is licensed under the **[MIT License](#)**.
+This project is licensed under the **GNU General Public License, version 3 or later ([GPL-3.0-or-later](https://www.gnu.org/licenses/gpl-3.0.txt))**.
 
 ---
 ---
@@ -163,7 +163,7 @@ This project is licensed under the **[MIT License](#)**.
 ---
 ---
 ### <span style="color:#2ecc71">🌟 Badges</span>
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)
 ![Rust](https://img.shields.io/badge/Rust-1.70+-orange)
 ![WebAssembly](https://img.shields.io/badge/WebAssembly-WASM-purple)
 ![Status: Active](https://img.shields.io/badge/Status-Active-green)

@@ -2,6 +2,10 @@
 name = "attribrustor"
 version = "0.1.0"
 edition = "2018"
+license = "GPL-3.0-or-later"
+# The crate embeds src/bruker.rs, a port of the GPL-3.0-or-later RTMS Bruker
+# BAF reader; the whole crate therefore falls under the GPL-3.0-or-later.
+# See THIRD_PARTY_LICENSES.md and LICENSE at the repository root.
 
 [dependencies]
 wasm-bindgen = "0.2.129"

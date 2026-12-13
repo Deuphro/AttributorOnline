@@ -301,9 +301,7 @@ their own `DESCRIPTION` file stating `License: GPL (>= 3)`.
 
 ## This Project's License
 
-The Attributor Online application itself (the JavaScript/TypeScript/Rust code in this repository) is licensed under its own terms. The third-party dependencies above are used as libraries and their licenses apply only to those specific components.
-
-For the main project license, see `LICENSE` (if present) or the project's distribution terms.
+The Attributor Online application is distributed under the **GNU General Public License, version 3 or later (GPL-3.0-or-later)**. The RTMS-derived Bruker BAF reader ([`XOP/rust-extension/src/bruker.rs`](#rtms-r-toolkit-for-mass-spectrometry)) is compiled into the shipped WebAssembly module, so — by the copyleft terms of the GPL — the entire distributed work is released under the GPL-3.0-or-later. The full license text is available at https://www.gnu.org/licenses/gpl-3.0.txt and is shipped as `LICENSE` at the repository root.
 
 ---
 

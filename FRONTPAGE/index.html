@@ -466,6 +466,18 @@
             with the better <code>d</code>, and each choice survives the next resolve.</p>
         </div>
 
+        <div class="card star">
+            <h3>🔗 Matching center</h3>
+            <p>When several sources disagree on a peak, the choice no longer has to be the sieve's last
+            word. The Matching center reads multiplexed formula collections, recomputes every marriage
+            with the rules you enable, and measures the <strong>marriage deltas</strong> — what was
+            proposed, what was kept, where the two disagree. Re-inspection is per target, applies
+            immediately and republishes; the dashboard above the list tells you at a glance how many
+            marriages moved and in which direction. Formulas can also be grouped by the binary tests you
+            tick — element composition, source membership, structure — into patterns with a dendrogram
+            and Venn regions.</p>
+        </div>
+
         <div class="card">
             <h3>🧬 Formula collections &amp; clustering</h3>
             <p>The attributed formulas are a live, editable, exportable set — browsable by molecule,
@@ -522,12 +534,14 @@
         </div>
 
         <div class="card">
-            <h3>📂 Flexible import</h3>
-            <p>Load delimited text files with configurable separators and columns, or convert raw
-            <code>.raw</code> files through the msConvert service. <strong>Direct native
-            <code>.raw</code> import</strong> is also available via the thermorawfile Rust crate, in the
-            browser — no .NET, no DLL, with a metadata pass that bounds every filter by what the file
-            actually holds.</p>
+            <h3>📂 File I/O — import &amp; mzML export</h3>
+            <p>Load delimited text with configurable separators, <strong>mzML files</strong>, Bruker
+            <code>.d</code> folders, or several files at once in a Data collection import. Native Thermo
+            <code>.raw</code> import also runs in the browser via the thermorawfile Rust crate — no
+            .NET, no DLL, with a metadata pass that bounds every filter by what the file actually holds
+            (msConvert stays available for the other conversions). Export any spectrum as
+            <strong>standards-compliant mzML</strong>, PSI-MS ontologies included, from the export node
+            or from the whole-graph window.</p>
         </div>
 
         <div class="card">
@@ -543,9 +557,10 @@
         </div>
 
         <div class="card">
-            <h3>💾 Portable sessions</h3>
-            <p>Export and import the complete pipeline as JSON, with session versioning and faithful
-            restoration of the data structures.</p>
+            <h3>💾 Portable sessions &amp; flows</h3>
+            <p>Export and import the complete session as JSON, with session versioning and faithful
+            restoration of the data structures — or share the <em>flow</em> alone (nodes, settings and
+            wiring, without the data) to reopen it against another dataset.</p>
         </div>
 
     </div>
@@ -560,7 +575,7 @@
             <span class="flow-op">Attributor node pipeline</span>
             <span class="flow-step hot">Attribution <em>Rust/WASM</em></span>
             <span class="flow-step hot">Calibration</span>
-            <span class="flow-step">Plots &amp; export</span>
+            <span class="flow-step">Plots &amp; mzML export</span>
         </div>
     </div>
 
@@ -656,7 +671,9 @@ index(i, 1)          // Y of point i</pre>
         <details class="catalogue">
             <summary><strong>Node catalogue</strong> — every menu entry, and the anchors it has</summary>
             <p>
-                The flow menu creates nodes by category. Each one is documented on its own card below.
+                The flow menu creates nodes by category. Each one is documented on its own card below —
+                <em>mzML file</em> and <em>mzML export node</em> share a single card, because they are
+                one format.
             </p>
             <table class="spec">
                 <tr>
@@ -668,15 +685,20 @@ index(i, 1)          // Y of point i</pre>
                 <tr><td>Data</td><td><strong>Delimited text</strong></td><td>— (file dropped on the node)</td><td>1 wave</td></tr>
                 <tr><td>Data</td><td><strong>Thermo .raw file</strong></td><td>— (file dropped on the node)</td><td>one wave per scan</td></tr>
                 <tr><td>Data</td><td><strong>Bruker .d (BAF)</strong></td><td>- (folder dropped on the node)</td><td>1 wave</td></tr>
+                <tr><td>Data</td><td><strong>mzML file</strong></td><td>— (file dropped on the node)</td><td>one wave per spectrum</td></tr>
+                <tr><td>Data</td><td><strong>Data collection import</strong></td><td>— (files or folders dropped on the node)</td><td>2 — multiplex waves, single wave</td></tr>
+                <tr><td>Data</td><td><strong>mzML export node</strong></td><td>1 anchor — spectrum waves to export (multiplexed)</td><td>— (downloads one .mzML)</td></tr>
                 <tr><td>Operation</td><td><strong>Trimmer</strong></td><td>1 anchor — 1D/2D waves</td><td>1 — trimmed wave per input</td></tr>
                 <tr><td>Operation</td><td><strong>Peak picking</strong></td><td>1 anchor — 1D/2D waves</td><td>1 — peak list per input</td></tr>
                 <tr><td>Operation</td><td><strong>Hough Transform</strong></td><td>1 anchor — XY waves, accumulated</td><td>1 — the (slope, intercept) surface</td></tr>
                 <tr><td>Operation</td><td><strong>Calibration</strong></td><td>2 — collections, then spectra</td><td>1 — corrected wave per input</td></tr>
                 <tr><td>Display</td><td><strong>Simple XY plot</strong></td><td>1 anchor — waves to draw</td><td>— (display only)</td></tr>
                 <tr><td>Display</td><td><strong>F-KMD</strong></td><td>1 anchor — XY waves</td><td>1 — defect wave per input</td></tr>
+                <tr><td>Display</td><td><strong>Sankey</strong></td><td>1 — FormulaCollections (multiplexed)</td><td>1 — pass-through of all collections</td></tr>
                 <tr><td>Chemistry</td><td><strong>Formula collections</strong></td><td>1 — FormulaCollections</td><td>1 — the current collection</td></tr>
                 <tr><td>Chemistry</td><td><strong>Attribution</strong></td><td>2 — XY waves, then pattern collections</td><td>2 — attributions, network trees</td></tr>
                 <tr><td>Chemistry</td><td><strong>Isotopic mask</strong></td><td>1 — FormulaCollections (multiplexed)</td><td>1 — one masked collection per input</td></tr>
+                <tr><td>Chemistry</td><td><strong>Matching center</strong></td><td>1 — FormulaCollections (multiplexed)</td><td>1 — re-married collections per source</td></tr>
                 <tr><td>Chemistry</td><td><strong>Stoichiometric analysis</strong></td><td>2 — collections (multiplexed), then one optional collection</td><td>— (3D views and fits)</td></tr>
                 <tr><td>Tools</td><td><strong>Mass Calculator</strong></td><td>— (formula typed or clicked)</td><td>— (dialog only)</td></tr>
                 <tr><td>Tools</td><td><strong>Chat</strong></td><td>— (WebSocket)</td><td>—</td></tr>
@@ -685,10 +707,13 @@ index(i, 1)          // Y of point i</pre>
                 The <em>Flow</em> menu holds commands rather than nodes: <em>Resolve</em>, which
                 recomputes only the nodes whose settings or inputs have changed,
                 <em>Force resolve</em>, which recomputes the whole graph,
-                <em>Arrange nodes</em>, <em>Select all</em> / <em>Clear selection</em>, and
-                <em>Save selection as pattern…</em> / <em>Paste pattern…</em>, which store the selected
-                nodes — their type, settings and wiring, never their data — under a name, for reuse in this
-                session or another one.
+                <em>Arrange nodes</em>, and <em>Select all</em> / <em>Clear selection</em>.
+                <em>Export flow (without data)…</em> / <em>Import flow…</em> save or load the whole
+                graph — its nodes, settings and wiring, <em>never its data</em> — as a JSON file, to
+                reopen against another dataset or to share the shape of an experiment.
+                <em>Save selection as pattern…</em> / <em>Paste pattern…</em> do the same for a subset:
+                the selected nodes — their type, settings and wiring, never their data — are stored under
+                a name, for reuse in this session or another one.
             </p>
         </details>
 
@@ -699,7 +724,7 @@ index(i, 1)          // Y of point i</pre>
         </p>
 
         <div class="node-toolbar" id="nodeToolbar">
-            <input type="search" id="nodeSearch" placeholder="Search the nodes — otsu, hough, mz, clustering, envelope, stoichiometric, funnel…" aria-label="Search the node reference" />
+            <input type="search" id="nodeSearch" placeholder="Search the nodes — otsu, hough, mz, mzml, sankey, matching, clustering, envelope, stoichiometric, funnel…" aria-label="Search the node reference" />
             <div class="chipset" id="nodeChips"></div>
             <span class="node-count" id="nodeCount"></span>
         </div>
@@ -829,6 +854,101 @@ index(i, 1)          // Y of point i</pre>
                 </td>
             </tr>
         </table>
+
+        <h4 data-node="mzml" data-menu="Data" data-keys="mzml import export sink source spectrum scan base64 xml psi-ms ontology cvparam accession rust wasm kernel mzmlEncode mzmlParse zlib compression precision 64-bit 32-bit float stream inventory multiplex download nativeid source file data processing centroid profile polarity scan start time mz array intensity array round trip session little endian">mzML <span class="badge">import</span> <span class="badge">export</span> <span class="badge">PSI-MS</span></h4>
+        <p>
+            Two menu entries, one format. <strong>mzML file</strong> is a source node: drop a
+            <code>.mzml</code> file and the XML scan plus the base64 arrays are decoded off the main
+            thread by the <code>mzmlParse</code> kernel — a Rust/WASM function with a pure-JS twin,
+            proven byte-identical — and every readable spectrum becomes one
+            <code>Wave</code> with its <code>scanNumber</code>, <code>msLevel</code>, retention time
+            and polarity. <strong>mzML export node</strong> is a <em>sink</em>: it has no outputs, you
+            link one or several spectrum outputs onto its single input, and it writes a
+            standards-compliant mzML from the streams you tick. The global window
+            <em>Data ▸ Export ▸ “Export mzML (all streams)…”</em> does the same at graph scale. As a
+            product rule, export never lives on a producer node: it lives in the sink and in that
+            window, and nowhere else.
+        </p>
+
+        <table class="spec">
+            <tr>
+                <th style="width:180px">Item</th>
+                <th>Specification</th>
+            </tr>
+            <tr>
+                <td>Import — inputs</td>
+                <td><strong>none</strong> — a source node. Drop a <code>.mzml</code> file or pick it
+                with the file button.</td>
+            </tr>
+            <tr>
+                <td>Import — outputs</td>
+                <td><strong>1 output</strong> — one <code>Wave</code> per readable spectrum, in file
+                order, each carrying <code>title</code>, <code>fileName</code>, <code>scanNumber</code>,
+                <code>msLevel</code> (default 1) and, when the file states them, <code>rt</code> and
+                <code>polarity</code>. A spectrum whose two arrays cannot be decoded is skipped and named
+                on the node; a file with no readable spectrum is reported as an error, never as an empty
+                success.</td>
+            </tr>
+            <tr>
+                <td>Export — inputs</td>
+                <td><strong>1 input</strong> — SOCKET.WAVE, multiplexed. Any number of parents, each
+                with any number of waves; values that are not Waves are ignored and counted.</td>
+            </tr>
+            <tr>
+                <td>Export — outputs</td>
+                <td><strong>none</strong> — a sink. It collects, lists, lets you check, then triggers the
+                encoding and the download.</td>
+            </tr>
+            <tr>
+                <td>Export settings</td>
+                <td>File name (default <code>attributor.mzML</code>), precision (<code>64</code> or
+                <code>32</code>-bit float), compression (<code>no compression</code>; zlib is a declared
+                extension point). Per-wave checkboxes are remembered <em>by Wave</em>, not by the
+                settings, so a re-resolved wave keeps the box it had.</td>
+            </tr>
+            <tr>
+                <td>Global window</td>
+                <td><em>Data ▸ Export ▸ “Export mzML (all streams)…”</em> inventories every spectral
+                output of the graph — recomputed on each open, nothing cached — grouped by producer node,
+                with <em>Select all</em> / <em>Select none</em> and one shared file name. It writes one
+                multi-spectrum mzML exactly like the sink.</td>
+            </tr>
+            <tr>
+                <td>Exportable</td>
+                <td>Only a <code>[n,2]</code> Wave whose m/z column is <strong>strictly increasing</strong>.
+                A plateau or an inversion would make a well-formed but false file, so it is refused with
+                its reason; 1D traces are not spectra and are never exported.</td>
+            </tr>
+            <tr>
+                <td>PSI-MS ontologies</td>
+                <td>Decided in <code>mzmlOntology.js</code>, verified against psi-ms.obo, serialized by
+                the Rust <code>mzmlEncode</code> kernel: <code>MS:1000584</code> mzML format,
+                <code>MS:1000514/0515</code> m/z and intensity arrays, <code>MS:1000521/0523</code>
+                32/64-bit float, <code>MS:1000576</code> no compression, <code>MS:1000511</code> ms
+                level, <code>MS:1000016</code> scan start time (minutes), <code>MS:1000127/0128</code>
+                centroid/profile, <code>MS:1000130/0129</code> polarity, <code>MS:1000796</code> spectrum
+                title, and the honest provenance — source formats (Thermo
+                <code>MS:1000563</code>+<code>MS:1000768</code>, Bruker <code>MS:1000815</code>+<code>MS:1000772</code>,
+                tab-delimited <code>MS:1000914</code>) and processing steps (data filtering
+                <code>MS:1001486</code>, peak picking <code>MS:1000035</code>, m/z calibration
+                <code>MS:1001485</code>). No accession is invented; a wave whose producer is unknown
+                gets nothing rather than a guess.</td>
+            </tr>
+            <tr>
+                <td>Session</td>
+                <td>The import keeps the full raw XML text (as a byte array in the session JSON) and
+                re-parses it on restore, so a loaded file comes back resolved with its name and spectra.
+                The export node persists file name, precision and compression, not the checkboxes — they
+                follow the cables, not the settings. The global window has nothing to save: it is rebuilt
+                from the graph every time.</td>
+            </tr>
+        </table>
+
+        <h5>Data flow</h5>
+        <pre>.mzml text → worker: mzmlParse (Rust/WASM or pure-JS twin) → Wave[] (one per spectrum)
+wave outputs → mzML export node / global window
+            → mzmlOntology.js (PSI-MS accessions) → Rust kernel mzmlEncode
+            → XML + base64 + little-endian → .mzML download</pre>
 
         <h4 data-node="peakPicking" data-menu="Operation" data-keys="peak picking persistent homology h0 superlevel sublevel union find birth death persistence diagram classifier slope width ppm half height mad anti-radio resolution noise baseline multiplex">Peak picking <span class="badge">H0</span> <span class="badge">width filter</span></h4>
         <p>
@@ -3749,6 +3869,7 @@ input[1]: one optional collection
 <footer>
     Attributor Online — Mass spectrometry & formula attribution · IPAG<br>
         <span style="font-size:0.85em;opacity:0.9;margin-top:10px;display:block;">
+        Attributor Online is distributed under the <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" style="color:#aef22e;">GNU General Public License v3.0 or later (GPL-3.0-or-later)</a> — the shipped WebAssembly binary embeds a port of the GPL-3.0-or-later RTMS Bruker BAF reader.<br>
         Thermo <code>.raw</code> parsing via <a href="https://crates.io/crates/thermorawfile" target="_blank" style="color:#aef22e;">thermorawfile</a> (MIT OR Apache-2.0) by <strong>David Teschner</strong> (theGreatHerrLebert).<br>
         Bruker BAF parsing via the <a href="https://github.com/cran/rtms" target="_blank" style="color:#aef22e;">RTMS</a> R toolkit (GPL-3.0-or-later) by <strong>Mary Ashley Rimmer</strong> and <strong>Nathaniel Twarog</strong> (St. Jude Children's Research Hospital), ported to Rust/WebAssembly.<br>
         Binary layout derived from <a href="https://github.com/proteinspector/unthermo" target="_blank" style="color:#aef22e;">unthermo</a> (Apache-2.0) by <strong>Pieter Kelchtermans</strong> (proteinspector),<br>
