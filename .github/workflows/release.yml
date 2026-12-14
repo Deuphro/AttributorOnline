@@ -67,7 +67,10 @@ jobs:
 
       - name: Build package
         working-directory: desktop
-        run: npm run dist -- ${{ matrix.target }}
+        # --publish never: electron-builder triggers its own GitHub publishing
+        # on tag pushes (needs GH_TOKEN) — we do the Release ourselves with
+        # softprops/action-gh-release below, using the OIDC GITHUB_TOKEN.
+        run: npm run dist -- --publish never ${{ matrix.target }}
 
       - name: Upload artifact (manual run)
         uses: actions/upload-artifact@v4
