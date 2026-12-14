@@ -396,7 +396,6 @@
     <p class="tagline">Chemical formula attribution in mass spectrometry — directly in your browser.</p>
     <div class="cta-row">
         <a class="cta" href="/">Open the application →</a>
-        <a id="dl-desktop" class="cta cta-ghost" href="https://github.com/Deuphro/AttributorOnline/releases/latest" target="_blank" rel="noopener noreferrer">Download desktop version ⬇</a>
     </div>
 <a href="https://attributor.fr" target="_blank" rel="noopener noreferrer"></a>
 </header>
@@ -4020,84 +4019,6 @@ input[1]: one optional collection
 })();
 </script>
 
-<script>
-/* Desktop download button — OS-aware asset picker.
-   Detects the visitor OS, queries the GitHub API for the latest release and
-   points the button at the exact installer for that OS. If the API is
-   unreachable (or there is no release yet), it falls back to the GitHub
-   releases page. No-JS: the static href already points there. */
-(function () {
-    var REPO = "Deuphro/AttributorOnline";
-    var LABELS = { win: "Windows", mac: "macOS", linux: "Linux", unknown: "Desktop" };
-    var btn = document.getElementById("dl-desktop");
-    if (!btn) return;
-
-    function detectOS() {
-        var ua = navigator.userAgent || "";
-        if (/windows|win32|win64/i.test(ua)) return "win";
-        if (/mac os x|macintosh|macppc/i.test(ua)) return "mac";
-        if (/linux/i.test(ua)) return "linux";
-        return "unknown";
-    }
-
-    /* Best-effort Apple Silicon detection (async where the API is available). */
-    function likelyArm() {
-        return new Promise(function (resolve) {
-            try {
-                if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
-                    navigator.userAgentData.getHighEntropyValues(["architecture"])
-                        .then(function (h) { resolve(h && h.architecture === "arm"); })
-                        .catch(function () { resolve(/arm64|aarch64/i.test(navigator.userAgent)); });
-                } else {
-                    resolve(/arm64|aarch64/i.test(navigator.userAgent));
-                }
-            } catch (e) { resolve(false); }
-        });
-    }
-
-    function resolveDownloadUrl() {
-        return fetch("https://api.github.com/repos/" + REPO + "/releases/latest", {
-            headers: { Accept: "application/vnd.github+json" }
-        }).then(function (r) {
-            if (!r.ok) return null;
-            return r.json();
-        }).then(function (rel) {
-            if (!rel || !rel.assets || !rel.assets.length) return null;
-            var assets = rel.assets;
-            function lower(a) { return (a.name || "").toLowerCase(); }
-            var os = detectOS();
-            var pick = null;
-            if (os === "win") {
-                pick = assets.find(function (a) { return lower(a).endsWith(".exe") && lower(a).indexOf("setup") >= 0; })
-                    || assets.find(function (a) { return lower(a).endsWith(".exe"); });
-            } else if (os === "mac") {
-                pick = assets.find(function (a) { return lower(a).endsWith(".dmg"); }) || null;
-            } else if (os === "linux") {
-                pick = assets.find(function (a) { return lower(a).endsWith(".appimage"); })
-                    || assets.find(function (a) { return lower(a).endsWith(".deb"); });
-            }
-            return pick ? pick.browser_download_url : null;
-        }).catch(function () { return null; });
-    }
-
-    var os = detectOS();
-    btn.textContent = "Download for " + (LABELS[os] || "Desktop") + " ⬇";
-    btn.href = "https://github.com/" + REPO + "/releases/latest";
-
-    var resolvedUrl = null;
-    resolveDownloadUrl().then(function (url) {
-        if (url) { resolvedUrl = url; btn.href = url; }   // progressive enhancement
-    });
-
-    btn.addEventListener("click", function (ev) {
-        if (resolvedUrl) return;                          // default navigation is fine
-        ev.preventDefault();
-        resolveDownloadUrl().then(function (url) {
-            window.location.href = url || btn.href;
-        });
-    });
-})();
-</script>
 </body>
 </html>
 
