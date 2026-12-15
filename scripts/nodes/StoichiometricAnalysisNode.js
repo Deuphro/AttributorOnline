@@ -1621,7 +1621,6 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     this.refreshPlotHighlight()
                 }
             })
-            details.appendChild(body)
             body.appendChild(table.element)
             this.rankTablesHost.appendChild(details)
             this.rankTables.set(rank,table)

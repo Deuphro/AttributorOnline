@@ -37,6 +37,13 @@ export class VirtualSortTable{
             scrollElement:this.grid
         })
         this.grid.appendChild(this.list.element)
+        /* SCROLL REPAINTS. VirtualRowList never listens to scroll itself —
+           the box that scrolls belongs to the caller, so the caller must tell
+           it when the viewport moved. FormulaCollectionNode attaches exactly
+           this listener on its wrap; without it the window of pooled rows is
+           fixed at the first position and scrolling rolls a frozen list. */
+        this._onScroll=()=>this.list?.paint()
+        this.grid.addEventListener("scroll",this._onScroll,{passive:true})
         /* A FIXED-HEIGHT dead zone below the header would waste whatever space
            the per-rank details block actually gets, so the scrollbox is a
            grid row that grows: minmax(0,1fr) inside the details block that
@@ -66,6 +73,10 @@ export class VirtualSortTable{
                 className:"sat-head-cell",
                 title:column.label??column.key
             },[])
+            /* CE writes res[k]= on a plain object, so a dashed `data-key`
+               property would never reach the attribute — dataset is the field
+               the header reads back to refresh its indicators. */
+            cell.dataset.key=column.key
             const text=CE("span",{className:"sat-head-text"},[column.label??column.key])
             const indicator=CE("span",{className:"sat-head-sort"},["↕"])
             cell.append(text,indicator)
@@ -77,16 +88,28 @@ export class VirtualSortTable{
                     this.descending=false
                 }
                 this.onSort?.(this.sortKey,this.descending)
+                this.refreshHeaderIndicators()
                 this.applySort()
             })
-            if(column.key===this.sortKey){
-                indicator.textContent=this.descending?"↓":"↑"
-                cell.classList.add("active")
-            }
             row.appendChild(cell)
         }
         this.header.appendChild(row)
+        /* the header must SAY which column is active from the very first
+           paint, so setColumns ends with the same sync the click uses */
+        this.refreshHeaderIndicators()
         this.list.paintLater?.()
+    }
+    /* The sort gesture reads back on the header: the active column shows ↑/↓
+       and the others return to ↕. Without it a click reorders the rows and
+       the header looks untouched, which is how a sort reads as "nothing
+       happened". */
+    refreshHeaderIndicators(){
+        for(const cell of this.header.querySelectorAll(".sat-head-cell")){
+            const active=cell.dataset.key===this.sortKey
+            cell.classList.toggle("active",active)
+            const indicator=cell.querySelector(".sat-head-sort")
+            if(indicator) indicator.textContent=active?(this.descending?"↓":"↑"):"↕"
+        }
     }
     /* the shared cell grid: numeric columns stay narrow, quality columns
        breathe — the same template is read by the header and every row */
@@ -117,10 +140,16 @@ export class VirtualSortTable{
             element.style.padding="0 4px"
             element.style.boxSizing="border-box"
             element.style.overflow="hidden"
-            element.addEventListener("mouseenter",()=>this.onHover?.(row))
-            element.addEventListener("mouseleave",()=>this.onLeave?.(row))
+            /* THE ROW AT EVENT TIME, NOT AT BUILD TIME. The pool RECYCLES the
+               same element for a different row on every scroll/repaint, and a
+               closure over the build-time `row` would hover-sync the FIRST row
+               the element was ever built for. drawRow stamps the current row
+               on the element, and the handlers read the stamp. */
+            element.addEventListener("mouseenter",()=>this.onHover?.(element._row??row))
+            element.addEventListener("mouseleave",()=>this.onLeave?.(element._row??row))
             element._cells={}
         }
+        element._row=row
         element.style.gridTemplateColumns=this.gridColumnTemplate()
         element.dataset.groupKey=row?.group?.key??""
         element.classList.toggle("has-fit",!!row&&!row.error&&!!row.fit)
@@ -183,6 +212,10 @@ export class VirtualSortTable{
         this.list.setRows(rows)
     }
     dispose(){
+        if(this._onScroll){
+            this.grid.removeEventListener("scroll",this._onScroll)
+            this._onScroll=null
+        }
         this.list?.dispose()
         this.header.remove()
         this.grid.remove()
