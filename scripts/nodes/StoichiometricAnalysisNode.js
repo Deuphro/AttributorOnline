@@ -7,6 +7,10 @@ import {Wave,XYTrace,Scatter3DTrace,Segment3DTrace} from "../formats.js"
 import {Formula,Stoichiometry,FormulaCollection} from "../chemistry.js"
 import {CE,stylize} from "../util.js"
 import {traceColor} from "./formulaCollectionHelpers.js"
+import {VirtualSortTable} from "./VirtualSortTable.js"
+import {rankGroupOrder,groupIndex,groupRepeatIndices} from "../stoich/cascade.js"
+import {buildCascadeTraces,buildRankStackTraces} from "../stoich/cascadeTraces.js"
+import {rankTableRows,QUALITY_METRICS,GROUP_COLUMNS} from "../stoich/rankTable.js"
 import {SOCKET} from "../socketTypes.js"
 import {columnLatticeBasis,quotientRepresentative} from "../math/integerLattice.js"
 import {fitDistribution} from "../distributionFit.js"
@@ -155,10 +159,10 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const content=this.accordionRight.DOMelt.content
         content.replaceChildren()
         stylize(content,{display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:"6px",padding:"4px"})
-        this.projectionControls=CE("div",{className:"sa-projections"},[])
-        this.pcaControls=CE("div",{className:"sa-series"},[])
         this.fitControls=CE("div",{className:"sa-fit-controls"},[])
-        content.append(this.projectionControls,this.pcaControls,this.fitControls)
+        this.paramMapHost=CE("div",{className:"sa-param-map-host"},[])
+        this.rankTablesHost=CE("div",{className:"sat-tables"},[])
+        content.append(this.fitControls,this.paramMapHost,this.rankTablesHost)
         this.renderFitControls()
     }
 
@@ -203,17 +207,15 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             boxSizing:"border-box"
         })
         content.appendChild(scroller)
-        this.viewPanels.main=this.discreetAccordion(`${label} — 3D view`,{
+        this.viewPanels.main=this.discreetAccordion(`${label} — stoichiometric cloud`,{
             onUnfold:()=>requestAnimationFrame(()=>this.plot?.handleResize?.())
         })
-        this.viewPanels.compression=this.discreetAccordion(`${label} — stoichiometric series`,{folded:true})
-        this.viewPanels.models=this.discreetAccordion(`${label} — fitted models`,{folded:true})
-        for(const panel of Object.values(this.viewPanels)){
-            scroller.appendChild(panel.DOMelt.container)
-        }
+        this.viewPanels.cubes=this.discreetAccordion("Rank cubes — one per rank",{folded:false})
+        scroller.append(this.viewPanels.main.DOMelt.container,this.viewPanels.cubes.DOMelt.container)
+        this.rankCubes=[]                 // [{rank,panel,host,plot,built}]
         this.setupMainView()
-        this.setupCompressionView()
-        this.setupModelsView()
+        this.viewPanels.cubes.DOMelt.content.replaceChildren()
+        this.renderRankCubePanels()
     }
 
     discreetAccordion(title,{folded=false,onUnfold=null}={}){
@@ -338,26 +340,85 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this._viewApplied=false
     }
 
-    setupCompressionView(){
-        const content=this.viewPanels.compression.DOMelt.content
+    /* Rank cubes — a panel per quotient rank, each holding its own Plot3DWebGL
+       (the cascade for rank 1, the stacked surfaces for rank 2+). The panels
+       are collapsible independently so several ranks can be inspected at the
+       same time; the paint is deferred until the panel is unfolded. */
+    renderRankCubePanels(){
+        if(!this.viewPanels?.cubes) return
+        /* release the WebGL contexts before dropping the DOM: each entry owns a
+           Plot3DWebGL, and replaceChildren alone would leak every renderer */
+        for(const entry of this.rankCubes??[]) entry.plot?.dispose?.()
+        const content=this.viewPanels.cubes.DOMelt.content
         content.replaceChildren()
-        stylize(content,{display:"grid",gap:"8px",padding:"8px",fontSize:"0.85em",lineHeight:"1.35"})
-        this.seriesSummary=CE("div",{},[])
-        this.seriesLevels=CE("div",{className:"sa-series-levels"},[])
-        stylize(this.seriesLevels,{display:"grid",gap:"10px"})
-        content.append(this.seriesSummary,this.seriesLevels)
-        this.renderProjectionLevels()
+        this.rankCubes=[]
+        const levels=this.projectionLevels??[]
+        const ranks=[]
+        for(const level of levels){
+            if(level?.rank>=1&&!ranks.includes(level.rank)) ranks.push(level.rank)
+        }
+        if(!ranks.length) return
+        for(const rank of ranks){
+            const entry={rank,panel:null,host:null,plot:null,built:false,folds:rank>1}
+            entry.panel=this.discreetAccordion(`Rank ${rank} — ${rank===1?"cascade":"stacked surfaces"}`,{
+                folded:entry.folds,
+                onUnfold:()=>this.ensureRankCube(entry)
+            })
+            const host=CE("div",{className:"sa-plot-host rank-cube"},[])
+            stylize(host,{
+                position:"relative",
+                minHeight:"320px",
+                height:"min(50vh, 440px)",
+                border:"1px solid rgba(255,255,255,0.14)",
+                borderRadius:"4px",
+                overflow:"hidden"
+            })
+            entry.host=host
+            entry.panel.DOMelt.content.appendChild(host)
+            content.appendChild(entry.panel.DOMelt.container)
+            this.rankCubes.push(entry)
+        }
+        /* le rang 1 est déplié par défaut: on construit son cube tout de suite
+           pour que la cascade soit visible sans geste de dépliage préalable */
+        for(const entry of this.rankCubes){
+            if(!entry.folds) this.ensureRankCube(entry)
+        }
     }
 
-    setupModelsView(){
-        const content=this.viewPanels.models.DOMelt.content
-        content.replaceChildren()
-        stylize(content,{display:"grid",gap:"6px",padding:"8px",fontSize:"0.9em",lineHeight:"1.35"})
-        this.modelsSummary=CE("div",{},[])
-        this.modelsList=CE("div",{className:"sa-fitted-model-list"},[])
-        stylize(this.modelsList,{display:"grid",gap:"6px"})
-        content.append(this.modelsSummary,this.modelsList)
-        this.renderModelsView()
+    ensureRankCube(entry){
+        if(entry.plot) return entry
+        entry.plot=new Plot3DWebGL([],`Rank ${entry.rank}`,this.origin,entry.host)
+        entry.plot.axisLabels={
+            x:"repeat index",y:"intensity",z:entry.rank===1?"group number":"group"
+        }
+        entry.built=true
+        this.refreshRankCube(entry)
+        return entry
+    }
+
+    refreshRankCube(entry){
+        if(!entry.plot) return
+        const level=this.rankLevel(entry.rank)
+        const fitByGroupKey=new Map(this.fitResults.map(result=>[result.groupKey,result]))
+        const traces=level
+            ?entry.rank===1
+                ?buildCascadeTraces(level,{rank:1,fitForGroup:group=>fitByGroupKey.get(group.key)??null})
+                :buildRankStackTraces(level,{rank:entry.rank})
+            :[]
+        entry.plot.setTraces(traces)
+        entry.plot.axisLabels=entry.rank===1
+            ?{x:"repeat index",y:"intensity",z:"group number"}
+            :{x:"x",y:"y",z:"group"}
+    }
+
+    /* Refresh every rank cube that exists — the model or the fits changed, so
+       the cascade polylines and the stacked surfaces must follow. */
+    refreshRankCubes(){
+        for(const entry of this.rankCubes??[]) this.refreshRankCube(entry)
+    }
+
+    rankLevel(rank){
+        return (this.projectionLevels??[]).find(level=>level?.rank===rank)
     }
 
     setupUI(){
@@ -441,6 +502,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         stylize(this.elementRows,{display:"grid",gap:"3px",minHeight:"1px"})
         elementBox.append(caption,addRow,this.elementRows)
         content.appendChild(elementBox)
+        this.projectionControls=CE("div",{className:"sa-projections"},[])
+        stylize(this.projectionControls,{display:"grid",gap:"4px"})
+        content.appendChild(this.projectionControls)
         this.readout=CE("div",{className:"sa-readout"},[])
         stylize(this.readout,{
             whiteSpace:"pre-wrap",
@@ -458,8 +522,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 this.renderElements()
                 this.renderProjectionControls()
                 this.renderFitControls()
-                this.renderProjectionLevels()
-                this.renderModelsView()
+                this.renderRankTables()
+                this.renderRankCubePanels()
+                this.refreshRankCubes()
             }
         })
     }
@@ -866,10 +931,11 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.renderPatterns()
         this.renderElements()
         this.renderProjectionControls()
-        this.renderFitControls()
-        this.renderProjectionLevels()
-        this.renderModelsView()
         this.renderReadout()
+        this.renderFitControls()
+        this.renderRankTables()
+        this.renderRankCubePanels()
+        this.refreshRankCubes()
         this.refreshPlot()
     }
 
@@ -1113,8 +1179,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.fitRevision++
         this.fitInProgress=false
         this.renderFitControls()
-        this.renderProjectionLevels()
-        this.renderModelsView()
+        this.refreshRankCubes()
         this.origin?.saveSessionSoon?.()
     }
 
@@ -1451,16 +1516,27 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const fitRow=CE("div",{},[fitButton,pointsRow])
         stylize(fitRow,{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap"})
         this.fitControls.appendChild(fitRow)
-        const selectedRow=CE("div",{},[])
-        stylize(selectedRow,{display:"grid",gridTemplateColumns:"auto minmax(0,1fr)",gap:"6px",alignItems:"center"})
-        selectedRow.append(CE("label",{},["Fit curve"]),this.fitGroupSelect())
-        this.fitControls.appendChild(selectedRow)
-        this.fitChartHost=CE("div",{className:"sa-fit-chart"},[])
-        stylize(this.fitChartHost,{width:"100%",height:"210px",minWidth:"0",borderTop:"1px solid rgba(255,255,255,0.12)"})
-        this.fitControls.appendChild(this.fitChartHost)
+        this.fitControls.appendChild(this.qualityFilterBlock(successfulFits))
+        this.renderParameterMap()
+        this.renderRankTables()
+    }
+
+    /* ② le param map d'inspection vit dans le widget droit, au-dessus des
+       tables. C'est le Plot2D X/Y sélectionnables + toggles log; hover
+       prévisualise le groupe, clic l'épingle. */
+    renderParameterMap(){
+        if(!this.paramMapHost) return
+        this.parameterPlot?.dispose?.()
+        this.parameterPlot=null
+        this.paramMapHost.replaceChildren()
+        stylize(this.paramMapHost,{
+            display:"grid",gap:"5px",padding:"5px 6px",
+            border:"1px solid rgba(255,255,255,0.14)",borderRadius:"4px",
+            background:"rgba(255,255,255,0.025)",fontSize:"0.82em"
+        })
         const parameterHeading=CE("div",{},["Group parameter map"])
-        stylize(parameterHeading,{fontWeight:"600",paddingTop:"4px",borderTop:"1px solid rgba(255,255,255,0.14)"})
-        this.fitControls.appendChild(parameterHeading)
+        stylize(parameterHeading,{fontWeight:"600"})
+        this.paramMapHost.appendChild(parameterHeading)
         const axesRow=CE("div",{},[])
         stylize(axesRow,{display:"grid",gridTemplateColumns:"auto minmax(0,1fr) auto auto minmax(0,1fr) auto",gap:"4px",alignItems:"center"})
         this.parameterXSelect=this.parameterAxisSelect("x")
@@ -1469,15 +1545,87 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             CE("label",{},["X"]),this.parameterXSelect,this.parameterScaleToggle("x"),
             CE("label",{},["Y"]),this.parameterYSelect,this.parameterScaleToggle("y")
         )
-        this.fitControls.appendChild(axesRow)
-        this.fitControls.appendChild(this.qualityFilterBlock(successfulFits))
+        this.paramMapHost.appendChild(axesRow)
         this.parameterChartHost=CE("div",{className:"sa-parameter-chart"},[])
         stylize(this.parameterChartHost,{width:"100%",height:"190px",minWidth:"0",borderTop:"1px solid rgba(255,255,255,0.08)"})
-        this.fitControls.appendChild(this.parameterChartHost)
+        this.paramMapHost.appendChild(this.parameterChartHost)
         this.fitViewStatus=CE("div",{},[])
         stylize(this.fitViewStatus,{fontSize:"0.76em",opacity:"0.7",minHeight:"1.2em"})
-        this.fitControls.appendChild(this.fitViewStatus)
+        this.paramMapHost.appendChild(this.fitViewStatus)
         this.renderFitPlots()
+    }
+
+    /* ③ la table de groupes par rang, tout en bas du widget droit. UN dossier
+       pliable par rang (comme le dialog le faisait pour les séries), contenant
+       une VirtualSortTable: colonnes de base (numéro, nombre de formules,
+       intensité cumulée, nombre de cibles) puis, une fois un fit réussi, le
+       modèle, ses paramètres (qui dépendent du modèle) et la métrique de
+       qualité choisie dans le bloc de filtre qualité — rebuilder ici la vue
+       fait suivre la colonne à la métrique. La fenêtre de lignes est
+       virtualisée (~10), chaque en-tête de colonne trie. */
+    renderRankTables(){
+        if(!this.rankTablesHost) return
+        for(const table of this.rankTables?.values()??[]) table?.dispose?.()
+        this.rankTablesHost.replaceChildren()
+        stylize(this.rankTablesHost,{display:"grid",gap:"5px",alignContent:"start"})
+        const metric=this.qualityFilterConfig().metric
+        const metricDef=QUALITY_METRICS.find(entry=>entry.key===metric)??QUALITY_METRICS[0]
+        const fitByGroupKey=new Map(this.fitResults.map(result=>[result.groupKey,result]))
+        const hasFits=this.fitResults.some(result=>!result.error)
+        const ranks=[]
+        for(const level of this.projectionLevels??[]){
+            if(level?.rank>=1&&!ranks.includes(level.rank)) ranks.push(level.rank)
+        }
+        this.rankTables=new Map()
+        if(!ranks.length){
+            const empty=CE("div",{},["Add ordered patterns to build rank groups."])
+            stylize(empty,{fontSize:"0.8em",opacity:"0.6",padding:"4px 6px"})
+            this.rankTablesHost.appendChild(empty)
+            return
+        }
+        for(const rank of ranks){
+            const level=this.rankLevel(rank)
+            if(!level?.groups?.length) continue
+            const columns=[...GROUP_COLUMNS]
+            if(hasFits&&rank===1){
+                columns.push({key:"model",label:"Model",align:"left"})
+                columns.push({key:"parameters",label:"Parameters",align:"left"})
+                columns.push({key:metricDef.key,label:metricDef.label,align:"right"})
+            }
+            const details=CE("details",{className:"sat-rank"},[])
+            details.open=rank===1
+            const summary=CE("summary",{className:"sat-rank-head"},[])
+            const caret=CE("span",{className:"caret"},["▾"])
+            const name=CE("span",{className:"sat-rank-name"},[`Rank ${rank}`])
+            const count=CE("span",{className:"sat-rank-count"},[
+                `${level.groups.length} group${level.groups.length===1?"":"s"}`
+            ])
+            summary.append(caret,name,count)
+            details.appendChild(summary)
+            const body=CE("div",{className:"sat-rank-body"},[])
+            details.appendChild(body)
+            const rows=rankTableRows(level,{fitByGroupKey,qualityMetric:metricDef.key})
+            const table=new VirtualSortTable({
+                columns,
+                rows,
+                metric:metricDef.key,
+                onHover:row=>{
+                    if(!row?.group) return
+                    this.hoveredSeriesGroup=row.group
+                    this.hoveredSeriesLevel=level
+                    this.refreshPlotHighlight()
+                },
+                onLeave:()=>{
+                    this.hoveredSeriesGroup=null
+                    this.hoveredSeriesLevel=null
+                    this.refreshPlotHighlight()
+                }
+            })
+            details.appendChild(body)
+            body.appendChild(table.element)
+            this.rankTablesHost.appendChild(details)
+            this.rankTables.set(rank,table)
+        }
     }
 
     fitGroupSelect(){
@@ -1648,8 +1796,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.fitResults=results
         this.fitInProgress=false
         this.renderFitControls()
-        this.renderProjectionLevels()
-        this.renderModelsView()
+        this.refreshRankCubes()
         this.origin?.saveSessionSoon?.()
     }
 
@@ -1666,33 +1813,15 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     }
 
     renderFitPlots(){
-        if(!this.fitChartHost||!this.parameterChartHost) return
+        if(!this.parameterChartHost) return
         const allSuccessful=this.fitResults.filter(result=>!result.error)
         const successful=this.applyQualityFilter(allSuccessful,this.qualityFilterConfig())
         const selectedKey=this.hoveredFitGroupKey??this.selectedFitGroupKey??successful[0]?.groupKey
         const selected=successful.find(result=>result.groupKey===selectedKey)??successful[0]??null
         this.selectedFitGroupKey=selected?.groupKey??null
-        if(!this.fitPlot){
-            this.fitPlot=new Plot2D([],"Stoichiometric group fit",this.origin,this.fitChartHost)
-        }
         if(!this.parameterPlot){
             this.parameterPlot=new Plot2D([],"Fitted group parameters",this.origin,this.parameterChartHost)
         }
-        this.setFitPlotLabels(this.fitPlot,"Repeat index k","Intensity")
-        if(selected){
-            const measured=Array.from(selected.x,(x,index)=>[x,selected.y[index]])
-            const fitted=Array.from(selected.x,(x,index)=>[x,selected.yPred[index]])
-            this.fitPlot.setTraces([
-                this.makeXYTrace(`fit-measured-${selected.groupKey}`,`Group ${selected.groupIndex} measured`,measured,
-                    ["Repeat index k","Intensity"],{mode:"points",color:"#64c7b5",line:{size:1},marker:{shape:"circle",size:5}}),
-                this.makeXYTrace(`fit-model-${selected.groupKey}`,`${selected.model} fit`,fitted,
-                    ["Repeat index k","Intensity"],{mode:"lines-between-points",color:"#ffb454",line:{size:2}})
-            ])
-        }else{
-            this.fitPlot.setTraces([])
-        }
-        this.fitPlot.drawGraph()
-
         const names=this.parameterNamesForModel(this.fitConfig(1).model)
         const xName=names.includes(this.fitConfig(1).parameterX)?this.fitConfig(1).parameterX:names[0]
         const yName=names.includes(this.fitConfig(1).parameterY)?this.fitConfig(1).parameterY:(names[1]??names[0])
@@ -1717,7 +1846,6 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     if(!result) return
                     this.hoveredFitGroupKey=result.groupKey
                     this.fitViewStatus.textContent=`Previewing group ${result.groupIndex} · ${xLabel} ${this.formatIntensity(this.parameterValue(result,xName))} · ${yLabel} ${this.formatIntensity(this.parameterValue(result,yName))} · ${this.qualitySummary(result)}`
-                    this.renderSelectedFitPlot(result)
                     this.refreshPlotHighlight()
                 },
                 onPointLeave:()=>{
@@ -1733,7 +1861,6 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     const select=this.fitControls.querySelector(".sa-fit-group-select")
                     if(select) select.value=result.groupKey
                     this.fitViewStatus.textContent=`Selected group ${result.groupIndex}`
-                    this.renderSelectedFitPlot(result)
                     this.refreshPlotHighlight()
                 },
                 pointColor:index=>pointColor(mapResults[index])
@@ -2387,14 +2514,65 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         return point?lookup(point):null
     }
 
+    /* A group in the coordinate system of a rank cube: x=repeat index,
+       y=intensity, z=tranche (the order position of the group). The fit
+       polyline, when the group has one, rides the same z. */
+    rankCubeHighlight(level,group,rank,color){
+        const order=rankGroupOrder(level)
+        const z=groupIndex(level.groups.indexOf(group),order)
+        const xs=groupRepeatIndices(level,group)
+        const points=(group.formulas??[]).map((formula,index)=>({
+            x:xs?xs[index]:index,
+            y:Number(formula.intensity)||0,
+            z,
+            color
+        }))
+        const lines=[]
+        if(rank===1){
+            const fit=this.fitResults.find(result=>result.groupKey===group.key)
+            if(fit&&!fit.error&&fit.x?.length>1&&fit.yPred?.length===fit.x.length){
+                for(let i=0;i+1<fit.x.length;i++){
+                    lines.push({
+                        a:{x:fit.x[i],y:fit.yPred[i],z,color},
+                        b:{x:fit.x[i+1],y:fit.yPred[i+1],z,color}
+                    })
+                }
+            }
+        }
+        return {points,lines,planes:[]}
+    }
+
+    /* The same colour source drives every cube: a group that carries on being
+       hovered is brought forward in the cube where it lives, the others are
+       left as they are. The cubes are different projections of one cloud, so
+       a selection must read identically in all of them. */
+    refreshRankCubeHighlights(group){
+        const activeLevel=group
+            ?(this.hoveredSeriesLevel??this.rankOneLevel())
+            :null
+        const colorFor=group?this.highlightColorLookup():null
+        const color=group?this.highlightColorFor(group,colorFor):null
+        for(const entry of this.rankCubes??[]){
+            if(!entry.plot) continue
+            const level=this.rankLevel(entry.rank)
+            let target=null
+            if(group&&activeLevel?.rank===entry.rank){
+                target=level?.groups?.find(candidate=>candidate.key===group.key)??null
+            }
+            if(!target){
+                entry.plot.setHighlight([],[],[])
+                continue
+            }
+            const highlight=this.rankCubeHighlight(level,target,entry.rank,color)
+            entry.plot.setHighlight(highlight.points,highlight.lines,highlight.planes)
+        }
+    }
+
     /* One place decides what is drawn: a whole rank folder hovered in the
        series wins (all its beams, no circles), then a single group hovered in
        the series, then the fitted group currently shown or hovered in the
        parameter map. Keeps the interactions from fighting over the 3D view. */
     refreshPlotHighlight(){
-        if(!this.plot){
-            return
-        }
         if(this.hoveredRankFolder){
             const lines=[]
             const planes=[]
@@ -2406,7 +2584,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     planes.push(...geometry.planes)
                 }
             }
-            this.plot.setHighlight([],lines,planes)
+            this.plot?.setHighlight([],lines,planes)
+            this.refreshRankCubeHighlights(null)
             return
         }
         let group=this.hoveredSeriesGroup??null
@@ -2426,7 +2605,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const geometry=hovered&&group
             ?this.rankHighlightGeometry(level,group,color)
             :{lines:[],planes:[]}
-        this.plot.setHighlight(points,geometry.lines,geometry.planes)
+        this.plot?.setHighlight(points,geometry.lines,geometry.planes)
+        this.refreshRankCubeHighlights(hovered?group:null)
     }
 
     waveFor(points,axes,labels,constants=[0,0,0]){
@@ -2705,6 +2885,14 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     suicide(options={}){
         this.plot?.dispose?.()
         this.plot=null
+        for(const entry of this.rankCubes??[]) entry.plot?.dispose?.()
+        this.rankCubes=[]
+        for(const table of this.rankTables?.values()??[]) table?.dispose?.()
+        this.rankTables=null
+        this.parameterPlot?.dispose?.()
+        this.parameterPlot=null
+        this.fitPlot?.dispose?.()
+        this.fitPlot=null
         for(const panel of Object.values(this.viewPanels)){
             panel?.suicide?.()
         }

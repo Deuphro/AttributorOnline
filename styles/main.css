@@ -1412,6 +1412,175 @@ body.menu-open .flow.workspace .child{
     color:var(--text-dim);
 }
 
+/* SCHEDULE: THE SORTABLE VIRTUAL TABLE — per-rank group/fit inspection.
+   Layout: one fixed grid band for the header (buttons, not cells: a header
+   must be clickable over its whole face, a cell only says its value), one
+   scrolling band for the rows. The scroll box reuses the FormulaCollection
+   virtualizer: the wrap is `.fc-viewport-wrap`, the windowed rows inside it
+   are `.fc-viewport/.fc-spacer/.fc-layer` — the same contract as above, and
+   the same `contain:strict` scroll band. `.sat-rows` merely flags WHICH
+   virtual list this wrap belongs to for CSS that must not leak into the
+   formula list. */
+.sat-table{
+    display:grid;
+    grid-template-rows:auto minmax(0,1fr);
+    min-height:0;
+}
+.sat-head{
+    display:grid;
+    font-size:0.9em;
+    color:var(--text-dim);
+    border-bottom:1px solid var(--border);
+    background:var(--surface);
+}
+.sat-head-row{
+    display:grid;
+    align-items:stretch;
+}
+.sat-head-cell{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    align-items:center;
+    gap:2px;
+    padding:0 4px;
+    height:24px;
+    background:transparent;
+    border:none;
+    color:inherit;
+    font:inherit;
+    text-align:left;
+    cursor:pointer;
+    white-space:nowrap;
+    overflow:hidden;
+    min-width:0;
+}
+.sat-head-cell:hover{
+    color:var(--text);
+    background:var(--hover-bg);
+}
+.sat-head-cell.active{
+    color:var(--text);
+}
+.sat-head-text{
+    overflow:hidden;
+    text-overflow:ellipsis;
+    min-width:0;
+}
+.sat-head-sort{
+    font-size:0.8em;
+    opacity:0.45;
+}
+.sat-head-cell.active .sat-head-sort{
+    opacity:1;
+    color:var(--accent);
+}
+/* A FIXED ROW HEIGHT, AND WHY IT MUST MATCH VirtualSortTable.ROW_HEIGHT:
+   VirtualRowList positions every row with `translateY(index * rowHeight)`.
+   If the CSS box is shorter than that stride the rows overlap, and the
+   measurable symptom is a stretch of the header over a sea of blank. 22px
+   was right for the formula list's denser text; the table carries five- or
+   six-sig fig quality columns and needs one more line of air. */
+.sat-row{
+    display:grid;
+    align-items:center;
+    height:30px;
+    font-size:0.92em;
+    box-sizing:border-box;
+    border-bottom:1px solid rgba(255,255,255,0.04);
+    cursor:pointer;
+}
+.sat-row:hover{
+    background:var(--hover-bg);
+}
+.sat-row.selected{
+    background:var(--accent-faint);
+    outline:1px solid var(--accent-border);
+    outline-offset:-1px;
+}
+.sat-row.has-fit{
+    color:var(--text);
+}
+.sat-row.fit-error{
+    color:var(--error);
+}
+.sat-cell{
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+    min-width:0;
+}
+.sat-cell.num{
+    text-align:right;
+    color:var(--text-muted);
+    font-variant-numeric:tabular-nums;
+}
+.sat-cell.model{
+    color:var(--accent);
+    font-weight:600;
+}
+.sat-cell.key{
+    color:var(--text);
+}
+.sat-cell.error{
+    color:var(--error);
+}
+/* a whole-rank band inside the dialog/table stack: the rank label folds the
+   body like the model dialogs do — one rank read at a time, several side by
+   side when the user opens them. */
+.sat-rank{
+    min-height:0;
+}
+/* summary.sat-rank-head est l'en-tête d'un <details> natif: le marker par
+   défaut doit disparaître (le caret .caret le remplace) et le caret pivote
+   quand le rang est replié. */
+details.sat-rank summary.sat-rank-head{
+    list-style:none;
+    display:flex;
+    align-items:center;
+    gap:6px;
+    padding:2px 6px;
+    border-bottom:1px solid var(--border);
+    cursor:pointer;
+    text-align:left;
+    user-select:none;
+}
+details.sat-rank summary.sat-rank-head::-webkit-details-marker{
+    display:none;
+}
+details.sat-rank summary.sat-rank-head:hover{
+    background:var(--hover-bg);
+}
+details.sat-rank[open] summary.sat-rank-head .caret{
+    transform:rotate(0deg);
+}
+details.sat-rank:not([open]) summary.sat-rank-head .caret{
+    transform:rotate(-90deg);
+}
+details.sat-rank:not([open]) .sat-rank-body{
+    display:none;
+}
+.sat-rank-head{
+    font-size:0.95em;
+    color:var(--text);
+}
+.sat-rank-head .caret{
+    font-size:0.8em;
+    transition:transform 0.12s ease;
+}
+.sat-rank-head .sat-rank-name{
+    font-weight:600;
+    color:var(--accent);
+}
+.sat-rank-head .sat-rank-count{
+    color:var(--text-dim);
+    font-size:0.9em;
+    margin-left:auto;
+}
+.sat-rank-body{
+    min-height:0;
+    padding:6px 8px;
+}
+
 /* LA BANDE D'ISOTOPES — un rang de boutons ronds ancré sous un élément de la
    table (Ctrl+survol). Même squelette que .fc-menu: fixe, z-index 60, ombre.
    La différence est la disposition HORIZONTALE et les ronds. */

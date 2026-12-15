@@ -696,8 +696,9 @@ export class Plot3DWebGL{
                it was not. A scatter's z is a coordinate and stays where it is. */
             if(trace instanceof SurfaceTrace){
                 const map=surfaceHeightMap(wave,trace.options??{})
-                traceZMin=map.place(traceZMin)
-                traceZMax=map.place(traceZMax)
+                const offset=trace.options?.zOffset??0
+                traceZMin=map.place(traceZMin)+offset
+                traceZMax=map.place(traceZMax)+offset
             }
             if(traceZMin<zMin) zMin=traceZMin
             if(traceZMax>zMax) zMax=traceZMax
@@ -763,6 +764,7 @@ export class Plot3DWebGL{
                 //would change colour and not shape
                 options.scale??"",
                 options.heightRange?JSON.stringify(options.heightRange):"",
+                options.zOffset??0,
                 options.size??"",
                 options.stride??1,
                 wave?(wave.revision??0):0,
@@ -847,7 +849,7 @@ export class Plot3DWebGL{
                 const z=wave.core[wave.index(ix,iy,2)]
                 positions[node]=world.x(wave.core[wave.index(ix,iy,0)])
                 positions[node+1]=world.y(wave.core[wave.index(ix,iy,1)])
-                positions[node+2]=world.z(Number.isFinite(z)?place(z):0)
+                positions[node+2]=world.z((Number.isFinite(z)?place(z):0)+(trace.options?.zOffset??0))
                 const c=ramp(normalise(z))
                 colors[colour]=c[0]
                 colors[colour+1]=c[1]

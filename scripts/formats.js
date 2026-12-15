@@ -756,6 +756,11 @@ class SurfaceTrace extends Trace{
                a linear scale everything under the top few percent of the range
                looks identical — a flat sheet with a needle on it. */
             scale:"linear",
+            /* a DATA-units shift of the WHOLE surface along the z world axis,
+               applied after the height mapping. It exists for the stacked
+               surfaces of the stoichiometric rank cubes: each group's carpet
+               rides its own tranche instead of all overlapping at z≈0. */
+            zOffset:0,
             ...options
         }
     }
