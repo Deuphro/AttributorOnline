@@ -976,6 +976,15 @@ export class Plot3DWebGL{
         }
         const world=this.axisWorld()
         const positions=new Float32Array(segmentCount*6)
+        /* ONE COLOUR PER SEGMENT. Same contract as buildScatter's
+           `pointColors`: parallel to the wave cells a caller PRODUCES points
+           from — here that means one colour per PAIR (per tige), read at
+           index `segment`, not per vertex. Both ends of a segment share it;
+           a per-intensité gradient is then handed over as an array of colours
+           of the same length as the number of stems. */
+        const pointColors=Array.isArray(trace.options?.pointColors)?trace.options.pointColors:null
+        const colors=pointColors?new Float32Array(segmentCount*6):null
+        const colour=new THREE.Color()
         let written=0
         const point=index=>[
             wave.core[wave.index(index,0,0)],
@@ -992,14 +1001,27 @@ export class Plot3DWebGL{
             positions[written*6+3]=world.x(end[0])
             positions[written*6+4]=world.y(end[1])
             positions[written*6+5]=world.z(end[2])
+            if(colors){
+                colour.set(pointColors[segment]??"#ffffff")
+                colors[written*6]=colour.r
+                colors[written*6+1]=colour.g
+                colors[written*6+2]=colour.b
+                colors[written*6+3]=colour.r
+                colors[written*6+4]=colour.g
+                colors[written*6+5]=colour.b
+            }
             written++
         }
         const geometry=new THREE.BufferGeometry()
         geometry.setAttribute("position",new THREE.BufferAttribute(positions,3))
+        if(colors){
+            geometry.setAttribute("color",new THREE.BufferAttribute(colors,3))
+        }
         geometry.setDrawRange(0,written*2)
         const opacity=Number.isFinite(trace.options?.opacity)?trace.options.opacity:1
         const material=new THREE.LineBasicMaterial({
             color:trace.options?.color??"#ffffff",
+            vertexColors:!!colors,
             opacity,
             transparent:opacity<1,
             depthTest:true,

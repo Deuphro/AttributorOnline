@@ -11,7 +11,7 @@
    qu'ils portent (repeat index, intensité, tranche) qui doivent rester
    vraies — c'est ce que Plot3DWebGL projettera.
    ===================================================================== */
-import {Wave,Scatter3DTrace,Segment3DTrace,SurfaceTrace} from "../formats.js"
+import {Wave,Segment3DTrace,SurfaceTrace} from "../formats.js"
 import {rankGroupOrder,groupIndex,groupRepeatIndices} from "./cascade.js"
 import {rankTableRows,sortRankRows,QUALITY_METRICS} from "./rankTable.js"
 import {buildCascadeTraces,buildRankStackTraces} from "./cascadeTraces.js"
@@ -83,22 +83,25 @@ test("rankTableRows expose les quatre colonnes de groupe",()=>{
     ok(first.intensity===140,"10+40+90")
 
 console.log("cascadeTraces.js — les traces 3D")
-test("buildCascadeTraces crée UNE trace par groupe rang 1, bien étagée",()=>{
+test("buildCascadeTraces crée UNE trace de tiges par groupe rang 1, bien étagée",()=>{
     const traces=buildCascadeTraces(level,{rank:1})
-    const scatters=traces.filter(trace=>trace instanceof Scatter3DTrace)
-    const segments=traces.filter(trace=>trace instanceof Segment3DTrace)
-    ok(scatters.length===3,`expected 3 scatter traces, got ${scatters.length}`)
-    const [g1,g2,g3]=scatters
-    ok(g1.wave.dims[0]===3&&g1.id==="cascade/rank1/g1","richest group first, 3 points")
-    /* layout Wave: [x…, y…, z…] — les z sont à [nx*ny*2 … nx*ny*3), les x au début */
+    const stems=traces.filter(trace=>trace instanceof Segment3DTrace&&!trace.id.endsWith("/fit"))
+    const fits=traces.filter(trace=>trace instanceof Segment3DTrace&&trace.id.endsWith("/fit"))
+    ok(stems.length===3,`expected 3 stem traces, got ${stems.length}`)
+    const [g1,g2,g3]=stems
+    ok(g1.wave.dims[0]===6&&g1.id==="cascade/rank1/g1",
+        "richest group first, one stem per formula → 6 vertices")
+    /* layout Wave [6,1,3]: x à [0,6), y à [6,12), z à [12,18) */
     const nx=g1.wave.dims[0]
     const zs=Array.from(g1.wave.core.slice(nx*2,nx*3))
     ok(zs.every(z=>z===1),`tranche 1 → z=1, got [${zs}]`)
     const xs=Array.from(g1.wave.core.slice(0,nx))
-    ok(xs.join(",")==="1,2,3","repeat indices 1,2,3 on the x axis")
-    const g2Z=Array.from(g2.wave.core.slice(nx*2,nx*3))
+    ok(xs.join(",")==="1,1,2,2,3,3","each repeat index appears twice (base then top)")
+    const ys=Array.from(g1.wave.core.slice(nx,nx*2))
+    ok(ys.join(",")==="0,10,0,40,0,90","stems run from intensity 0 to their point's intensity")
+    const g2Z=Array.from(g2.wave.core.slice(g2.wave.dims[0]*2,g2.wave.dims[0]*3))
     ok(g2Z.every(z=>z===2),"second tranche at z=2")
-    ok(segments.length===0,"no fit → no polylines")
+    ok(fits.length===0,"no fit → no polylines")
 })
 test("buildCascadeTraces trace la polyligne du fit au-dessus de chaque tranche",()=>{
     const fitForGroup=group=>group.formulas.length>1?{
@@ -106,7 +109,7 @@ test("buildCascadeTraces trace la polyligne du fit au-dessus de chaque tranche",
         x:[1,2,3],y:[10,40,90],yPred:[20,50,80]
     }:null
     const traces=buildCascadeTraces(level,{rank:1,fitForGroup})
-    const segments=traces.filter(trace=>trace instanceof Segment3DTrace)
+    const segments=traces.filter(trace=>trace instanceof Segment3DTrace&&trace.id.endsWith("/fit"))
     ok(segments.length===2,`expected polylines for the two multi-formula groups, got ${segments.length}`)
     const seg=segments[0]
     ok(seg.id==="cascade/rank1/g1/fit","first polyline belongs to tranche 1")

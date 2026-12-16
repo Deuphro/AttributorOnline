@@ -6,7 +6,7 @@
    Plot3DWebGL sait afficher. UNE trace par groupe, UNE trace par fit —
    c'est ce qui rend le hide/shade par groupe bon marché (cf cascade.js).
    ===================================================================== */
-import {Wave,Scatter3DTrace,Segment3DTrace,SurfaceTrace} from "../formats.js"
+import {Wave,Segment3DTrace,SurfaceTrace} from "../formats.js"
 import {rankGroupOrder,groupIndex,groupRepeatIndices} from "./cascade.js"
 
 /* Couleur stable d'un groupe pour le cascade — un dégradé doré par numéro
@@ -24,11 +24,12 @@ function cascadeGroupColor(group,z){
 
    `level` — un niveau de projectionLevels (rankOneLevel pour le rang 1).
    `fitForGroup` — groupe -> fitDistribution|null. Sert à dessiner la
-       polyligne du modèle AU-DESSUS des points de la même tranche.
+       polyligne du modèle AU-DESSUS des tiges de la même tranche.
 
-   Chaque trace Scatter3DTrace (id `cascade/rank{r}/g{idx+1}`) porte un
-   `wave` [nx,1,3]; le moteur lit la colonne z comme une COORDONNÉE, pas
-   comme une hauteur: on y met directement la tranche.
+   Chaque trace Segment3DTrace (id `cascade/rank{r}/g{idx+1}`) porte UNE TIGE
+   par formule (base intensité 0 → intensité), dans un `wave` [nx*2,1,3] lu en
+   paires; le moteur lit la colonne z comme une COORDONNÉE, pas comme une
+   hauteur: on y met directement la tranche.
    ---------------------------------------------------------------- */
 
 export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null}={}){
@@ -45,20 +46,30 @@ export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null}={}){
         const formulas=group.formulas??[]
         const nx=formulas.length
         if(nx>0){
-            const wave=new Wave(nx,1,3)
+            /* UNE TIGE PAR FORMULE au lieu d'un point: le segment part de la
+               base (intensité 0) et monte à l'intensité de la formule, sur le
+               même repeat index et la même tranche — le figuré « bâton » qui
+               rend la hauteur intrinsèquement lisible (et prêt à recevoir un
+               gradient d'intensité via pointColors par tige). */
+            const wave=new Wave(nx*2,1,3)
             wave.labels=["repeat index","intensity",`group ${z}`]
             const xs=groupRepeatIndices(level,group)
             for(let i=0;i<nx;i++){
                 const f=formulas[i]
-                wave.core[wave.index(i,0,0)]=xs?xs[i]:i
-                wave.core[wave.index(i,0,1)]=Number(f.intensity)||0
-                wave.core[wave.index(i,0,2)]=z
+                const intensity=Number(f.intensity)||0
+                const k=xs?xs[i]:i
+                wave.core[wave.index(i*2,0,0)]=k
+                wave.core[wave.index(i*2,0,1)]=0
+                wave.core[wave.index(i*2,0,2)]=z
+                wave.core[wave.index(i*2+1,0,0)]=k
+                wave.core[wave.index(i*2+1,0,1)]=intensity
+                wave.core[wave.index(i*2+1,0,2)]=z
             }
-            traces.push(new Scatter3DTrace({
+            traces.push(new Segment3DTrace({
                 id:`cascade/rank${rank}/g${z}`,
                 title:`rank ${rank} · group ${z}`,
                 wave,
-                options:{color:cascadeGroupColor(group,z),size:3,opacity:1,pointColors:group.pointColors??null}
+                options:{color:cascadeGroupColor(group,z),opacity:0.95,pointColors:group.pointColors??null}
             }))
         }
         // polyligne du fit, le long de la même tranche: un segment par
