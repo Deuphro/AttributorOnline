@@ -110,3 +110,14 @@ if(!fitData||fitData.x.length!==2||fitData.y.join(",")!=="7,10"||fitData.x.join(
     throw new Error(`rank-one repeat indices or intensities were extracted incorrectly: ${JSON.stringify(fitData)}`)
 }
 console.log("rank-one groups expose repeat indices, target intensities and mass conversion")
+
+/* The cubes' per-rank camera choices must survive a saved session and the
+   periodic rebuild of the rank panels: without them, reopening a project
+   drops the lens/axis the user had set on each rank cube. */
+if(!/this\.parameters\.rankViews=\{\}/.test(source)){
+    throw new Error("per-rank cube views are not initialised in the constructor")
+}
+if(!/state\.rankViews&&typeof state\.rankViews==="object"/.test(source)){
+    throw new Error("restoreState does not restore the per-rank cube views")
+}
+console.log("per-rank cube camera views are saved and restored with the session")

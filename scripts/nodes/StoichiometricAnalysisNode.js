@@ -61,6 +61,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         }
         this.parameters.pca={x:0,y:1,z:2}
         this.parameters.fit={byRank:{}}
+        /* Per-rank cube camera choices (lens + aligned axis), so the chips on
+           each rank cube survive session saves and panel rebuilds. */
+        this.parameters.rankViews={}
         this.fitResults=[]
         this.fitRevision=0
         this.fitInProgress=false
@@ -337,7 +340,196 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.plot?.dispose?.()
         this.plot=new Plot3DWebGL([],`${this.title} — 3D`,this.origin,this.plotHost)
         this.plot.axisLabels={x:"—",y:"—",z:"—"}
+        /* The camera chips live ON the cube, next to the mini-axis legend
+           (drawAxisGuide); the Projections panel keeps the axis assignment
+           selects and the scatter options. Wiring the chips as the node's
+           orthoButton/axisButtons lets updateViewButtons(), toggleOrtho-
+           graphic() and pointAlongAxis() keep working untouched. */
+        this.cubeToolbar=this.buildCubeToolbar(this.plot,{
+            state:()=>({
+                orthographic:!!this.plot?._orthographic,
+                axis:this.parameters.projection?.axis??null
+            }),
+            toggleOrtho:()=>this.toggleOrthographic(),
+            alignAxis:axis=>this.pointAlongAxis(axis)
+        })
+        this.orthoButton=this.cubeToolbar.orthoButton
+        this.axisButtons=this.cubeToolbar.axisButtons
+        /* The plot owns the shift+double-click lens toggle; the node must
+           follow it so the chip labels AND the exported session stay in sync. */
+        this.plot.container.addEventListener("dblclick",()=>{
+            this.parameters.projection.orthographic=!!this.plot?._orthographic
+            this.cubeToolbar?.sync?.()
+            this.origin?.saveSessionSoon?.()
+        })
         this._viewApplied=false
+    }
+
+    /* Compact camera toolbar glued just BELOW the mini-axis legend in the
+       top-right of a cube: the Perspective/Orthographic lens plus one
+       alignment chip per axis (look along it = the 2D scatter views). Plain
+       HTML above the SVG overlay (which eats no pointer events), repositioned
+       against the guide's geometry when the container resizes. */
+    buildCubeToolbar(plot,{state,toggleOrtho,alignAxis}){
+        const toolbar=CE("div",{className:"sa-cube-toolbar",role:"toolbar"},[])
+        stylize(toolbar,{
+            position:"absolute",
+            zIndex:"6",
+            display:"flex",
+            flexDirection:"row",
+            alignItems:"center",
+            gap:"3px",
+            padding:"4px",
+            background:"rgba(18,24,30,0.9)",
+            border:"1px solid rgba(190,205,216,0.35)",
+            borderRadius:"4px",
+            pointerEvents:"auto",
+            userSelect:"none",
+            boxSizing:"border-box"
+        })
+        /* The plot's orbit controls treat EVERY press inside the container as
+           a camera gesture and call setPointerCapture on it — which retargets
+           pointerup to the container, and the browser then fires the click on
+           the container (their common ancestor) instead of on the chip: a chip
+           click did literally nothing. A press that starts on the toolbar
+           belongs to the chip, not to the camera: stop it from ever reaching
+           the container's gesture layer. Same for dblclick, so double-catching
+           a chip does not re-frame or switch the lens behind its back. */
+        toolbar.addEventListener("pointerdown",event=>event.stopPropagation())
+        toolbar.addEventListener("dblclick",event=>event.stopPropagation())
+        const orthoButton=CE("button",{
+            type:"button",
+            title:"Toggle perspective / orthographic projection"
+        },["Perspective"])
+        stylize(orthoButton,{fontSize:"0.72em",padding:"2px 5px",minWidth:"5em"})
+        orthoButton.addEventListener("click",()=>toggleOrtho?.())
+        const axisButtons={}
+        for(const axis of Object.keys(AXIS_VIEW_ANGLES)){
+            const button=CE("button",{
+                type:"button",
+                title:`Look along ${axis}; the other two axes become a 2D scatter`
+            },[axis])
+            stylize(button,{fontSize:"0.72em",padding:"2px 6px",minWidth:"1.9em"})
+            button.addEventListener("click",()=>alignAxis?.(axis))
+            axisButtons[axis]=button
+            toolbar.appendChild(button)
+        }
+        toolbar.insertBefore(orthoButton,toolbar.firstChild)
+        const sync=()=>{
+            const view=state?.()??{orthographic:false,axis:null}
+            const orthographic=!!view.orthographic
+            orthoButton.textContent=orthographic?"Orthographic":"Perspective"
+            orthoButton.setAttribute("aria-pressed",String(orthographic))
+            stylize(orthoButton,{
+                borderColor:orthographic?"rgba(172,255,47,0.8)":"",
+                boxShadow:orthographic?"0 0 0 1px rgba(172,255,47,0.35)":"none"
+            })
+            for(const [key,button] of Object.entries(axisButtons)){
+                const selected=key.toLowerCase()===view.axis
+                button.setAttribute("aria-pressed",String(selected))
+                stylize(button,{
+                    borderColor:selected?"rgba(172,255,47,0.8)":"",
+                    boxShadow:selected?"0 0 0 1px rgba(172,255,47,0.35)":"none"
+                })
+            }
+        }
+        plot.container.appendChild(toolbar)
+        /* Same geometry as drawAxisGuide(): guide at right:8, box up to 220px
+           wide, 72 tall. The chip row embeds just below it. */
+        const position=()=>{
+            const width=plot.container?.clientWidth??0
+            const height=plot.container?.clientHeight??0
+            if(!(width>0&&height>0)) return
+            const boxWidth=Math.min(220,width-16)
+            const toolbarWidth=toolbar.offsetWidth||40
+            if(boxWidth>=88&&height>=88){
+                /* Just BELOW the mini-axis legend: same top-right region, same
+                   left edge as the guide's box (drawAxisGuide draws it at
+                   right:8, up to 220px wide, 72 tall). If the row is wider
+                   than that box it would overflow the container — anchor it
+                   to the right margin instead. */
+                const guideLeft=width-boxWidth-8
+                const top=8+72+5
+                if(toolbarWidth<=boxWidth){
+                    toolbar.style.left=`${guideLeft}px`
+                    toolbar.style.right="auto"
+                }else{
+                    toolbar.style.left="auto"
+                    toolbar.style.right="8px"
+                }
+                toolbar.style.top=`${top}px`
+            }else{
+                toolbar.style.top="8px"
+                toolbar.style.left="auto"
+                toolbar.style.right="8px"
+            }
+            plot.requestOverlay?.()
+        }
+        let observer=null
+        if(typeof ResizeObserver!=="undefined"){
+            observer=new ResizeObserver(()=>position())
+            observer.observe(plot.container)
+        }
+        position()
+        const dispose=()=>{
+            observer?.disconnect()
+            observer=null
+            toolbar.remove()
+        }
+        return {toolbar,orthoButton,axisButtons,sync,position,dispose}
+    }
+
+    rankCubeView(rank){
+        const views=this.parameters.rankViews??(this.parameters.rankViews={})
+        const view=views[rank]
+        if(!view||typeof view!=="object"||Array.isArray(view)){
+            views[rank]={orthographic:false,axis:null}
+        }
+        return views[rank]
+    }
+
+    toggleRankOrthographic(entry){
+        if(!entry?.plot) return
+        entry.plot.setCameraType(!entry.plot._orthographic)
+        entry.plot.requestFrame?.()
+        entry.plot.drawOverlay?.()
+        this.rankCubeView(entry.rank).orthographic=!!entry.plot._orthographic
+        entry.toolbar?.sync?.()
+        this.origin?.saveSessionSoon?.()
+    }
+
+    alignRankAxis(entry,axis){
+        if(!entry?.plot) return
+        const angles=AXIS_VIEW_ANGLES[axis]
+        if(!angles) return
+        if(!entry.plot._orthographic){
+            entry.plot.setCameraType(true)
+        }
+        entry.plot.controls?.frame(Plot3DWebGL.WORLD_BOX,{resetAngles:true,angles})
+        entry.plot.requestFrame?.()
+        entry.plot.drawOverlay?.()
+        const view=this.rankCubeView(entry.rank)
+        view.orthographic=true
+        view.axis=axis.toLowerCase()
+        entry.toolbar?.sync?.()
+        this.origin?.saveSessionSoon?.()
+    }
+
+    applyRankCubeView(entry){
+        if(!entry?.plot) return
+        const view=this.parameters.rankViews?.[entry.rank]
+        if(!view) return
+        if(!!view.orthographic!==!!entry.plot._orthographic){
+            entry.plot.setCameraType(!!view.orthographic)
+        }
+        const axis=String(view.axis??"").toUpperCase()
+        const angles=AXIS_VIEW_ANGLES[axis]
+        if(angles&&entry.plot.controls){
+            entry.plot.controls.frame(Plot3DWebGL.WORLD_BOX,{resetAngles:true,angles})
+        }
+        entry.plot.requestFrame?.()
+        entry.plot.drawOverlay?.()
+        entry.toolbar?.sync?.()
     }
 
     /* Rank cubes — a panel per quotient rank, each holding its own Plot3DWebGL
@@ -346,8 +538,10 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
        same time; the paint is deferred until the panel is unfolded. */
     renderRankCubePanels(){
         if(!this.viewPanels?.cubes) return
-        /* release the WebGL contexts before dropping the DOM: each entry owns a
-           Plot3DWebGL, and replaceChildren alone would leak every renderer */
+        /* release the WebGL contexts and the cube toolbars before dropping the
+           DOM: each entry owns a Plot3DWebGL plus a ResizeObserver watching its
+           container, and replaceChildren alone would leak every renderer */
+        for(const entry of this.rankCubes??[]) entry.toolbar?.dispose?.()
         for(const entry of this.rankCubes??[]) entry.plot?.dispose?.()
         const content=this.viewPanels.cubes.DOMelt.content
         content.replaceChildren()
@@ -391,8 +585,27 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         entry.plot.axisLabels={
             x:"repeat index",y:"intensity",z:entry.rank===1?"group number":"group"
         }
+        entry.toolbar=this.buildCubeToolbar(entry.plot,{
+            state:()=>{
+                const view=this.parameters.rankViews?.[entry.rank]
+                return {
+                    orthographic:!!entry.plot._orthographic,
+                    axis:view?.axis??null
+                }
+            },
+            toggleOrtho:()=>this.toggleRankOrthographic(entry),
+            alignAxis:axis=>this.alignRankAxis(entry,axis)
+        })
+        /* shift+double-click inside the rank cube toggles the lens on the
+           plot's side; the node follows it so chips and session stay in sync */
+        entry.plot.container.addEventListener("dblclick",()=>{
+            this.rankCubeView(entry.rank).orthographic=!!entry.plot._orthographic
+            entry.toolbar?.sync?.()
+            this.origin?.saveSessionSoon?.()
+        })
         entry.built=true
         this.refreshRankCube(entry)
+        this.applyRankCubeView(entry)
         return entry
     }
 
@@ -2147,24 +2360,11 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const title=CE("div",{},["Projections"])
         stylize(title,{fontWeight:"600",fontSize:"0.85em"})
         this.projectionControls.appendChild(title)
-        this.axisButtons={}
-        this.orthoButton=CE("button",{type:"button",title:"Toggle perspective / orthographic projection"},["Perspective"])
-        stylize(this.orthoButton,{fontSize:"0.78em",padding:"2px 5px"})
-        this.orthoButton.addEventListener("click",()=>this.toggleOrthographic())
-        const viewRow=CE("div",{},[])
-        stylize(viewRow,{display:"flex",gap:"4px",flexWrap:"wrap",alignItems:"center"})
-        viewRow.appendChild(this.orthoButton)
-        for(const axis of Object.keys(AXIS_VIEW_ANGLES)){
-            const button=CE("button",{
-                type:"button",
-                title:`Look along ${axis}; the other two axes become a 2D scatter`
-            },[axis])
-            stylize(button,{fontSize:"0.78em",padding:"2px 6px",minWidth:"1.9em"})
-            button.addEventListener("click",()=>this.pointAlongAxis(axis))
-            this.axisButtons[axis]=button
-            viewRow.appendChild(button)
-        }
-        this.projectionControls.appendChild(viewRow)
+        /* The lens (perspective/orthographic) and the per-axis alignment chips
+           now live ON the cube, next to the mini-axis legend — see
+           buildCubeToolbar. This panel keeps axis assignment and scatter
+           options only. */
+        this.cubeToolbar?.sync?.()
         this.updateViewButtons()
         const elements=this.elements()
         if(!elements.length){
@@ -2876,14 +3076,31 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         if(state.fit&&typeof state.fit==="object"){
             this.parameters.fit={...this.parameters.fit,...state.fit}
         }
+        if(state.rankViews&&typeof state.rankViews==="object"){
+            this.parameters.rankViews={}
+            for(const [rank,view] of Object.entries(state.rankViews)){
+                if(view&&typeof view==="object"&&!Array.isArray(view)){
+                    const index=Number(rank)
+                    if(Number.isInteger(index)&&index>=1){
+                        this.parameters.rankViews[index]={
+                            orthographic:!!view.orthographic,
+                            axis:typeof view.axis==="string"?view.axis.toLowerCase():null
+                        }
+                    }
+                }
+            }
+        }
         this._viewApplied=false
         this.recompute()
         this.syncUI()
     }
 
     suicide(options={}){
+        this.cubeToolbar?.dispose?.()
+        this.cubeToolbar=null
         this.plot?.dispose?.()
         this.plot=null
+        for(const entry of this.rankCubes??[]) entry.toolbar?.dispose?.()
         for(const entry of this.rankCubes??[]) entry.plot?.dispose?.()
         this.rankCubes=[]
         for(const table of this.rankTables?.values()??[]) table?.dispose?.()
