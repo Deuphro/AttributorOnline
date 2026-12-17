@@ -103,6 +103,14 @@ test("buildCascadeTraces crée UNE trace de tiges par groupe rang 1, bien étag�
     ok(g2Z.every(z=>z===2),"second tranche at z=2")
     ok(fits.length===0,"no fit → no polylines")
 })
+test("les tiges portent le gradient alpha sans échelle globale (normalisation locale)",()=>{
+    const traces=buildCascadeTraces(level,{rank:1})
+    const stems=traces.filter(trace=>trace instanceof Segment3DTrace&&!trace.id.endsWith("/fit"))
+    for(const stem of stems){
+        ok(stem.options.ramp===true,
+            `stem ${stem.id} must carry a local ramp flag, got ${JSON.stringify(stem.options.ramp)}`)
+    }
+})
 test("buildCascadeTraces trace la polyligne du fit au-dessus de chaque tranche",()=>{
     const fitForGroup=group=>group.formulas.length>1?{
         model:"wesslau",
@@ -113,10 +121,23 @@ test("buildCascadeTraces trace la polyligne du fit au-dessus de chaque tranche",
     ok(segments.length===2,`expected polylines for the two multi-formula groups, got ${segments.length}`)
     const seg=segments[0]
     ok(seg.id==="cascade/rank1/g1/fit","first polyline belongs to tranche 1")
-    /* 3 points → 3 segments consécutifs: 6 sommets dans le buffer */
-    ok(seg.wave.dims[0]===6,`prediction polyline has ${seg.wave.dims[0]} vertices`)
+    /* 3 points → 2 segments consécutifs: 4 sommets dans le buffer, chaque
+       paire reliant point i → point i+1 (Segment3DTrace lit des couples
+       disjoints, donc un point intérieur apparaît deux fois) */
+    ok(seg.wave.dims[0]===4,`prediction polyline has ${seg.wave.dims[0]} vertices`)
     const firstZ=seg.wave.core[seg.wave.index(0,0,2)]
     ok(firstZ===1,"the polyline rides its own tranche")
+    const u=seg.wave.index(0,0,0)
+    const v=seg.wave.index(1,0,0)
+    ok(seg.wave.core[u]===1&&seg.wave.core[v]===2,
+        `first pair links point 0 to point 1, got ${seg.wave.core[u]}->${seg.wave.core[v]}`)
+    const w=seg.wave.index(2,0,0)
+    const t=seg.wave.index(3,0,0)
+    ok(seg.wave.core[w]===2&&seg.wave.core[t]===3,
+        `second pair links point 1 to point 2, got ${seg.wave.core[w]}->${seg.wave.core[t]}`)
+    const y0=seg.wave.core[seg.wave.index(0,0,1)]
+    const y1=seg.wave.core[seg.wave.index(1,0,1)]
+    ok(y0===20&&y1===50,`predicted intensities pair correctly, got ${y0}->${y1}`)
 })
 test("buildRankStackTraces produit un tapis par groupe pour les rangs supérieurs",()=>{
     const traces=buildRankStackTraces(level,{rank:2})

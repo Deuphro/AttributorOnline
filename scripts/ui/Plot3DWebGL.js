@@ -981,10 +981,38 @@ export class Plot3DWebGL{
            from — here that means one colour per PAIR (per tige), read at
            index `segment`, not per vertex. Both ends of a segment share it;
            a per-intensité gradient is then handed over as an array of colours
-           of the same length as the number of stems. */
+           of the same length as the number of stems.
+           With `options.ramp` (truthy) the ends STOP sharing a colour: each
+           vertex becomes an RGBA whose colour and alpha follow an intensity
+           gradient in the y coordinate, NORMALISED PER SEGMENT to that
+           segment's own top (the intensity of the data point it stands for).
+           At intensity 0 the stem is solid white; at 30% of the segment's own
+           height it reaches its colour at alpha 0.5; at the top it stays that
+           colour with alpha 0.1. Every stem — tall or short — renders the full
+           gradient. The RGBA buffer (itemSize 4) is what makes three.js treat
+           vertex colours as per-vertex ALPHAS on the line material. */
+        const ramp=!!trace.options?.ramp
         const pointColors=Array.isArray(trace.options?.pointColors)?trace.options.pointColors:null
-        const colors=pointColors?new Float32Array(segmentCount*6):null
+        const colors=pointColors||ramp?new Float32Array(segmentCount*(ramp?8:6)):null
         const colour=new THREE.Color()
+        const rampRGBA=(s)=>{
+            /* piecewise gradient: white / alpha 1 at 0 → segment colour /
+               alpha 0.5 at 0.3 → segment colour / alpha 0.1 at 1 */
+            let r,g,b,a
+            if(s<=0){ r=1;g=1;b=1;a=1 }
+            else if(s<=0.3){
+                const t=s/0.3
+                r=1+(colour.r-1)*t
+                g=1+(colour.g-1)*t
+                b=1+(colour.b-1)*t
+                a=1-0.5*t
+            }else{
+                const t=Math.min(1,(s-0.3)/0.7)
+                r=colour.r;g=colour.g;b=colour.b
+                a=0.5-0.4*t
+            }
+            return [r,g,b,a]
+        }
         let written=0
         const point=index=>[
             wave.core[wave.index(index,0,0)],
@@ -1002,20 +1030,42 @@ export class Plot3DWebGL{
             positions[written*6+4]=world.y(end[1])
             positions[written*6+5]=world.z(end[2])
             if(colors){
-                colour.set(pointColors[segment]??"#ffffff")
-                colors[written*6]=colour.r
-                colors[written*6+1]=colour.g
-                colors[written*6+2]=colour.b
-                colors[written*6+3]=colour.r
-                colors[written*6+4]=colour.g
-                colors[written*6+5]=colour.b
+                colour.set(pointColors?pointColors[segment]??"#ffffff":trace.options?.color??"#ffffff")
+                if(ramp){
+                    /* LOCAL max per segment — a stem's own height, i.e. the
+                       intensity of the data point it stands for, not some
+                       global ceiling of the level. Every stem therefore walks
+                       its full gradient: white/1 at its own base, segment
+                       colour/0.5 at 30% of its own height, segment colour/0.1
+                       at its own top. Short stems fade just like tall ones. */
+                    const localMax=Math.max(Math.abs(start[1]),Math.abs(end[1]))||1
+                    const sStart=Math.max(0,Math.min(1,start[1]/localMax))
+                    const sEnd=Math.max(0,Math.min(1,end[1]/localMax))
+                    const cs=rampRGBA(sStart)
+                    const ce=rampRGBA(sEnd)
+                    colors[written*8]=cs[0]
+                    colors[written*8+1]=cs[1]
+                    colors[written*8+2]=cs[2]
+                    colors[written*8+3]=cs[3]
+                    colors[written*8+4]=ce[0]
+                    colors[written*8+5]=ce[1]
+                    colors[written*8+6]=ce[2]
+                    colors[written*8+7]=ce[3]
+                }else{
+                    colors[written*6]=colour.r
+                    colors[written*6+1]=colour.g
+                    colors[written*6+2]=colour.b
+                    colors[written*6+3]=colour.r
+                    colors[written*6+4]=colour.g
+                    colors[written*6+5]=colour.b
+                }
             }
             written++
         }
         const geometry=new THREE.BufferGeometry()
         geometry.setAttribute("position",new THREE.BufferAttribute(positions,3))
         if(colors){
-            geometry.setAttribute("color",new THREE.BufferAttribute(colors,3))
+            geometry.setAttribute("color",new THREE.BufferAttribute(colors,ramp?4:3))
         }
         geometry.setDrawRange(0,written*2)
         const opacity=Number.isFinite(trace.options?.opacity)?trace.options.opacity:1
@@ -1023,7 +1073,9 @@ export class Plot3DWebGL{
             color:trace.options?.color??"#ffffff",
             vertexColors:!!colors,
             opacity,
-            transparent:opacity<1,
+            /* an RGBA vertex buffer carries a per-vertex alpha; the material
+               must blend for those alphas to reach the screen */
+            transparent:!!ramp||opacity<1,
             depthTest:true,
             depthWrite:false
         })
