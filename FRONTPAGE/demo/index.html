@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Attributor Online — Parcours de démonstration</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;background:#0c0f16;color:#e8edf6;line-height:1.55}
+a{color:#6fc3ff;text-decoration:none}
+.container{max-width:1100px;margin:0 auto;padding:0 22px}
+.hero{background:linear-gradient(135deg,#0f1626 0%,#16233d 55%,#1b1f38 100%);border-bottom:1px solid #2a3550;padding:56px 0 46px}
+.hero h1{font-size:2.2rem;font-weight:700;letter-spacing:.3px}
+.hero p{margin-top:10px;color:#b9c4d9;max-width:720px}
+.hero .badges{margin-top:18px;display:flex;gap:10px;flex-wrap:wrap}
+.badge{background:#1d2a45;border:1px solid #33436b;color:#a9c3ea;padding:5px 12px;border-radius:999px;font-size:.82rem}
+.toc{position:sticky;top:0;z-index:20;background:rgba(12,15,22,.94);backdrop-filter:blur(6px);border-bottom:1px solid #232d45;padding:10px 0}
+.toc ul{display:flex;justify-content:center;gap:22px;flex-wrap:wrap;list-style:none}
+.toc a{color:#8fd0ff;font-size:.9rem}
+.toc a:hover{color:#fff}
+main{padding:38px 0 70px}
+.step{display:grid;grid-template-columns:56px 1fr;gap:18px;margin-bottom:52px}
+.step-num{width:56px;height:56px;border-radius:14px;background:linear-gradient(145deg,#223157,#141c30);border:1px solid #33436b;display:grid;place-items:center;font-size:1.3rem;font-weight:700;color:#7fb7ff}
+.step h2{font-size:1.35rem;color:#fff;margin-bottom:8px}
+.step .lead{color:#b9c4d9}
+.step .note{display:inline-block;margin-top:10px;background:#14233c;border:1px solid #24406b;color:#9fc4f0;padding:4px 10px;border-radius:8px;font-size:.8rem}
+.figure{margin-top:16px;border:1px solid #2a3550;border-radius:14px;overflow:hidden;background:#080b10}
+.figure img{display:block;width:100%;height:auto;cursor:zoom-in;transition:transform .18s}
+.figure img:hover{transform:scale(1.006)}
+.figure figcaption{padding:10px 14px;font-size:.82rem;color:#93a3c0;border-top:1px solid #1d2740}
+#lightbox{position:fixed;inset:0;background:rgba(4,6,10,.92);display:none;place-items:center;z-index:100;cursor:zoom-out;padding:24px}
+#lightbox.open{display:grid}
+#lightbox img{max-width:100%;max-height:100%;border-radius:10px;box-shadow:0 24px 80px rgba(0,0,0,.7)}
+.nextstep{display:block;text-align:center;margin-top:-16px;margin-bottom:38px;color:#b9c4d9;font-size:.85rem}
+footer{border-top:1px solid #1d2740;padding:26px 0 40px;text-align:center;color:#7b8aa6;font-size:.82rem}
+footer code{background:#171f33;border:1px solid #2a3550;padding:2px 6px;border-radius:6px}
+@media(max-width:720px){.step{grid-template-columns:1fr}.hero h1{font-size:1.6rem}}
+</style>
+</head>
+<body>
+<header class="hero">
+    <div class="container">
+        <h1>Attributor Online — Parcours de démonstration</h1>
+        <p>Preuve de concept de documentation interactive : chaque étape du parcours réel de l'application
+        (chargement de données → détection de pics → visualisation) est capturée dans un vrai navigateur,
+        avec une légende qui décrit ce que l'utilisateur voit et ce qui se passe sous le capot.</p>
+        <div class="badges">
+            <span class="badge">Données : testspliCal_ROIed_RO_0stripped++</span>
+            <span class="badge">4 200 paires m/z → intensité</span>
+            <span class="badge">3 nœuds · 3 câbles</span>
+            <span class="badge">Captures headless 1600 × 1000</span>
+        </div>
+    </div>
+</header>
+<nav class="toc">
+    <ul>
+        <li><a href="#step-0">01 — Accueil de l'application</a></li><li><a href="#step-1">02 — Source de données — Delimited Text</a></li><li><a href="#step-2">03 — Peak Picking — détection des pics</a></li><li><a href="#step-3">04 — Visualisation — Simple XY Plot</a></li><li><a href="#step-4">05 — Le pipeline complet</a></li>
+    </ul>
+</nav>
+<main class="container">
+    
+<section class="step" id="step-0">
+    <div class="step-num">01</div>
+    <div>
+        <h2>Accueil de l'application</h2>
+        <p class="lead">La page se charge avec le champ de graphe au centre et les panneaux latéraux. C'est ici que tout commence : chaque étape aux deux suivantes ajoute un nœud et le câble à ce champ.</p>
+        
+        <div class="figure">
+            <img src="screenshots/01-accueil.png" alt="Accueil de l'application" loading="lazy"/>
+            <figcaption>Capture d'écran — screenshots/01-accueil.png</figcaption>
+        </div>
+    </div>
+</section>
+<section class="step" id="step-1">
+    <div class="step-num">02</div>
+    <div>
+        <h2>Source de données — Delimited Text</h2>
+        <p class="lead">Le nœud « Delimited text » (menu Data du champ de graphe) a reçu le fichier de test testspliCal_ROIed_RO_0stripped++.txt (4 200 paires m/z → intensité, séparées par espaces, détectées automatiquement) ; comme dans l'application, il s'est renommé au nom du fichier. L'accordéon de gauche montre les données chargées dans un tableau.</p>
+        <span class="note">4200 paires lues, statut resolved</span>
+        <div class="figure">
+            <img src="screenshots/02-table-donnees.png" alt="Source de données — Delimited Text" loading="lazy"/>
+            <figcaption>Capture d'écran — screenshots/02-table-donnees.png</figcaption>
+        </div>
+    </div>
+</section>
+<section class="step" id="step-2">
+    <div class="step-num">03</div>
+    <div>
+        <h2>Peak Picking — détection des pics</h2>
+        <p class="lead">Le nœud « Peak picking » (menu Operation du champ de graphe) reçoit la source et calcule la persistance (naissance/mort) de chaque composante de l'escalier. Le diagramme du panneau de gauche montre ces paires naissance/mort, et la droite de classification trace la frontière.</p>
+        <span class="note">729 pics retenus sur 4200 paires, statut resolved</span>
+        <div class="figure">
+            <img src="screenshots/03-peak-picking-panneau.png" alt="Peak Picking — détection des pics" loading="lazy"/>
+            <figcaption>Capture d'écran — screenshots/03-peak-picking-panneau.png</figcaption>
+        </div>
+    </div>
+</section>
+<section class="step" id="step-3">
+    <div class="step-num">04</div>
+    <div>
+        <h2>Visualisation — Simple XY Plot</h2>
+        <p class="lead">La fenêtre centrale du « Simple XY plot » (menu Display du champ de graphe) affiche le spectre complet (trace bleue) superposé aux pics retenus par le Peak picking (trace rouge). L'inspecteur de droite liste les traces, leur couleur et leurs options d'affichage (WebGL pour les gros nuages de points, SVG pour les traces interactives).</p>
+        <span class="note">Traces: testspliCal_ROIed_RO_0stripped++.txt (4200 pts) · testspliCal_ROIed_RO_0stripped++.txt (729 pts)</span>
+        <div class="figure">
+            <img src="screenshots/04-simple-xy-plot.png" alt="Visualisation — Simple XY Plot" loading="lazy"/>
+            <figcaption>Capture d'écran — screenshots/04-simple-xy-plot.png</figcaption>
+        </div>
+    </div>
+</section>
+<section class="step" id="step-4">
+    <div class="step-num">05</div>
+    <div>
+        <h2>Le pipeline complet</h2>
+        <p class="lead">Les trois nœuds sont câblés sur le champ : la source alimente le Peak picking et le Simple XY plot ; le Peak picking alimente lui aussi le plot. Chaque accordéon latéral suit le nœud sélectionné.</p>
+        <span class="note">3 câble(s) posé(s)</span>
+        <div class="figure">
+            <img src="screenshots/05-vue-ensemble.png" alt="Le pipeline complet" loading="lazy"/>
+            <figcaption>Capture d'écran — screenshots/05-vue-ensemble.png</figcaption>
+        </div>
+    </div>
+</section>
+    <span class="nextstep">← revenir en haut ↑</span>
+</main>
+<footer class="container">
+    <p>Documentation générée automatiquement par <code>node FRONTPAGE/demo/frontpageDemo.mjs</code> —
+    captures prises dans un Chromium headless, <strong>aucun fichier du projet n'a été modifié</strong> par la démo.</p>
+</footer>
+<div id="lightbox"><img src="" alt=""/></div>
+<script>
+const box=document.getElementById("lightbox");const img=box.querySelector("img");
+document.querySelectorAll(".figure img").forEach(el=>{
+  el.addEventListener("click",()=>{img.src=el.src;box.classList.add("open")});
+});
+box.addEventListener("click",()=>box.classList.remove("open"));
+document.addEventListener("keydown",e=>{if(e.key==="Escape")box.classList.remove("open")});
+</script>
+</body>
+</html>
