@@ -44,23 +44,72 @@ async function requireFlow() {
   return flow;
 }
 
+/* Titles are the agent's only handle on a node, but small models drift on case
+   and accents ("peak picking" vs "Peak Picking"). Compare NORMALISED titles so
+   the handle still resolves. And since the app does not make titles unique, a
+   truly ambiguous name is refused instead of silently wiring the first node
+   that comes along. */
+function normalizeTitle(text) {
+  return String(text ?? "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ");
+}
+
 function findNode(flow, title) {
-  const title_ = String(title ?? "").trim();
-  for (const node of flow.nodeSet) {
-    if (node.title === title_) return node;
+  const wanted = normalizeTitle(title);
+  if (!wanted) {
+    throw new Error("Impossible de trouver un nœud sans titre.");
   }
-  throw new Error(`Aucun nœud nommé « ${title_} » dans le flow`);
+  const matches = [...flow.nodeSet].filter(
+    (node) => normalizeTitle(node.title) === wanted
+  );
+  if (matches.length === 0) {
+    throw new Error(`Aucun nœud nommé « ${String(title ?? "").trim()} » dans le flow`);
+  }
+  if (matches.length > 1) {
+    throw new Error(
+      `${matches.length} nœuds correspondent à « ${String(title ?? "").trim()} » — titre identique, je ne peux pas choisir à ta place. ` +
+      `Relis l'état avec getState, puis renomme les doublons dans l'app pour des titres uniques avant de proposer un câblage.`
+    );
+  }
+  return matches[0];
 }
 
 const AgentBridge = {
   async getState() {
     const flow = await requireFlow();
+    /* Occupancy per port is advisory (an input can host several cables from
+       different sources), but it tells the model which indexes exist at all
+       and which one is already cabled — the two things that make a connect
+       fail in canLink(). */
+    const usedIn = new Map();
+    const usedOut = new Map();
+    for (const link of flow.linkList) {
+      if (!link.inputNode || !link.outputNode) continue;
+      const outIdx = Number(link.inputAnchor?.id ?? 0);
+      const inIdx = Number(link.outputAnchor?.id ?? 0);
+      if (!usedOut.has(link.inputNode)) usedOut.set(link.inputNode, new Set());
+      usedOut.get(link.inputNode).add(outIdx);
+      if (!usedIn.has(link.outputNode)) usedIn.set(link.outputNode, new Set());
+      usedIn.get(link.outputNode).add(inIdx);
+    }
     const nodes = [];
     for (const node of flow.nodeSet) {
+      const inputs = [];
+      for (let i = 0; i < (node.inputs?.length ?? 0); i++) inputs.push(i);
+      const outputs = [];
+      for (let j = 0; j < (node.outputs?.length ?? 0); j++) outputs.push(j);
       nodes.push({
         title: node.title,
         type: node.constructor?.name ?? null,
         status: node.status ?? null,
+        inputs: inputs.length,
+        outputs: outputs.length,
+        freeInputs: inputs.filter((i) => !(usedIn.get(node)?.has(i))),
+        freeOutputs: outputs.filter((j) => !(usedOut.get(node)?.has(j))),
         position: node.parameters?.position
           ? { x: node.parameters.position.x, y: node.parameters.position.y }
           : null
@@ -72,7 +121,9 @@ const AgentBridge = {
          outputNode = le nœud qui la REÇOIT (entrée). */
       links.push({
         from: link.inputNode?.title ?? null,
-        to: link.outputNode?.title ?? null
+        fromIndex: Number(link.inputAnchor?.id ?? 0),
+        to: link.outputNode?.title ?? null,
+        toIndex: Number(link.outputAnchor?.id ?? 0)
       });
     }
     return { ok: true, result: { nodes, links } };
@@ -89,6 +140,19 @@ const AgentBridge = {
        be impossible to reach afterwards through findNode(title). */
     const shown =
       (typeof title === "string" && title.trim()) || TOOL_TITLES[type];
+    /* The app does not make titles unique, and findNode() refuses ambiguity:
+       a second node under the very same title could never be reached by a
+       connect. Refuse the duplicate instead of silently growing the graph. */
+    const duplicate = [...flow.nodeSet].some(
+      (node) => normalizeTitle(node.title) === normalizeTitle(shown)
+    );
+    if (duplicate) {
+      return {
+        ok: false,
+        error: `Un nœud nommé « ${shown} » existe déjà dans le flow — ne le recrée pas. ` +
+          `Propose connect avec ce titre, ou utilise un titre distinct (ex. « ${shown} 2 ») si un second exemplaire est vraiment nécessaire.`
+      };
+    }
     const before = new Set(flow.nodeSet);
     const custom = new CustomEvent("createNode", {
       detail: { msg: { title: shown, type } }
@@ -134,23 +198,71 @@ const AgentBridge = {
   /* `from` fournit la donnée (sortie), `to` la reçoit (entrée). */
   async connect({ from, to, out = 0, in: input = 0 } = {}) {
     const flow = await requireFlow();
-    const source = findNode(flow, from);
-    const target = findNode(flow, to);
-    const link = flow.linkNodes({
-      source,
-      sourceIndex: Number(out),
-      target,
-      targetIndex: Number(input),
-      record: false,
-      relayout: true
-    });
-    if (!link) {
+    let source;
+    let target;
+    try {
+      source = findNode(flow, from);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    try {
+      target = findNode(flow, to);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const sourceIndex = Number(out ?? 0);
+    const targetIndex = Number(input ?? 0);
+
+    /* canLink() stays the final word: the diagnostics below only exist to
+       tell the model WHY it was refused, so its next proposal is different
+       instead of a blind repeat. */
+    if (!flow.canLink({ source, sourceIndex, target, targetIndex })) {
+      if (source === target) {
+        return { ok: false, error: `Impossible de câbler « ${source.title} » vers lui-même.` };
+      }
+      if (!Number.isInteger(sourceIndex) || sourceIndex < 0 || sourceIndex >= source.outputs.length) {
+        return {
+          ok: false,
+          error: `« ${source.title} » n'a pas de sortie d'index ${sourceIndex}. ` +
+            `Ses sorties: ${Array.from({ length: source.outputs.length }, (_, i) => i).join(", ") || "aucune"}. Propose un connect valide.`
+        };
+      }
+      if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= target.inputs.length) {
+        return {
+          ok: false,
+          error: `« ${target.title} » n'a pas d'entrée d'index ${targetIndex}. ` +
+            `Ses entrées: ${Array.from({ length: target.inputs.length }, (_, i) => i).join(", ") || "aucune"}. Propose un connect valide.`
+        };
+      }
+      const alreadyThere = flow.linkList.some((link) =>
+        link.inputNode === source &&
+        link.outputNode === target &&
+        Number(link.inputAnchor?.id) === sourceIndex &&
+        Number(link.outputAnchor?.id) === targetIndex
+      );
+      if (alreadyThere) {
+        return {
+          ok: false,
+          error: `Le câble « ${source.title} » → « ${target.title} » (sortie ${sourceIndex}, entrée ${targetIndex}) existe déjà. Passe au câble suivant ou termine.`
+        };
+      }
+      if (flow.reaches(target, source)) {
+        return {
+          ok: false,
+          error: `Impossible: « ${source.title} » est déjà en aval de « ${target.title} ». Ce câble créerait une boucle. Câble dans le sens du pipeline.`
+        };
+      }
       return {
         ok: false,
-        error: "câble refusé (canal invalide, cycle, ou câble déjà présent)"
+        error: `Câble « ${source.title} » → « ${target.title} » refusé sans raison connue: relis l'état avec getState.`
       };
     }
-    return { ok: true, result: `« ${from} » → « ${to} »` };
+    const link = flow.linkNodes({ source, sourceIndex, target, targetIndex, record: false, relayout: true });
+    if (!link) {
+      return { ok: false, error: `Câble « ${source.title} » → « ${target.title} » refusé: relis l'état avec getState.` };
+    }
+    const details = `${sourceIndex ? `, sortie ${sourceIndex}` : ""}${targetIndex ? `, entrée ${targetIndex}` : ""}`;
+    return { ok: true, result: `« ${source.title} » → « ${target.title} »${details}` };
   },
 
   /* Résout le nœud demandé puis propage à tout l'aval (le chemin officiel

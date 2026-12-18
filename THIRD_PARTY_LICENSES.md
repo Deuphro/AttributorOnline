@@ -314,7 +314,7 @@ The Attributor Online application is distributed under the **GNU General Public 
 **Repository:** https://github.com/websockets/ws  
 
 ### Usage in this project
-- Used in `chat-server.js` for the optional WebSocket chat server (enabled via `ENABLE_CHAT=true`)
+- Used in `chat/server.js` for the optional WebSocket chat server (enabled via `ENABLE_CHAT=true`)
 - Provides `WebSocket.Server` and `WebSocket` client
 
 ### License text (ISC)

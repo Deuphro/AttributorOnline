@@ -59,7 +59,7 @@ function checkOptionalInt(value) {
 const TOOLS = {
   getState: {
     description:
-      "Renvoie l'état courant du flow: la liste des nœuds (titre, type, statut) et des liens. À utiliser avant toute action pour connaître les titres exacts des nœuds.",
+      "Renvoie l'état courant du flow: pour chaque nœud son titre EXACT, son type, son statut, le nombre d'entrées/sorties, et les ports libres (freeInputs/freeOutputs). Renvoie aussi la liste des liens avec leurs index de ports. À utiliser AVANT chaque action, surtout connect, pour connaître les titres exacts et les ports disponibles.",
     args: {},
     validate() {
       return null;
@@ -70,7 +70,7 @@ const TOOLS = {
   },
   createNode: {
     description:
-      "Crée un nœud du type indiqué dans le flow, avec le titre indiqué (titre par défaut si absent).",
+      "Crée un nœud du type indiqué dans le flow, avec le titre indiqué (titre par défaut si absent). REFUSÉ si un nœud du même titre existe déjà: dans ce cas, connecte l'existant ou choisis un titre différent.",
     args: {
       type: "string — un des types: " + Object.keys(NODE_TYPES).join(", "),
       title: "string? — titre affiché du nœud (optionnel)",
@@ -94,7 +94,7 @@ const TOOLS = {
   },
   connect: {
     description:
-      "Relie deux nœuds existants: de la sortie `out` du nœud `from` vers l'entrée `in` du nœud `to` (défauts: out=0, in=0). Utilise les TITRES exacts des nœuds.",
+      "Relie deux nœuds existants: de la sortie `out` du nœud `from` vers l'entrée `in` du nœud `to` (défauts: out=0, in=0). Utilise les TITRES exacts renvoyés par getState, et vérifie que les ports `out`/`in` existent. Un câble identique déjà présent est refusé.",
     args: {
       from: "string — titre exact du nœud source",
       to: "string — titre exact du nœud cible",

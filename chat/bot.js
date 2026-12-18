@@ -241,7 +241,7 @@ class AiBot {
                 {role:"system",content:system},
                 ...this.history.slice(-MAX_HISTORY_MESSAGES),
                 {role:"user",content:question},
-                ...loop
+                ...loop.slice(-MAX_AGENT_LOOP_MESSAGES)
             ]
             const raw=await this.callGenerate(messages)
             if(!raw){
@@ -287,13 +287,21 @@ class AiBot {
                        explicit next-step instruction. */
                     let feedback
                     if(result&&typeof result==="object"&&result.ok===false&&typeof result.error==="string"){
-                        const match=result.error.match(/Aucun nœud nommé « ([^»]+) »/)
-                        if(match){
-                            const missing=match[1]
-                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${result.error}. `+
-                                `Il faut d'abord créer ce nœud manquant. Propose maintenant EXACTEMENT l'action createNode avec title="${missing}" (et le bon type de nœud pour ce que tu voulais câbler), puis propose à nouveau la connexion qui vient d'échouer.`
+                        const error=result.error
+                        const missing=error.match(/Aucun nœud nommé « ([^»]+) »/)
+                        if(missing){
+                            const name=missing[1]
+                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${error}. `+
+                                `Lis d'abord l'état avec getState (titres EXACTS et ports libres). `+
+                                `Si aucun nœud « ${name} » n'existe, propose createNode avec ce titre et le bon type de nœud pour ce que tu voulais câbler, puis propose à nouveau la connexion qui vient d'échouer.`
+                        }else if(/existe déjà/.test(error)){
+                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${error}. `+
+                                `Ne recrée PAS ce nœud: propose connect avec le titre existant, ou choisis un titre différent si tu veux vraiment un second exemplaire.`
+                        }else if(/n'a pas de sortie|n'a pas d'entrée|boucle|déjà en aval/.test(error)){
+                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${error}. `+
+                                `Relis l'état avec getState pour les ports disponibles (entrées/sorties libres), propose une connexion valide dans le sens du pipeline, ou réponds si le pipeline demandé est déjà complet.`
                         }else{
-                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${result.error}. `+
+                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${error}. `+
                                 `Propose une action correctrice, ou réponds si le pipeline demandé est déjà complet.`
                         }
                     }else{

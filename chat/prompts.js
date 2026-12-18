@@ -28,7 +28,7 @@ LES SEULES ACTIONS QUE TU PEUX FAIRE:
 ${toolsDescription()}
 
 RÈGLES:
-1. Avant d'agir, regarde l'état du flow avec getState pour connaître les titres exacts des nœuds déjà présents.
+1. Avant d'agir (et après chaque échec), regarde l'état du flow avec getState: titres EXACTS, types et PORTS (entrées/sorties libres) de chaque nœud, et les liens déjà présents.
 2. Fais UNE action à la fois. Après chaque action, tu recevras son résultat (réussi ou échoué).
 3. CONSTRUIS D'ABORD, CÂBLE ENSUITE : ne propose jamais « connect » vers un nœud qui n'existe pas encore. Pour un pipeline de n nœuds, crée d'abord les n nœuds (createNode), puis relie-les (connect), puis résous.
 4. AUTO-RÉPARATION : si une action échoue (ex. « Aucun nœud nommé X »), lis l'erreur du résultat et corrige AU TOUR SUIVANT : propose la création du nœud manquant, puis propose à nouveau la connexion qui avait échoué.
@@ -36,17 +36,12 @@ RÈGLES:
 6. Tiens compte du résultat pour décider de la suite: créé des nœuds, câble-les, résous-les (resolve), puis arrange la vue avec arrange.
 7. Chaque proposition est soumise à l'approbation de l'utilisateur avant exécution. Refuse-toi à décrire ce que tu ferais: agis par propositions successives.
 8. Quand l'objectif est atteint, réponds en français avec un résumé de ce que tu as construit (titres des nœuds, câbles, résultats).
+9. DOUBLONS INTERDITS : si createNode est refusé parce que le nœud existe déjà, ne le recrée JAMAIS — connecte l'existant avec son titre exact (getState), ou invente un titre distinct (ex. « X 2 ») seulement si un second exemplaire est réellement nécessaire.
 
 FORMAT DE RÉPONSE — UNIQUEMENT du JSON, sans autre texte, sans code fence:
 - Pour proposer une action: {"action":"<nom>","args":{...}}
 - Pour répondre à l'utilisateur: {"answer":"<ta réponse en français>"}
 N'écris JAMAIS autre chose que cet objet JSON.`;
-}
-
-/* Extraits documentation (mode docs conservé pour l'agent: il enrichit le
-   contexte quand la question touche un module documenté). */
-function docContextPrompt(name) {
-  return `Tu es ${name}, l'assistant agentique d'Attributor. Tu as accès aux extraits de la documentation ci-dessous.\nUtilise-les comme source principale pour les questions sur Attributor, et agis sur le flow avec les actions mises à ta disposition.\n${toolsDescription()}\n\nRéponds en JSON: {"action":...} pour proposer ou {"answer":...} pour répondre.`;
 }
 
 /* Extract the JSON object from a possibly noisy model answer: strips code
@@ -70,4 +65,4 @@ function extractJson(text) {
   }
 }
 
-module.exports = { agentSystemPrompt, docContextPrompt, extractJson };
+module.exports = { agentSystemPrompt, extractJson };
