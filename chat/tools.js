@@ -1,0 +1,163 @@
+/* chat/tools.js — the actions the AI agent may propose.
+
+   The contract between the model, the server and the browser bridge
+   (scripts/chat/agentBridge.js). Every action name declared here MUST be
+   implemented in the bridge, and every argument is validated HERE before the
+   proposal is sent to the user for approval. Nothing the model replies is ever
+   run blindly on the flow.
+
+   The model does not see this file: the description below is what the prompt
+   (chat/prompts.js) hands it. */
+
+/* The node types the menus can actually create (MainFlowMenu.createNode),
+   with the title a user would see in the menus. */
+const NODE_TYPES = {
+  delimitedText: "Delimited Text",
+  trimmer: "Trimmer",
+  fkmd: "F-KMD",
+  peakPicking: "Peak Picking",
+  simpleXYPlot: "Simple XY Plot",
+  houghTransform: "Hough Transform",
+  calibration: "Calibration",
+  formulaCollection: "Formula Collections",
+  attribution: "Attribution",
+  isotopicMask: "Isotopic Mask",
+  sankey: "Sankey",
+  matchingCenter: "Matching Center",
+  stoichiometricAnalysis: "Stoichiometric Analysis",
+  chat: "Chat",
+  massCalculator: "Mass Calculator",
+  mzmlImport: "MZML Import",
+  mzmlExport: "MZML Export",
+  dataCollectionImport: "Data Collections",
+  brukerBaf: "Bruker BAF",
+  thermoRaw: "Thermo Raw"
+};
+
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function checkString(value, { min = 0, max = 200 } = {}) {
+  if (typeof value !== "string") {
+    return `"${String(value)}" must be a string`;
+  }
+  if (value.length < min || value.length > max) {
+    return `must be within [${min},${max}] characters`;
+  }
+  return null;
+}
+
+function checkOptionalInt(value) {
+  if (value === undefined || value === null) return null;
+  if (!Number.isInteger(value) || value < 0 || value > 64) {
+    return `"${String(value)}" must be an integer in [0,64]`;
+  }
+  return null;
+}
+
+const TOOLS = {
+  getState: {
+    description:
+      "Renvoie l'état courant du flow: la liste des nœuds (titre, type, statut) et des liens. À utiliser avant toute action pour connaître les titres exacts des nœuds.",
+    args: {},
+    validate() {
+      return null;
+    },
+    summarize() {
+      return "Lire l'état du flow (nœuds et liens)";
+    }
+  },
+  createNode: {
+    description:
+      "Crée un nœud du type indiqué dans le flow, avec le titre indiqué (titre par défaut si absent).",
+    args: {
+      type: "string — un des types: " + Object.keys(NODE_TYPES).join(", "),
+      title: "string? — titre affiché du nœud (optionnel)",
+      x: "number? — position x (optionnel)",
+      y: "number? — position y (optionnel)"
+    },
+    validate(args) {
+      if (!NODE_TYPES[args.type]) {
+        return `type inconnu: "${String(args.type)}". Types disponibles: ${Object.keys(NODE_TYPES).join(", ")}`;
+      }
+      return (
+        checkString(args.title, { min: 0, max: 120 }) ||
+        (args.x !== undefined && !isFiniteNumber(args.x) ? "x must be a number" : null) ||
+        (args.y !== undefined && !isFiniteNumber(args.y) ? "y must be a number" : null) ||
+        null
+      );
+    },
+    summarize(args) {
+      return `Créer un nœud « ${NODE_TYPES[args.type]} »${args.title ? ` intitulé « ${args.title} »` : ""}`;
+    }
+  },
+  connect: {
+    description:
+      "Relie deux nœuds existants: de la sortie `out` du nœud `from` vers l'entrée `in` du nœud `to` (défauts: out=0, in=0). Utilise les TITRES exacts des nœuds.",
+    args: {
+      from: "string — titre exact du nœud source",
+      to: "string — titre exact du nœud cible",
+      out: "number? — index de sortie (défaut 0)",
+      in: "number? — index d'entrée (défaut 0)"
+    },
+    validate(args) {
+      return (
+        checkString(args.from, { min: 1 }) ||
+        checkString(args.to, { min: 1 }) ||
+        checkOptionalInt(args.out) ||
+        checkOptionalInt(args.in) ||
+        null
+      );
+    },
+    summarize(args) {
+      return `Câbler « ${args.from} » → « ${args.to} » (sortie ${args.out ?? 0}, entrée ${args.in ?? 0})`;
+    }
+  },
+  resolve: {
+    description:
+      "Lance le calcul d'un nœud par son titre exact. Attend la fin de la résolution puis propage aux nœuds aval.",
+    args: { node: "string — titre exact du nœud à résoudre" },
+    validate(args) {
+      return checkString(args.node, { min: 1 }) || null;
+    },
+    summarize(args) {
+      return `Résoudre le nœud « ${args.node} »`;
+    }
+  },
+  arrange: {
+    description: "Réorganise les nœuds du flow et cadre la vue pour tout montrer.",
+    args: {},
+    validate() {
+      return null;
+    },
+    summarize() {
+      return "Réorganiser et cadrer la vue du flow";
+    }
+  }
+};
+
+function validateAction(action, args) {
+  const tool = TOOLS[action];
+  if (!tool) {
+    return { ok: false, error: `action inconnue: "${String(action)}"` };
+  }
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    return { ok: false, error: "args must be an object" };
+  }
+  const error = tool.validate(args);
+  if (error) {
+    return { ok: false, error: `action "${action}": ${error}` };
+  }
+  return { ok: true, args: { ...args } };
+}
+
+function summarizeAction(action, args) {
+  const tool = TOOLS[action];
+  if (!tool || typeof tool.summarize !== "function") {
+    return `${action} ${JSON.stringify(args)}`;
+  }
+  return tool.summarize(args);
+}
+
+module.exports = { TOOLS, NODE_TYPES, validateAction, summarizeAction };

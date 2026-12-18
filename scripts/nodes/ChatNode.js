@@ -27,6 +27,10 @@ export class ChatNode extends Node{
         this.maxReconnectAttempts=10
         this.reconnectTimer=null
         this.dialog=null
+        /* Agent mode: pending proposals from the AI, keyed by the server's
+           proposal id. Each entry holds the action and args the bridge will
+           run once the user clicks "Exécuter". */
+        this.agentProposals=new Map()
     }
     /* The URL to dial: what the user typed, or the page's own host.
 
@@ -236,6 +240,64 @@ export class ChatNode extends Node{
            else. */
         this.status=connected?"resolved":"floating"
     }
+    /* A proposal card in the log: the summary the bot wrote, and the two
+       buttons that are the whole consent mechanism. Nothing runs until the
+       user clicks. */
+    renderAgentProposal({id,action,args={},summary=""}){
+        if(!this.log||!id||!action){
+            return
+        }
+        const id_=String(id)
+        const card=CE("div",{className:"chat-line agent-proposal"},[])
+        card.dataset.proposalId=id_
+        const label=CE("div",{className:"agent-proposal-summary"},[
+            summary||`${action} ${JSON.stringify(args)}`
+        ])
+        const run=CE("button",{type:"button",className:"agent-run"},["▶ Exécuter"])
+        run.title="Exécuter cette action sur le flow"
+        const refuse=CE("button",{type:"button",className:"agent-refuse"},["✕ Refuser"])
+        refuse.title="Ne pas exécuter et le dire à l'assistant"
+        this.agentProposals.set(id_,{action,args})
+        run.addEventListener("click",()=>{
+            run.disabled=true
+            refuse.disabled=true
+            this.executeAgentAction(id_,action,args)
+        })
+        refuse.addEventListener("click",()=>{
+            this.agentProposals.delete(id_)
+            this.transmit({type:"agent_command",id:id_,approved:false,result:null})
+            this.append("Action refusée.","system")
+            card.remove()
+        })
+        card.append(label,refuse,run)
+        this.log.appendChild(card)
+        this.log.scrollTop=this.log.scrollHeight
+    }
+    /* Run ONE approved action through the AgentBridge, then send the outcome
+       (success or error) back to the server so the bot's loop can continue. */
+    async executeAgentAction(id,action,args){
+        const bridge=globalThis.AgentBridge
+        let result
+        try{
+            if(!bridge||typeof bridge[action]!=="function"){
+                result={ok:false,error:`L'action « ${action} » n'est pas disponible dans ce navigateur`}
+            }else{
+                result=await bridge[action](args)
+            }
+        }catch(error){
+            result={ok:false,error:String(error?.message??error)}
+        }
+        if(!this.agentProposals.has(id)){
+            return
+        }
+        this.agentProposals.delete(id)
+        if(result?.ok===false){
+            this.append(`Échec de l'action: ${result.error}`,"system")
+        }else{
+            this.append("Action exécutée.","system")
+        }
+        this.transmit({type:"agent_command",id,approved:true,result:result??{ok:true}})
+    }
     connect(options={}){
         const nick=this.parameters.nick.trim()
         if(!nick){
@@ -399,6 +461,10 @@ export class ChatNode extends Node{
             if(sources && sources.length){
                 this.renderSources(sources)
             }
+            return
+        }
+        if(data.type==="agent_propose"){
+            this.renderAgentProposal(data)
             return
         }
         if(data.type==="share_flow"){

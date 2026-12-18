@@ -9,7 +9,7 @@ const fs=require("fs")
 let attachChatServer = null;
 if (process.env.ENABLE_CHAT === 'true') {
   try {
-    attachChatServer = require('./chat-server.js').attachChatServer;
+    attachChatServer = require('./chat/server.js').attachChatServer;
     console.log('[Chat] WebSocket chat server enabled');
   } catch (e) {
     console.warn('[Chat] Failed to load chat server:', e.message);

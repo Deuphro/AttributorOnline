@@ -1,19 +1,29 @@
 const WebSocket = require("ws");
 const crypto = require("crypto");
-const {AiBot,BOT_NAME} = require("./ai-bot.js");
+const {AiBot,BOT_NAME} = require("./bot.js");
 
 const HEARTBEAT_INTERVAL = 25000;
 const ROOM_EMPTY_TTL = 5 * 60 * 1000;
 const HISTORY_LIMIT = 100;
 const MAX_ROOM_NAME = 30;
+const AGENT_PROPOSAL_TTL = 180 * 1000; // une approbation reste 3 minutes
 
 /* The shared, always-on room. It is created once at boot and outlives everyone:
    it is a botMode "shared" room, so leaving it empties it for a while and lets
    it come back, instead of killing the bot. */
 const SHARED_AI_ROOM = process.env.AI_ROOM || "ai";
 const ENABLE_AI = process.env.ENABLE_AI !== "false";
+/* Agent mode: the AI drives the graphe by proposing actions that the user
+   approves one at a time. Set ENABLE_AGENT=false to fall back to the plain
+   chat bot (documentation only, no tool loop). */
+const ENABLE_AGENT = process.env.ENABLE_AGENT !== "false";
 
 const rooms = new Map();
+/* Pending agent proposals, keyed by their id. The server does NOT execute
+   anything: it relays a validated proposal to the user's browser, waits for the
+   approve/refuse answer, and hands the outcome back to the bot's loop. */
+const pendingProposals = new Map();
+let proposalSeq = 0;
 
 function send(socket, data) {
   if (socket.readyState === WebSocket.OPEN) {
@@ -178,12 +188,20 @@ function broadcastUsers(room) {
 }
 
 /* The AI speaks like any other participant, through the same message event, so
-   no client has to grow a special case to display it. */
-async function letAiAnswer(room, text) {
+   no client has to grow a special case to display it. In agent mode the bot
+   drives the flow of the user who asked: proposals are sent to THAT socket
+   only — every user has their own graphe, and nobody else's must move. */
+async function letAiAnswer(room, text, socket) {
   if (!room.bot) return;
   let result = null;
   try {
-    result = await room.bot.ask(text);
+    if (ENABLE_AGENT) {
+      result = await room.bot.askAgent(text, {
+        propose: (action, args, summary) => proposeToUser(socket, action, args, summary)
+      });
+    } else {
+      result = await room.bot.ask(text);
+    }
   } catch (error) {
     console.error(`[Chat] Ollama error in #${room.id}:`, error.message);
     broadcast(room, { type: "message", message: { user: BOT_NAME, text: "Désolé, j'ai eu un problème pour répondre.", time: Date.now() } });
@@ -196,6 +214,32 @@ async function letAiAnswer(room, text) {
   room.messages.push(message);
   if (room.messages.length > HISTORY_LIMIT) room.messages.shift();
   broadcast(room, { type: "message", message });
+}
+
+/* Propose one validated action to the browser that asked. Resolves with the
+   user's verdict: { approved:true, result } after execution in the browser, or
+   { approved:false, result:null } on refusal or timeout. */
+function proposeToUser(socket, action, args, summary) {
+  return new Promise((resolve) => {
+    const id = `prop_${Date.now().toString(36)}_${proposalSeq++}`;
+    const timer = setTimeout(() => {
+      pendingProposals.delete(id);
+      resolve({ approved: false, result: null, reason: "timeout" });
+    }, AGENT_PROPOSAL_TTL);
+    pendingProposals.set(id, { socket, timer, resolve });
+    send(socket, { type: "agent_propose", id, action, args, summary });
+  });
+}
+
+/* The socket that drafted a proposal is gone: nobody can approve it any more,
+   and the bot's turn must not wait for the full TTL. */
+function rejectProposalsFor(socket) {
+  for (const [id, entry] of pendingProposals) {
+    if (entry.socket !== socket) continue;
+    clearTimeout(entry.timer);
+    pendingProposals.delete(id);
+    entry.resolve({ approved: false, result: null, reason: "socket closed" });
+  }
 }
 
 function attachChatServer(server) {
@@ -361,7 +405,22 @@ function attachChatServer(server) {
         broadcast(room, { type: "message", message });
         // Not awaited: the client is free again the instant its own message is
         // echoed back, while the model takes its time.
-        letAiAnswer(room, text);
+        letAiAnswer(room, text, socket);
+        return;
+      }
+
+      if (data.type === "agent_command") {
+        /* The user's verdict on a proposed action. Exécutée dans leur
+           navigateur par l'AgentBridge, jamais ici. */
+        const id = String(data.id || "");
+        const entry = pendingProposals.get(id);
+        if (!entry) return;
+        clearTimeout(entry.timer);
+        pendingProposals.delete(id);
+        entry.resolve({
+          approved: Boolean(data.approved),
+          result: data.result ?? null
+        });
         return;
       }
 
@@ -382,6 +441,7 @@ function attachChatServer(server) {
     });
 
     socket.on("close", () => {
+      rejectProposalsFor(socket);
       leaveRoom(socket, wss);
     });
   });

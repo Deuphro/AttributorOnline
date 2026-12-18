@@ -1,0 +1,2 @@
+Tools server started at http://0.0.0.0:3001/
+Server started at http://0.0.0.0:8080/

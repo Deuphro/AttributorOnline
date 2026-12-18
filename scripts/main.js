@@ -2,6 +2,7 @@ import {App,restoreSession} from "./app/index.js"
 import * as d3 from "../resources/vendor/d3.module.js"
 import * as util from "./util.js"
 import {clearSession,readSession} from "./sessionStore.js"
+import {installAgentBridge} from "./chat/agentBridge.js"
 import init,* as rust from '../XOP/rust-extension/pkg/attribrustor.js'
 async function run(){
     await init();
@@ -49,3 +50,7 @@ globalThis.Attributor=app
 app.resolveAfterRestore?.()
 globalThis.d3=d3
 globalThis.util=util
+/* The agent bridge (chat bot → flow) is part of the app proper: the ChatNode
+   calls it when the user approves an action. It reads the flow through
+   globalThis.Attributor on demand, so installing it once here is enough. */
+installAgentBridge()

@@ -23,6 +23,8 @@ const DEFAULT_MODEL = process.env.OLLAMA_MODEL || "qwen2.5-coder:3b";
 const BOT_NAME = process.env.AI_BOT_NAME || "AItributor";
 
 const { search, context } = require("./knowledge.js");
+const { validateAction, summarizeAction } = require("./tools.js");
+const { agentSystemPrompt, extractJson } = require("./prompts.js");
 
 /* One model serves many rooms, but Ollama only runs OLLAMA_NUM_PARALLEL
    requests at a time (4 by default) and queues the rest. The queue below is
@@ -30,6 +32,13 @@ const { search, context } = require("./knowledge.js");
    for longer than a single generation. */
 const DEFAULT_TIMEOUT = 120000;
 const MAX_HISTORY_MESSAGES = 40;
+/* The agent loop may call the model many times in a row (one call per action
+   proposed). A generous cap keeps a stuck model from looping forever while a
+   room's queue is held open by the turn. */
+const MAX_AGENT_TURNS = 12;
+/* Short context guard: never grow the ever-resent agent context over this
+   number of messages; the loop messages already carry the flow state. */
+const MAX_AGENT_LOOP_MESSAGES = 30;
 
 const DEFAULT_SYSTEM_PROMPT = `Tu es ${BOT_NAME}, un assistant IA spécialisé dans le code et le développement.
 Tu réponds de manière concise et utile, en français.
@@ -162,6 +171,144 @@ class AiBot {
             return null
         }
         return answer
+    }
+    /* --- agent loop ------------------------------------------------------- */
+    /* One generation WITHOUT touching `history`: the agent loop resends its
+       whole working set every turn, and only the final answer is committed to
+       the conversation. */
+    async callGenerate(messages){
+        const controller=new AbortController()
+        const timer=setTimeout(()=>controller.abort(),this.timeout)
+        try{
+            const response=await fetch(OLLAMA_URL,{
+                method:"POST",
+                headers:{"Content-Type":"application/json"},
+                signal:controller.signal,
+                body:JSON.stringify({
+                    model:this.model,
+                    stream:false,
+                    /* JSON mode: the prompt promises an object and the API
+                       enforces it — the parser never has to survive prose. */
+                    format:"json",
+                    keep_alive:"30m",
+                    messages,
+                    options:{
+                        temperature:0.2,
+                        top_p:0.9,
+                        num_predict:600
+                    }
+                })
+            })
+            if(!response.ok){
+                throw new Error(`Ollama HTTP ${response.status}: ${await response.text()}`)
+            }
+            const data=await response.json()
+            return (data.message?.content||data.response||"").trim()||null
+        } finally {
+            clearTimeout(timer)
+        }
+    }
+    /* The agentic entry point: the model is asked, turn by turn, to come back
+       with a JSON object — either one action to propose, or a final answer.
+       Each proposed action is validated (chat/tools.js), submitted to the user
+       for approval through the `propose` callback the server supplies, and the
+       outcome is fed back to the model. The loop is capped so a derailed model
+       cannot hold the room's queue forever. */
+    async askAgent(question,{propose=null}={}){
+        const asked=String(question||"").trim()
+        if(this.destroyed||!asked){
+            return {answer:null,sources:null}
+        }
+        let system=agentSystemPrompt(this.name)
+        if(this.useDocs){
+            const results=search(asked)
+            if(results){
+                system=`${system}\n\nExtraits de documentation (utilise-les quand la question touche ces modules):\n${context(results,asked)}`
+            }
+        }
+        /* Serialise through the same per-bot queue as ask(): two agent turns
+           in the same room must not interleave their working sets. */
+        const run=this.queue.then(()=>this.agentLoop(asked,system,propose))
+        this.queue=run.catch(()=>null)
+        return run
+    }
+    async agentLoop(question,system,propose){
+        const loop=[]   // the working set of tool turns, resent at every step
+        const maxTurns=MAX_AGENT_TURNS
+        for(let turn=0;turn<maxTurns;turn++){
+            if(this.destroyed) return {answer:null,sources:null}
+            const messages=[
+                {role:"system",content:system},
+                ...this.history.slice(-MAX_HISTORY_MESSAGES),
+                {role:"user",content:question},
+                ...loop
+            ]
+            const raw=await this.callGenerate(messages)
+            if(!raw){
+                return {answer:"Je n'ai pas pu obtenir de réponse du modèle.",sources:null}
+            }
+            const obj=extractJson(raw)
+            if(!obj){
+                if(turn===maxTurns-1) break
+                loop.push({role:"user",content:"Réponds UNIQUEMENT en JSON ({\"action\":...} ou {\"answer\":...})."})
+                continue
+            }
+            if(typeof obj.answer==="string"&&obj.answer.trim()){
+                const answer=obj.answer.trim()
+                this.history.push({role:"user",content:question})
+                this.history.push({role:"assistant",content:answer})
+                return {answer,sources:null}
+            }
+            if(typeof obj.action==="string"&&obj.action.trim()){
+                const action=obj.action.trim()
+                const {ok,error,args}=validateAction(action,obj.args)
+                if(!ok){
+                    loop.push({role:"user",content:`Action « ${action} » refusée par la validation: ${error}. Propose autre chose ou réponds.`})
+                    continue
+                }
+                const summary=summarizeAction(action,args)
+                let verdict
+                try{
+                    verdict=(typeof propose==="function")
+                        ?await propose(action,args,summary)
+                        :{approved:true,result:null}
+                }catch(err){
+                    verdict={approved:false,result:null,reason:String(err?.message??err)}
+                }
+                if(verdict?.approved){
+                    const result=verdict.result
+                    const resultJson=(typeof result==="object")
+                        ?JSON.stringify(result)
+                        :String(result??"{}")
+                    /* An action that FAILED must put the model on the repair
+                       path — the old « exécutée. Résultat: {"ok":false...} »
+                       wording let a small local model believe the step had
+                       worked. A `connect` that names a missing node gets an
+                       explicit next-step instruction. */
+                    let feedback
+                    if(result&&typeof result==="object"&&result.ok===false&&typeof result.error==="string"){
+                        const match=result.error.match(/Aucun nœud nommé « ([^»]+) »/)
+                        if(match){
+                            const missing=match[1]
+                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${result.error}. `+
+                                `Il faut d'abord créer ce nœud manquant. Propose maintenant EXACTEMENT l'action createNode avec title="${missing}" (et le bon type de nœud pour ce que tu voulais câbler), puis propose à nouveau la connexion qui vient d'échouer.`
+                        }else{
+                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${result.error}. `+
+                                `Propose une action correctrice, ou réponds si le pipeline demandé est déjà complet.`
+                        }
+                    }else{
+                        feedback=`Action « ${summary} » exécutée avec succès. Résultat: ${resultJson}`
+                    }
+                    loop.push({role:"user",content:feedback})
+                }else{
+                    loop.push({role:"user",content:`Action « ${summary} » REFUSÉE par l'utilisateur. Propose une autre action ou conclus par une réponse.`})
+                }
+                continue
+            }
+            if(turn===maxTurns-1) break
+            loop.push({role:"user",content:"Objet JSON invalide: il faut une clé \"answer\" (texte) ou \"action\" (nom d'outil). Réponds-en un valide."})
+        }
+        return {answer:"Je n'ai pas pu mener le pipeline à terme dans le nombre d'étapes permis.",sources:null}
     }
     /* Put something in the bot's mouth without asking the model for it. The
        greeting is ours, but the conversation that follows must still know it
