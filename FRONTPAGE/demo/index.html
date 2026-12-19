@@ -1,139 +1,361 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Attributor Online — Parcours de démonstration</title>
+<title>Attributor Online — guided demo</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 html{scroll-behavior:smooth}
-body{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;background:#0c0f16;color:#e8edf6;line-height:1.55}
+body{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;background:#0c0f16;color:#e8edf6;line-height:1.6}
 a{color:#6fc3ff;text-decoration:none}
-.container{max-width:1100px;margin:0 auto;padding:0 22px}
-.hero{background:linear-gradient(135deg,#0f1626 0%,#16233d 55%,#1b1f38 100%);border-bottom:1px solid #2a3550;padding:56px 0 46px}
-.hero h1{font-size:2.2rem;font-weight:700;letter-spacing:.3px}
-.hero p{margin-top:10px;color:#b9c4d9;max-width:720px}
+.wrap{max-width:1320px;margin:0 auto;padding:0 24px}
+.hero{background:linear-gradient(135deg,#0f1626 0%,#16233d 55%,#1b1f38 100%);border-bottom:1px solid #2a3550;padding:48px 0 40px}
+.hero .crumb{font-size:.78rem;color:#7b8aa6;margin-bottom:10px}
+.hero h1{font-size:2.1rem;font-weight:700;letter-spacing:.3px}
+.hero p{margin-top:10px;color:#b9c4d9;max-width:780px}
 .hero .badges{margin-top:18px;display:flex;gap:10px;flex-wrap:wrap}
 .badge{background:#1d2a45;border:1px solid #33436b;color:#a9c3ea;padding:5px 12px;border-radius:999px;font-size:.82rem}
-.toc{position:sticky;top:0;z-index:20;background:rgba(12,15,22,.94);backdrop-filter:blur(6px);border-bottom:1px solid #232d45;padding:10px 0}
-.toc ul{display:flex;justify-content:center;gap:22px;flex-wrap:wrap;list-style:none}
-.toc a{color:#8fd0ff;font-size:.9rem}
-.toc a:hover{color:#fff}
-main{padding:38px 0 70px}
-.step{display:grid;grid-template-columns:56px 1fr;gap:18px;margin-bottom:52px}
-.step-num{width:56px;height:56px;border-radius:14px;background:linear-gradient(145deg,#223157,#141c30);border:1px solid #33436b;display:grid;place-items:center;font-size:1.3rem;font-weight:700;color:#7fb7ff}
-.step h2{font-size:1.35rem;color:#fff;margin-bottom:8px}
+.layout{display:grid;grid-template-columns:290px minmax(0,1fr);gap:36px;align-items:start;padding:34px 0}
+.sidebar{position:sticky;top:20px}
+.progress-wrap{background:#131a2c;border:1px solid #232d45;border-radius:14px;padding:14px 16px 12px;margin-bottom:14px}
+.progress-label{font-size:.72rem;letter-spacing:1.1px;text-transform:uppercase;color:#7b8aa6;margin-bottom:8px}
+.progress{height:8px;background:#1d2740;border-radius:999px;overflow:hidden}
+.progress-fill{height:100%;width:0;background:linear-gradient(90deg,#4f9dff,#7de0a3);transition:width .15s ease}
+.progress-pct{text-align:right;font-size:.78rem;color:#8fd0ff;margin-top:6px;font-weight:700}
+.toc{background:#101626;border:1px solid #232d45;border-radius:14px;padding:16px;max-height:calc(100vh - 190px);overflow-y:auto}
+.toc .toc-head{font-size:.72rem;letter-spacing:1.1px;text-transform:uppercase;color:#7b8aa6;margin-bottom:12px}
+.toc ol,.toc ul{list-style:none}
+.toc-chapter{margin-bottom:14px}
+.toc-chapter-title{display:flex;align-items:baseline;gap:8px;font-weight:700;font-size:.86rem;color:#dbe6f7;margin-bottom:6px}
+.toc-chapter-num{color:#6fc3ff;font-size:.72rem}
+.toc-chapter-title small{color:#7b8aa6;font-weight:400;font-size:.74rem;margin-left:auto;text-transform:none;letter-spacing:0}
+.toc-chapter ul a{display:block;padding:4px 8px 4px 18px;border-radius:8px;font-size:.82rem;color:#93a3c0;border-left:2px solid #22304d;margin-bottom:2px}
+.toc-chapter ul a:hover{color:#fff;background:#1d2a45}
+.toc-chapter ul a.active{color:#fff;background:#1d3a63;border-left-color:#6fc3ff}
+.toc-chapter ul a.done{color:#7de0a3}
+.step{margin-bottom:44px;border-top:1px solid #1d2740;padding-top:26px;scroll-margin-top:24px}
+.step-chapter{display:inline-block;font-size:.72rem;letter-spacing:1px;text-transform:uppercase;color:#7b8aa6;margin-bottom:6px}
+.step h2{font-size:1.35rem;color:#fff;margin-bottom:10px}
+.step h2 .step-num{color:#7fb7ff;margin-right:6px;font-variant-numeric:tabular-nums}
 .step .lead{color:#b9c4d9}
-.step .note{display:inline-block;margin-top:10px;background:#14233c;border:1px solid #24406b;color:#9fc4f0;padding:4px 10px;border-radius:8px;font-size:.8rem}
-.figure{margin-top:16px;border:1px solid #2a3550;border-radius:14px;overflow:hidden;background:#080b10}
-.figure img{display:block;width:100%;height:auto;cursor:zoom-in;transition:transform .18s}
-.figure img:hover{transform:scale(1.006)}
+.step .note{display:inline-block;margin-top:12px;background:#14233c;border:1px solid #24406b;color:#9fc4f0;padding:5px 12px;border-radius:8px;font-size:.8rem}
+.annotations{margin-top:14px;display:grid;gap:8px}
+.annotation{background:#152138;border:1px solid #24406b;border-left:4px solid #6fc3ff;padding:10px 14px;border-radius:10px;font-size:.88rem;color:#cdd9ee}
+.figure{margin-top:16px;border:1px solid #2a3550;border-radius:14px;background:#080b10}
+.shot{position:relative;display:block;border-radius:13px;overflow:hidden}
+.shot img{display:block;width:100%;height:auto;cursor:zoom-in}
+.shot .pin{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:rgba(8,16,30,.92);border:2px solid #7de0a3;color:#dfffe9;display:flex;align-items:center;justify-content:center;font-size:.72rem;font-weight:700;z-index:6;box-shadow:0 2px 10px rgba(0,0,0,.65);cursor:default;pointer-events:none}
+.shot .pin b{line-height:1}
+.shot .bubble{position:absolute;width:max-content;max-width:250px;padding:7px 11px;border-radius:8px;background:rgba(8,14,24,.94);border:1px solid #3b5680;color:#dce7fb;font-size:.78rem;line-height:1.42;box-shadow:0 4px 16px rgba(0,0,0,.55);pointer-events:none;z-index:7}
+.shot .bubble::before{content:"";position:absolute}
+.shot .pin.dir-E .bubble{left:calc(100% + 13px);top:50%;transform:translateY(-50%)}
+.shot .pin.dir-E .bubble::before{left:-7px;top:50%;transform:translateY(-50%);border:7px solid transparent;border-right-color:#3b5680;border-left:0}
+.shot .pin.dir-W .bubble{right:calc(100% + 13px);top:50%;transform:translateY(-50%)}
+.shot .pin.dir-W .bubble::before{right:-7px;top:50%;transform:translateY(-50%);border:7px solid transparent;border-left-color:#3b5680;border-right:0}
+.shot .pin.dir-N .bubble{bottom:calc(100% + 8px);left:50%;transform:translateX(-50%)}
+.shot .pin.dir-N .bubble::before{bottom:-7px;left:50%;transform:translateX(-50%);border:7px solid transparent;border-top-color:#3b5680;border-bottom:0}
+.shot .pin.dir-S .bubble{top:calc(100% + 8px);left:50%;transform:translateX(-50%)}
+.shot .pin.dir-S .bubble::before{top:-7px;left:50%;transform:translateX(-50%);border:7px solid transparent;border-bottom-color:#3b5680;border-top:0}
+body.no-notes .shot .pin{display:none}
 .figure figcaption{padding:10px 14px;font-size:.82rem;color:#93a3c0;border-top:1px solid #1d2740}
-#lightbox{position:fixed;inset:0;background:rgba(4,6,10,.92);display:none;place-items:center;z-index:100;cursor:zoom-out;padding:24px}
+.notesbar{display:flex;align-items:center;gap:12px;margin:0 0 18px;padding:10px 14px;background:#131a2c;border:1px solid #232d45;border-radius:12px;font-size:.84rem;color:#a9c3ea}
+.notesbar button{background:#1d3a63;border:1px solid #4f9dff;color:#fff;padding:5px 14px;border-radius:999px;font-size:.78rem;cursor:pointer}
+.notesbar button:hover{background:#27508a}
+#lightbox{position:fixed;inset:0;background:rgba(4,6,10,.94);display:none;place-items:center;z-index:100;cursor:zoom-out;padding:24px}
 #lightbox.open{display:grid}
 #lightbox img{max-width:100%;max-height:100%;border-radius:10px;box-shadow:0 24px 80px rgba(0,0,0,.7)}
-.nextstep{display:block;text-align:center;margin-top:-16px;margin-bottom:38px;color:#b9c4d9;font-size:.85rem}
 footer{border-top:1px solid #1d2740;padding:26px 0 40px;text-align:center;color:#7b8aa6;font-size:.82rem}
 footer code{background:#171f33;border:1px solid #2a3550;padding:2px 6px;border-radius:6px}
-@media(max-width:720px){.step{grid-template-columns:1fr}.hero h1{font-size:1.6rem}}
+@media(max-width:960px){.layout{grid-template-columns:1fr}.sidebar{position:static}.toc{max-height:none}.hero h1{font-size:1.6rem}}
 </style>
 </head>
 <body>
-<header class="hero">
-    <div class="container">
-        <h1>Attributor Online — Parcours de démonstration</h1>
-        <p>Preuve de concept de documentation interactive : chaque étape du parcours réel de l'application
-        (chargement de données → détection de pics → visualisation) est capturée dans un vrai navigateur,
-        avec une légende qui décrit ce que l'utilisateur voit et ce qui se passe sous le capot.</p>
+<header class="hero" id="top">
+    <div class="wrap">
+        <div class="crumb"><a href="../index.html">← Back to the front page</a></div>
+        <h1>Attributor Online — guided demo</h1>
+        <p>A step-by-step tour of a typical session: pick a dataset (Delimited Text), detect its peaks, visualise the spectrum, derive the F-KMD mass-defect view, then branch into formula Attribution — with annotations that explain what is happening under the hood.</p>
         <div class="badges">
-            <span class="badge">Données : testspliCal_ROIed_RO_0stripped++</span>
-            <span class="badge">4 200 paires m/z → intensité</span>
-            <span class="badge">3 nœuds · 3 câbles</span>
-            <span class="badge">Captures headless 1600 × 1000</span>
+            <span class="badge">Dataset: processed_07105a.txt</span><span class="badge">15,073 m/z → intensity pairs</span><span class="badge">6 nodes · 6 links</span><span class="badge">Manual captures 1600 × 1000</span>
         </div>
     </div>
 </header>
-<nav class="toc">
-    <ul>
-        <li><a href="#step-0">01 — Accueil de l'application</a></li><li><a href="#step-1">02 — Source de données — Delimited Text</a></li><li><a href="#step-2">03 — Peak Picking — détection des pics</a></li><li><a href="#step-3">04 — Visualisation — Simple XY Plot</a></li><li><a href="#step-4">05 — Le pipeline complet</a></li>
-    </ul>
-</nav>
-<main class="container">
-    
-<section class="step" id="step-0">
-    <div class="step-num">01</div>
-    <div>
-        <h2>Accueil de l'application</h2>
-        <p class="lead">La page se charge avec le champ de graphe au centre et les panneaux latéraux. C'est ici que tout commence : chaque étape aux deux suivantes ajoute un nœud et le câble à ce champ.</p>
+<div class="layout wrap">
+    <aside class="sidebar">
+        <div class="progress-wrap">
+            <div class="progress-label">Progress</div>
+            <div class="progress"><div class="progress-fill" id="progfill"></div></div>
+            <div class="progress-pct" id="progpct">0%</div>
+        </div>
+        <nav class="toc" aria-label="Table of contents">
+            <div class="toc-head">Table of contents</div>
+            <ol>
+                <li class="toc-chapter" data-chapter="I">
+                    <div class="toc-chapter-title"><span class="toc-chapter-num">I</span>Explore the raw spectrum<small>Select a dataset · detect peaks · visualise</small></div>
+                    <ul>
+                        <li><a href="#step-01" data-target="step-01">Application home</a></li><li><a href="#step-02" data-target="step-02">Select the dataset — Delimited Text</a></li><li><a href="#step-03" data-target="step-03">Peak Picking — detect the peaks</a></li><li><a href="#step-04" data-target="step-04">Visualise — XY Plot of the spectrum</a></li>
+                    </ul>
+                </li><li class="toc-chapter" data-chapter="II">
+                    <div class="toc-chapter-title"><span class="toc-chapter-num">II</span>Derive the Kendrick mass scale<small>F-KMD mass-defect derivation</small></div>
+                    <ul>
+                        <li><a href="#step-05" data-target="step-05">Derive — F-KMD (Kendrick mass defect)</a></li><li><a href="#step-05b" data-target="step-05b">F-KMD dialogue — the mass-defect view</a></li>
+                    </ul>
+                </li><li class="toc-chapter" data-chapter="III">
+                    <div class="toc-chapter-title"><span class="toc-chapter-num">III</span>Attribute formulas to peaks<small>Branch the peak list · plan · attribute</small></div>
+                    <ul>
+                        <li><a href="#step-06" data-target="step-06">Branch — Attribution of the peak list</a></li><li><a href="#step-06b" data-target="step-06b">The attribution readout, close-up</a></li><li><a href="#step-06c" data-target="step-06c">The attribution forest dialog</a></li>
+                    </ul>
+                </li><li class="toc-chapter" data-chapter="IV">
+                    <div class="toc-chapter-title"><span class="toc-chapter-num">IV</span>Wrap-up<small>The complete session pipeline</small></div>
+                    <ul>
+                        <li><a href="#step-07" data-target="step-07">The full session pipeline</a></li>
+                    </ul>
+                </li>
+            </ol>
+        </nav>
+    </aside>
+    <main class="content">
+        <div class="notesbar">
+            <button id="toggleNotes" type="button">Hide labels</button>
+            <span>Numbered labels point to the exact element each capture is about.</span>
+        </div>
         
-        <div class="figure">
-            <img src="screenshots/01-accueil.png" alt="Accueil de l'application" loading="lazy"/>
-            <figcaption>Capture d'écran — screenshots/01-accueil.png</figcaption>
-        </div>
+<section class="step" id="step-01" data-step="01">
+    <span class="step-chapter">Chapter I · Explore the raw spectrum</span>
+    <h2><span class="step-num">01</span>Application home</h2>
+    <p class="lead">Attributor Online loads with the graph canvas in the middle and the side panels around it. This is where
+            every session starts: the steps below add one node after another and wire them on this canvas, the way a
+            real user would build a pipeline by hand.</p>
+    <p class="note">Manual capture from the running application</p>
+    <div class="annotations"><div class="annotation">Nothing to load or configure before starting: the canvas, the node menus (Data / Operation / Display / Interfaces) and the side panels are all you need.</div><div class="annotation">The session object you see is empty on purpose — the demo builds the whole pipeline live, the same way a user would.</div></div>
+    <figure class="figure">
+    <div class="shot">
+        <img src="screenshots/01-home.png" alt="Application home" loading="lazy"/>
+        
+        <span class="pin dir-S" style="left:36%;top:3%"><b>01</b><span class="bubble">The node menus: Data · Operation · Display · Interfaces</span></span>
+        <span class="pin dir-E" style="left:2%;top:26%"><b>02</b><span class="bubble">No node selected yet — this panel stays empty</span></span>
+        <span class="pin dir-N" style="left:57%;top:52%"><b>03</b><span class="bubble">The flow canvas — every node of the session is built here</span></span>
+        <span class="pin dir-W" style="left:98%;top:22%"><b>04</b><span class="bubble">Inspector — traces and readouts</span></span>
     </div>
+    <figcaption>Screenshot — screenshots/01-home.png</figcaption></figure>
 </section>
-<section class="step" id="step-1">
-    <div class="step-num">02</div>
-    <div>
-        <h2>Source de données — Delimited Text</h2>
-        <p class="lead">Le nœud « Delimited text » (menu Data du champ de graphe) a reçu le fichier de test testspliCal_ROIed_RO_0stripped++.txt (4 200 paires m/z → intensité, séparées par espaces, détectées automatiquement) ; comme dans l'application, il s'est renommé au nom du fichier. L'accordéon de gauche montre les données chargées dans un tableau.</p>
-        <span class="note">4200 paires lues, statut resolved</span>
-        <div class="figure">
-            <img src="screenshots/02-table-donnees.png" alt="Source de données — Delimited Text" loading="lazy"/>
-            <figcaption>Capture d'écran — screenshots/02-table-donnees.png</figcaption>
-        </div>
+<section class="step" id="step-02" data-step="02">
+    <span class="step-chapter">Chapter I · Explore the raw spectrum</span>
+    <h2><span class="step-num">02</span>Select the dataset — Delimited Text</h2>
+    <p class="lead">A « Delimited Text » node (Data menu) reads a two-column file: m/z and intensity, separated by a tab. The
+            file <code>processed_07105a.txt</code> (15,073 lines in the 50 — 300 m/z window) is loaded from the project's
+            test data folder. The node resolves and publishes the raw <em>XY wave</em> that the rest of the session works on.</p>
+    <p class="note">processed_07105a.txt · 15,073 m/z → intensity pairs · 50–300 m/z window</p>
+    <div class="annotations"><div class="annotation">The reader only accepts a strict two-column shape: the first column is the mass axis, the second the intensity. Anything else is reported as an import error instead of being guessed.</div><div class="annotation">A <em>Delimited Text</em> import is the lightest way to start a session — no calibration or translation step is needed before peak picking.</div></div>
+    <figure class="figure">
+    <div class="shot">
+        <img src="screenshots/02-delimited-text.png" alt="Select the dataset — Delimited Text" loading="lazy"/>
+        
+        <span class="pin dir-E" style="left:48%;top:38%"><b>01</b><span class="bubble">Delimited Text node — selected and resolved (green)</span></span>
+        <span class="pin dir-E" style="left:10%;top:52%"><b>02</b><span class="bubble">Source panel: processed_07105a.txt — 15,073 lines, tab-separated</span></span>
+        <span class="pin dir-W" style="left:58%;top:40%"><b>03</b><span class="bubble">Output anchor — the raw XY wave any node can consume</span></span>
     </div>
+    <figcaption>Screenshot — screenshots/02-delimited-text.png</figcaption></figure>
 </section>
-<section class="step" id="step-2">
-    <div class="step-num">03</div>
-    <div>
-        <h2>Peak Picking — détection des pics</h2>
-        <p class="lead">Le nœud « Peak picking » (menu Operation du champ de graphe) reçoit la source et calcule la persistance (naissance/mort) de chaque composante de l'escalier. Le diagramme du panneau de gauche montre ces paires naissance/mort, et la droite de classification trace la frontière.</p>
-        <span class="note">729 pics retenus sur 4200 paires, statut resolved</span>
-        <div class="figure">
-            <img src="screenshots/03-peak-picking-panneau.png" alt="Peak Picking — détection des pics" loading="lazy"/>
-            <figcaption>Capture d'écran — screenshots/03-peak-picking-panneau.png</figcaption>
-        </div>
+<section class="step" id="step-03" data-step="03">
+    <span class="step-chapter">Chapter I · Explore the raw spectrum</span>
+    <h2><span class="step-num">03</span>Peak Picking — detect the peaks</h2>
+    <p class="lead">A « Peak Picking » node (Operation menu) receives the source wave and computes the persistence
+            (birth/death) of every component of the staircase. The left panel diagram shows these birth/death pairs,
+            and the classification frontier draws the threshold.</p>
+    <p class="note">8,377 peaks retained over 15,073 pairs · default settings</p>
+    <div class="annotations"><div class="annotation">Peaks are not chosen by a fixed intensity cut: the persistence diagram keeps the components that survive long enough, which is robust to baseline and noise.</div><div class="annotation">The output is a new stripped-down <em>XY wave</em> — exactly the peak list that the Attribution node will work on in Chapter 3.</div></div>
+    <figure class="figure">
+    <div class="shot">
+        <img src="screenshots/03-peak-picking.png" alt="Peak Picking — detect the peaks" loading="lazy"/>
+        
+        <span class="pin dir-N" style="left:62%;top:28%"><b>01</b><span class="bubble">Peak Picking — walks the staircase and keeps the components that survive</span></span>
+        <span class="pin dir-E" style="left:9%;top:30%"><b>02</b><span class="bubble">Persistence diagram: birth/death of each component</span></span>
+        <span class="pin dir-S" style="left:52%;top:62%"><b>03</b><span class="bubble">8,377 peaks retained · the rest is baseline / noise</span></span>
+        <span class="pin dir-W" style="left:72%;top:46%"><b>04</b><span class="bubble">Output — a clean XY wave, the exact peak list used in Chapter 3</span></span>
     </div>
+    <figcaption>Screenshot — screenshots/03-peak-picking.png</figcaption></figure>
 </section>
-<section class="step" id="step-3">
-    <div class="step-num">04</div>
-    <div>
-        <h2>Visualisation — Simple XY Plot</h2>
-        <p class="lead">La fenêtre centrale du « Simple XY plot » (menu Display du champ de graphe) affiche le spectre complet (trace bleue) superposé aux pics retenus par le Peak picking (trace rouge). L'inspecteur de droite liste les traces, leur couleur et leurs options d'affichage (WebGL pour les gros nuages de points, SVG pour les traces interactives).</p>
-        <span class="note">Traces: testspliCal_ROIed_RO_0stripped++.txt (4200 pts) · testspliCal_ROIed_RO_0stripped++.txt (729 pts)</span>
-        <div class="figure">
-            <img src="screenshots/04-simple-xy-plot.png" alt="Visualisation — Simple XY Plot" loading="lazy"/>
-            <figcaption>Capture d'écran — screenshots/04-simple-xy-plot.png</figcaption>
-        </div>
+<section class="step" id="step-04" data-step="04">
+    <span class="step-chapter">Chapter I · Explore the raw spectrum</span>
+    <h2><span class="step-num">04</span>Visualise — XY Plot of the spectrum</h2>
+    <p class="lead">The central window of the « XY plot » node (Display menu) shows the full spectrum (blue trace) with the
+            peaks retained by Peak Picking on top (red trace). The right inspector lists the traces, their colour and
+            their display options (WebGL for dense point clouds, SVG for interactive traces).</p>
+    <p class="note">Traces: processed_07105a (15,073 pts) · retained peaks (8,377 pts)</p>
+    <div class="annotations"><div class="annotation">Chapter 1 is complete: data selected, peaks detected, spectrum visualised. The session now starts a second branch with a Kendrick mass-defect derivation.</div></div>
+    <figure class="figure">
+    <div class="shot">
+        <img src="screenshots/04-xy-plot.png" alt="Visualise — XY Plot of the spectrum" loading="lazy"/>
+        
+        <span class="pin dir-N" style="left:28%;top:40%"><b>01</b><span class="bubble">Full spectrum — 15,073 points (blue)</span></span>
+        <span class="pin dir-W" style="left:58%;top:62%"><b>02</b><span class="bubble">Retained peaks overlaid on top (red, 8,377 points)</span></span>
+        <span class="pin dir-W" style="left:90%;top:22%"><b>03</b><span class="bubble">Trace inspector — colour, point count, renderer (WebGL / SVG)</span></span>
     </div>
+    <figcaption>Screenshot — screenshots/04-xy-plot.png</figcaption></figure>
 </section>
-<section class="step" id="step-4">
-    <div class="step-num">05</div>
-    <div>
-        <h2>Le pipeline complet</h2>
-        <p class="lead">Les trois nœuds sont câblés sur le champ : la source alimente le Peak picking et le Simple XY plot ; le Peak picking alimente lui aussi le plot. Chaque accordéon latéral suit le nœud sélectionné.</p>
-        <span class="note">3 câble(s) posé(s)</span>
-        <div class="figure">
-            <img src="screenshots/05-vue-ensemble.png" alt="Le pipeline complet" loading="lazy"/>
-            <figcaption>Capture d'écran — screenshots/05-vue-ensemble.png</figcaption>
-        </div>
+<section class="step" id="step-05" data-step="05">
+    <span class="step-chapter">Chapter II · Derive the Kendrick mass scale</span>
+    <h2><span class="step-num">05</span>Derive — F-KMD (Kendrick mass defect)</h2>
+    <p class="lead">An « FKMD » node (Operation menu) rescales the spectrum around a reference m/z obtained from the typed
+            formula. Here the reference is CH2 (typing triggers live parsing; the kernel is fed on resolve). The
+            output is the Kendrick transform of the input wave — wired here to a dedicated « F-KMD plot » so the
+            result is immediately visible.</p>
+    <p class="note">Reference CH2 · m/z 14.01565006446 · 15,073 points → F-KMD plot</p>
+    <div class="annotations"><div class="annotation">The transform divides each m/z by the reference then multiplies by its rounded value: X′ = X·round(m<sub>ref</sub>)/m<sub>ref</sub>, and the <em>defect</em> Y′ = X′ − round(X′). Homologous series (Δ CH2 = 14.01565) line up on the same defect.</div><div class="annotation">The formula is typed in <em>chemistry notation</em> (e.g. CH2 or C6H12O6 [H+]) — the same grammar the whole application shares, so the node and the kernel never disagree on what a formula is.</div></div>
+    <figure class="figure">
+    <div class="shot">
+        <img src="screenshots/05-fkmd.png" alt="Derive — F-KMD (Kendrick mass defect)" loading="lazy"/>
+        
+        <span class="pin dir-N" style="left:50%;top:28%"><b>01</b><span class="bubble">FKMD node — rescales the spectrum around the reference m/z</span></span>
+        <span class="pin dir-E" style="left:9%;top:35%"><b>02</b><span class="bubble">Reference typed in chemistry notation: CH2 → m/z 14.01565006446</span></span>
+        <span class="pin dir-W" style="left:76%;top:40%"><b>03</b><span class="bubble">The output is wired to its own XY plot so the transform stays visible</span></span>
     </div>
+    <figcaption>Screenshot — screenshots/05-fkmd.png</figcaption></figure>
 </section>
-    <span class="nextstep">← revenir en haut ↑</span>
-</main>
-<footer class="container">
-    <p>Documentation générée automatiquement par <code>node FRONTPAGE/demo/frontpageDemo.mjs</code> —
-    captures prises dans un Chromium headless, <strong>aucun fichier du projet n'a été modifié</strong> par la démo.</p>
+<section class="step" id="step-05b" data-step="05b">
+    <span class="step-chapter">Chapter II · Derive the Kendrick mass scale</span>
+    <h2><span class="step-num">06</span>F-KMD dialogue — the mass-defect view</h2>
+    <p class="lead">The « F-KMD plot » dialog shows what the derivation changed. The axis of the Kendrick mass scale is now
+            the reference CH2 (nominal 14.01565), and the <em>defect</em> Δ = X′ − round(X′) is plotted vertically —
+            homologous series collapse onto the same horizontal level.</p>
+    <p class="note">15,073 transformed points · trace « F-KMD plot »</p>
+    <div class="annotations"><div class="annotation">The Y axis is not the intensity: it is the mass defect of the Kendrick-scaled m/z. A homologous series (CH2 steps, 14.01565) shares the same defect, which is exactly what F-KMD makes visible.</div><div class="annotation">Nothing is recomputed for display: the dialog simply opens the product wave the FKMD node already published — the same XY wave any downstream node would receive.</div></div>
+    <figure class="figure">
+    <div class="shot">
+        <img src="screenshots/05-fkmd-dialog.png" alt="F-KMD dialogue — the mass-defect view" loading="lazy"/>
+        
+        <span class="pin dir-E" style="left:20%;top:44%"><b>01</b><span class="bubble">Y-axis — the mass defect: Δ = X′ − round(X′)</span></span>
+        <span class="pin dir-N" style="left:54%;top:92%"><b>02</b><span class="bubble">X-axis — Kendrick mass scale (reference CH2)</span></span>
+        <span class="pin dir-W" style="left:66%;top:28%"><b>03</b><span class="bubble">Homologous series share the same defect — they line up</span></span>
+    </div>
+    <figcaption>Screenshot — screenshots/05-fkmd-dialog.png</figcaption></figure>
+</section>
+<section class="step" id="step-06" data-step="06">
+    <span class="step-chapter">Chapter III · Attribute formulas to peaks</span>
+    <h2><span class="step-num">07</span>Branch — Attribution of the peak list</h2>
+    <p class="lead">An « Attribution » node (Operation menu) is wired to the picked peaks. Its two inputs accept XY waves
+            and formula collections (patterns). Left empty here, the pattern input lets the node propose its own
+            formula plan — the default combining groups CH2/NH/O/C with [H+] ionisation — and attributes each peak
+            inside the tolerance.</p>
+    <p class="note">536 formula(s) covering 536 peaks · 10 ppm window · groups: CH2, NH, O, C</p>
+    <div class="annotations"><div class="annotation">Multi-branch flows are the norm: Chapter 2 kept an F-KMD branch while the peak list branches into the Attribution node — nothing is duplicated, each node publishes its own products.</div><div class="annotation">The result is a <em>FormulaCollection</em> on the output anchors: one carries the attributed formulas, the other a forest view for homologous series.</div></div>
+    <figure class="figure">
+    <div class="shot">
+        <img src="screenshots/06-attribution.png" alt="Branch — Attribution of the peak list" loading="lazy"/>
+        
+        <span class="pin dir-N" style="left:68%;top:50%"><b>01</b><span class="bubble">Attribution — proposes its own plan when no pattern is fed in</span></span>
+        <span class="pin dir-W" style="left:44%;top:55%"><b>02</b><span class="bubble">Cable from Peak Picking — the peak list is the only input it needs</span></span>
+        <span class="pin dir-E" style="left:6%;top:38%"><b>03</b><span class="bubble">Readout — 536 formulas · 8,377 peaks walked · 10 ppm</span></span>
+    </div>
+    <figcaption>Screenshot — screenshots/06-attribution.png</figcaption></figure>
+</section>
+<section class="step" id="step-06b" data-step="06b">
+    <span class="step-chapter">Chapter III · Attribute formulas to peaks</span>
+    <h2><span class="step-num">08</span>The attribution readout, close-up</h2>
+    <p class="lead">Selecting the node reveals its accordion in the side panel: the plan (groups, ionisation, charge), the
+            tolerance window, and the readout of the last resolve — how many peaks were matched inside the 10 ppm
+            window and how many formulas were kept per peak.</p>
+    <p class="note">readout: 536 formula(s), 536/8,377 peaks covered</p>
+    <div class="annotations"><div class="annotation">The Attribution node does not consume the spectrum, only the <em>peak list</em>: 8,377 retained peaks in, formulas out. The raw 15,073-point intensity trace would only slow the sieve down.</div><div class="annotation">Every number in this panel is a <em>reading</em> of the resolved state — nothing is stored twice, so the panel can never disagree with the published FormulaCollection.</div></div>
+    <figure class="figure">
+    <div class="shot">
+        <img src="screenshots/06-attribution-accordion.png" alt="The attribution readout, close-up" loading="lazy"/>
+        
+        <span class="pin dir-W" style="left:30%;top:22%"><b>01</b><span class="bubble">Combining bricks: CH2 · NH · O · C</span></span>
+        <span class="pin dir-W" style="left:46%;top:50%"><b>02</b><span class="bubble">Tolerance 10 ppm · matches per peak 3</span></span>
+        <span class="pin dir-N" style="left:44%;top:86%"><b>03</b><span class="bubble">Readout — 536 formulas kept · in-window coverage</span></span>
+    </div>
+    <figcaption>Screenshot — screenshots/06-attribution-accordion.png</figcaption></figure>
+</section>
+<section class="step" id="step-06c" data-step="06c">
+    <span class="step-chapter">Chapter III · Attribute formulas to peaks</span>
+    <h2><span class="step-num">09</span>The attribution forest dialog</h2>
+    <p class="lead">The Attribution node also exposes a <em>forest</em>: the peak list is walked with the forest's brick set
+            (default CH2) and every pair of peaks whose mass gap matches a brick is joined — homologous series show
+            up as linked chains in the network shown in the central dialog.</p>
+    <p class="note">peak-vertices strung into homologous chains by the CH2 brick (Δ = 14.01565)</p>
+    <div class="annotations"><div class="annotation">Each vertex is a detected peak; each edge is a mass gap matching a brick (default CH2 = 14.01565). The network is the shortcut between "a list of formulas" and "see the series that the chemistry is made of".</div><div class="annotation">Both results coexist: the FormulaCollection on the outputs feeds downstream nodes, while this dialog is a pure <em>reading</em> — nothing is recomputed for display.</div></div>
+    <figure class="figure">
+    <div class="shot">
+        <img src="screenshots/06-attribution-forest.png" alt="The attribution forest dialog" loading="lazy"/>
+        
+        <span class="pin dir-N" style="left:52%;top:40%"><b>01</b><span class="bubble">Each dot is a detected peak (a vertex)</span></span>
+        <span class="pin dir-W" style="left:30%;top:64%"><b>02</b><span class="bubble">Edges join peaks whose mass gap matches a brick — CH2, Δ = 14.01565</span></span>
+        <span class="pin dir-W" style="left:70%;top:18%"><b>03</b><span class="bubble">Series roots are highlighted — homologs hang below</span></span>
+    </div>
+    <figcaption>Screenshot — screenshots/06-attribution-forest.png</figcaption></figure>
+</section>
+<section class="step" id="step-07" data-step="07">
+    <span class="step-chapter">Chapter IV · Wrap-up</span>
+    <h2><span class="step-num">10</span>The full session pipeline</h2>
+    <p class="lead">The session is complete: the Delimited Text source feeds the Peak Picking node and the F-KMD derivation;
+            the first XY plot shows spectrum + peaks, the second XY plot shows the Kendrick mass defect; and the
+            Attribution node consumes the peak list. Everything is wired on the same canvas, every accordion follows
+            the selected node.</p>
+    <p class="note">6 cable(s) laid · 6 nodes on the canvas</p>
+    <div class="annotations"><div class="annotation">Every window is folded back to its title bar so the whole flow fits in one view — this is what the saved session looks like.</div><div class="annotation">Nothing here was hand-arranged in a saved file: each node keeps its own parameters, and the cables are the only thing that ties the pipeline together.</div></div>
+    <figure class="figure">
+    <div class="shot">
+        <img src="screenshots/07-full-pipeline.png" alt="The full session pipeline" loading="lazy"/>
+        
+        <span class="pin dir-E" style="left:9%;top:24%"><b>01</b><span class="bubble">Delimited Text — the dataset (the source)</span></span>
+        <span class="pin dir-S" style="left:34%;top:18%"><b>02</b><span class="bubble">Peak picking → first XY plot + Attribution</span></span>
+        <span class="pin dir-N" style="left:30%;top:82%"><b>03</b><span class="bubble">FKMD → its own F-KMD XY plot</span></span>
+        <span class="pin dir-W" style="left:82%;top:45%"><b>04</b><span class="bubble">Attribution — consumes the peak list, not the spectrum</span></span>
+    </div>
+    <figcaption>Screenshot — screenshots/07-full-pipeline.png</figcaption></figure>
+</section>
+        <a class="nextstep" href="#top" style="display:block;text-align:center;margin:10px 0 30px;color:#7b8aa6;font-size:.85rem">↑ Back to the top</a>
+    </main>
+</div>
+<footer class="wrap">
+    <p>Guided walkthrough generated by <code>node FRONTPAGE/demo/generate.mjs</code> —
+    screenshots captured by hand in the running application (<strong>no project file is modified</strong> by the demo).</p>
 </footer>
 <div id="lightbox"><img src="" alt=""/></div>
 <script>
-const box=document.getElementById("lightbox");const img=box.querySelector("img");
-document.querySelectorAll(".figure img").forEach(el=>{
-  el.addEventListener("click",()=>{img.src=el.src;box.classList.add("open")});
-});
+const box=document.getElementById("lightbox"),img=box.querySelector("img");
 box.addEventListener("click",()=>box.classList.remove("open"));
 document.addEventListener("keydown",e=>{if(e.key==="Escape")box.classList.remove("open")});
+/* Progress bar + scrollspy: highlight the active step in the TOC and mark the
+   steps already visited as "done", with a global % progress bar. */
+const fill=document.getElementById("progfill"),pct=document.getElementById("progpct");
+const toggle=document.getElementById("toggleNotes");
+if(toggle) toggle.addEventListener("click",()=>{
+    const off=document.body.classList.toggle("no-notes");
+    toggle.textContent=off?"Show labels":"Hide labels";
+});
+const steps=[...document.querySelectorAll(".step")];
+const links=[...document.querySelectorAll(".toc a[data-target]")];
+const map=Object.fromEntries(links.map(a=>[a.getAttribute("data-target"),a]));
+const onScroll=()=>{
+    const total=document.documentElement.scrollHeight-window.innerHeight;
+    const p=total>0?Math.min(1,window.scrollY/total):1;
+    fill.style.width=(p*100).toFixed(1)+"%";
+    pct.textContent=Math.round(p*100)+"%";
+    const marker=window.innerHeight*0.45;
+    let current=null;
+    for(const s of steps){ if(s.getBoundingClientRect().top<=marker) current=s; }
+    links.forEach(a=>{
+        a.classList.remove("active");
+        const el=document.getElementById(a.getAttribute("data-target"));
+        a.classList.toggle("done",Boolean(el&&el.getBoundingClientRect().top<0));
+    });
+    if(current&&map[current.id])map[current.id].classList.add("active");
+    document.querySelectorAll(".toc-chapter").forEach(ch=>{
+        const shown=ch.querySelectorAll("a.done, a.active");
+        ch.classList.toggle("done",shown.length===ch.querySelectorAll("a").length);
+    });
+};
+window.addEventListener("scroll",onScroll,{passive:true});
+window.addEventListener("load",()=>{
+    document.querySelectorAll(".figure img").forEach(el=>{
+        el.addEventListener("click",()=>{img.src=el.src;box.classList.add("open")});
+    });
+    onScroll();
+});
 </script>
 </body>
 </html>

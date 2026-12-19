@@ -567,9 +567,14 @@
         </div>
 
         <div class="card">
-            <h3>💬 Room chat</h3>
+            <h3>💬 Room chat &amp; AI agent</h3>
             <p>A chat node joins a WebSocket room — by default the page's own host — for discussing a
-            session with whoever else is looking at it.</p>
+            session with whoever else is looking at it. On the <code>ai</code> room the bot answers from
+            the documentation — never from thin air — with its sources listed under each answer. In
+            <strong>agent mode</strong> it actually <em>drives the graph</em>: it reads the flow state and
+            proposes one action at a time (create a node, wire two, resolve, arrange), validated
+            server-side and executed in your browser <strong>only once you approve</strong> each
+            proposal.</p>
         </div>
 
         <div class="card">
@@ -639,6 +644,14 @@
         <div class="card">
             <h3>💻 Desktop version</h3>
             <p>A desktop variant is also under development for offline use.</p>
+        </div>
+        <div class="card">
+            <h3>🧭 Guided demo</h3>
+            <p>Step-by-step tour of the real application: load a Delimited Text
+            dataset (<code>processed_07105a.txt</code>), pick peaks, plot the spectrum, derive an
+            F-KMD mass-defect view, then branch into formula Attribution — every step with an
+            interactive sidebar that tracks your progress and annotations under each capture.
+            <a href="/FRONTPAGE/demo/index.html">Open the demo</a></p>
         </div>
     </div>
 
@@ -717,7 +730,7 @@ index(i, 1)          // Y of point i</pre>
                 <tr><td>Chemistry</td><td><strong>Matching center</strong></td><td>1 — FormulaCollections (multiplexed)</td><td>1 — re-married collections per source</td></tr>
                 <tr><td>Chemistry</td><td><strong>Stoichiometric analysis</strong></td><td>2 — collections (multiplexed), then one optional collection</td><td>— (3D views and fits)</td></tr>
                 <tr><td>Tools</td><td><strong>Mass Calculator</strong></td><td>— (formula typed or clicked)</td><td>— (dialog only)</td></tr>
-                <tr><td>Tools</td><td><strong>Chat</strong></td><td>— (WebSocket)</td><td>—</td></tr>
+                <tr><td>Tools</td><td><strong>Chat</strong></td><td>— (WebSocket; + AI room, agent mode)</td><td>—</td></tr>
             </table>
             <p>
                 The <em>Flow</em> menu holds commands rather than nodes: <em>Resolve</em>, which
@@ -3557,12 +3570,34 @@ input[1]: one optional collection
             <strong>resolved</strong> with at least one trace, <strong>error</strong> when a resolve
             produced none.
         </p>
-        <h4 data-node="chat" data-menu="Tools" data-keys="chat websocket room nick server message reconnect dialog">Chat <span class="badge">tools</span> <span class="badge warn">WebSocket</span></h4>
+        <h4 data-node="chat" data-menu="Tools" data-keys="chat websocket room nick server message reconnect dialog ai bot ollama agent agentic getState createNode connect resolve arrange proposal approve execute share flow sources documentation AItributor private hidden">Chat <span class="badge">tools</span> <span class="badge warn">WebSocket</span> <span class="badge warn">AI agent</span></h4>
         <p>
             A chat room for discussing a session with whoever else is looking at it. The node carries no
             flow anchors: it opens a draggable, foldable dialog — a <code>Dialog</code>, not an
             accordion, because a chat that collapses when the panel scrolls away would be unusable —
             with a connection bar, a log, and a one-line input.
+        </p>
+        <p>
+            Two of its rooms are not merely human. The <code>ai</code> room is hosted by the project's
+            own bot (<em>AItributor</em>): documentation-aware, it answers every question from this
+            page's reference — the search results it used are shown under the answer as a collapsible
+            <em>Sources</em> list, each item linking back to the node card it came from — and it refuses
+            to answer rather than invent. In <strong>agent mode</strong>, that bot <em>drives the flow</em>:
+            it reads the graph state then proposes a single action at a time (<code>createNode</code>,
+            <code>connect</code>, <code>resolve</code>, <code>arrange</code>), each proposal rendered as
+            a card in the log with two buttons — <em>▶ Exécuter</em> and <em>✕ Refuser</em>. Nothing runs
+            until you click: the server validates the arguments (<code>chat/tools.js</code>) and the
+            browser executes them through <code>AgentBridge</code>, then feeds the outcome — success,
+            failure or refusal — back to the bot's loop so it can repair and continue
+            (auto-correction for a misspelled node title, no duplicate creation, a clear answer once the
+            requested pipeline is built). A <em>New private AI</em> room is a hidden, single-owner room
+            with its own dedicated bot instance: it never appears in the room list, and leaving it shuts
+            the bot down and erases the conversation.
+        </p>
+        <p>
+            <em>Share Flow</em> broadcasts the current graph — nodes, settings and wiring, never data,
+            tool nodes (Chat, Mass Calculator) excluded — to everyone in the room, who can load it with a
+            single click, restoring the session as it was.
         </p>
         <table class="spec">
             <tr>
@@ -3578,7 +3613,9 @@ input[1]: one optional collection
                     (a secure page may not open an insecure socket).<br>
                     <code>nick</code> — the name you post under.<br>
                     <code>room</code> — the room to join; empty shows the server's room list with its
-                    user counts, one click to join.
+                    user counts, one click to join. Rooms hosting a bot are marked in the list.<br>
+                    <code>sessionId</code> — the server's per-browser id, serialised so a reloaded
+                    session still owns its private room.
                 </td>
             </tr>
             <tr>
@@ -3595,6 +3632,20 @@ input[1]: one optional collection
                 </td>
             </tr>
             <tr>
+                <td>AI agent</td>
+                <td>
+                    Controlled by the <code>chat/server.js</code> flags: <code>ENABLE_AI</code> turns
+                    the documentation bot on (<code>ai</code> room and private rooms),
+                    <code>ENABLE_AGENT</code> (default on unless set to <code>false</code>) adds the
+                    tool loop. The agent's actions are the contract of <code>chat/tools.js</code> —
+                    <code>getState</code>, <code>createNode</code>, <code>connect</code>,
+                    <code>resolve</code>, <code>arrange</code> — each implemented in the browser by
+                    <code>scripts/chat/agentBridge.js</code> against the real Flow API, never an
+                    <code>eval</code>. Titles are resolved case- and accent-insensitively; a truly
+                    ambiguous title is refused rather than guessed.
+                </td>
+            </tr>
+            <tr>
                 <td>Status</td>
                 <td>
                     <strong>resolved</strong> while connected, <strong>floating</strong> otherwise — the
@@ -3605,7 +3656,8 @@ input[1]: one optional collection
             <tr>
                 <td>Session behaviour</td>
                 <td>
-                    Only <code>url</code>, <code>nick</code> and <code>room</code> are serialised; the
+                    Only <code>url</code>, <code>nick</code>, <code>room</code> and
+                    <code>sessionId</code> are serialised; the
                     socket, the log and the retry counter belong to the visit. The chat is <strong>not
                     reopened on reload</strong>: a page that starts talking to a server on its own is a
                     page that cannot be opened quietly. The fields come back filled in, and you press
