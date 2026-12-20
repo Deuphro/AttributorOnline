@@ -52,7 +52,13 @@ export class App{
          - every App fetches its own copy, so "New session" re-downloads the
            file. Sharing one instance per window would fix it, at the price of
            a module-level cache - the very global this was moved away from. */
-    constructor({table=null,tableUrl="../data/elements.json"}={}){
+    constructor({table=null,tableUrl="../data/elements.json",demo=false}={}){
+        /* `demo` is the LIVE DEMO mode (FRONTPAGE/demo/live.html): the app
+           runs inside an iframe, is driven step by step by a script, and must
+           NOT write anything back — no auto-save, no panel preferences. The
+           visitor's real session lives on the same origin, so a demo that
+           persisted would silently overwrite it. */
+        this.demo=!!demo
         this.table=table
         this.tableError=null
         this.tableReady=table
@@ -169,7 +175,11 @@ export class App{
         ])
 
         this.setupOnWindow()
-        this.setupSessionStore()
+        /* The autosave must not exist in demo mode: every history change
+           writes the session to localStorage, and the demo builds its own
+           pipeline live. Without this guard the visitor's saved session on
+           the same origin would be replaced by the demo's. */
+        if(!this.demo) this.setupSessionStore()
         /*
         this.channel.register("Data manager",new Accordion("Data manager",this,$(".vertical.left.content")))
         this.channel.get('Data manager').toggle()

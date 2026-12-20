@@ -23,6 +23,13 @@ run()
    A first visit, a cleared store and an unreadable entry all land on the same
    empty app: a failed save must never be the reason the app does not open. */
 function startApp(){
+    /* LIVE DEMO MODE (?live=1): the app is embedded in FRONTPAGE/demo/live.html
+       and driven by a script. It starts FRESH every time — nothing is restored
+       from the visitor's saved session — and App skips its autosave entirely,
+       so running the demo never touches a session the user actually keeps. */
+    if(new URLSearchParams(location.search).has("live")){
+        return new App({demo:true})
+    }
     const saved=readSession()
     if(!saved){
         return new App()
@@ -54,3 +61,11 @@ globalThis.util=util
    calls it when the user approves an action. It reads the flow through
    globalThis.Attributor on demand, so installing it once here is enough. */
 installAgentBridge()
+/* LIVE DEMO MODE (?live=1): the app is hosted inside FRONTPAGE/demo/live.html
+   and the page-side shell drives it through the in-iframe pilot. The pilot is
+   loaded HERE, by the app itself, because it needs the same module graph the
+   app has — it builds the pipeline with the app's own events and flow API. */
+if(new URLSearchParams(location.search).has("live")){
+    import("../FRONTPAGE/demo/liveDemo.mjs")
+        .catch(error=>console.error("[live demo] the in-iframe pilot could not load:",error))
+}
