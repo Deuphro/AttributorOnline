@@ -1621,6 +1621,59 @@ details.sat-rank:not([open]) .sat-rank-body{
     padding:6px 8px;
 }
 
+/* LES COCHES D'ÉPINGLAGE DES GROUPES. Une colonne fixe de 2em en tête de
+   chaque rangée (VirtualSortTable met le spacer .sat-pin-head dans l'en-tête
+   et la coche .sat-pin-box dans chaque ligne), et une coche « tout » dans la
+   barre de titre du rang (.sat-pin-all) pour épingler/détacher l'ensemble.
+   Une ligne épinglée garde un liseré d'accent pour rester lisible dans la
+   table ; l'état est ré-estampillé à chaque recyclage de rangée. */
+.sat-pin-head{
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    color:var(--text-dim);
+    font-size:0.8em;
+}
+.sat-pin-cell{
+    justify-content:center;
+    padding:0!important;
+}
+.sat-pin-box{
+    width:14px;
+    height:14px;
+    margin:0;
+    accent-color:var(--accent);
+    cursor:pointer;
+}
+.sat-row.pinned{
+    background:rgba(111,201,255,0.08);
+    box-shadow:inset 2px 0 0 var(--accent);
+}
+details.sat-rank summary.sat-rank-head .sat-pin-all{
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    margin-left:auto;
+    padding:2px 6px;
+    border-radius:4px;
+    cursor:pointer;
+    color:var(--text-dim);
+    font-size:0.85em;
+    gap:4px;
+    user-select:none;
+}
+details.sat-rank summary.sat-rank-head .sat-pin-all:hover{
+    background:var(--hover-bg);
+    color:var(--text);
+}
+.sat-pin-all-box{
+    width:14px;
+    height:14px;
+    margin:0;
+    accent-color:var(--accent);
+    cursor:pointer;
+}
+
 /* LA BANDE D'ISOTOPES — un rang de boutons ronds ancré sous un élément de la
    table (Ctrl+survol). Même squelette que .fc-menu: fixe, z-index 60, ombre.
    La différence est la disposition HORIZONTALE et les ronds. */

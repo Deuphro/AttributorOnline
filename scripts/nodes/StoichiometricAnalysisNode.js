@@ -64,6 +64,11 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         /* Per-rank cube camera choices (lens + aligned axis), so the chips on
            each rank cube survive session saves and panel rebuilds. */
         this.parameters.rankViews={}
+        /* Groupes ÉPINGLÉS dans les cubes de rang (coche de ligne + tout /
+           décocher tout dans la barre de titre du rang) : rang -> liste de
+           group.key. Un groupe épinglé reste surligné en permanence dans les
+           cubes — c'est le but du verrou — et l'état traverse les sessions. */
+        this.parameters.pinnedGroups={}
         this.fitResults=[]
         this.fitRevision=0
         this.fitInProgress=false
@@ -1799,6 +1804,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             if(level?.rank>=1&&!ranks.includes(level.rank)) ranks.push(level.rank)
         }
         this.rankTables=new Map()
+        this.rankPinAllInputs=new Map()
         if(!ranks.length){
             const empty=CE("div",{},["Add ordered patterns to build rank groups."])
             stylize(empty,{fontSize:"0.8em",opacity:"0.6",padding:"4px 6px"})
@@ -1823,6 +1829,19 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 `${level.groups.length} group${level.groups.length===1?"":"s"}`
             ])
             summary.append(caret,name,count)
+            /* LA COCHE « TOUT / DÉCOCHER TOUT » DE LA BARRE DE TITRE. Le summary
+               d'un <details> est le titre du rang : c'est ici que vit le
+               basculement global, à côté du caret, du nom et du compte. Un
+               label (pas un input nu) agrandit la cible de clic, et
+               stopPropagation fait que cocher n'ouvre pas le <details>. */
+            const pinAll=CE("label",{className:"sat-pin-all",title:"Épingler / détacher tous les groupes de ce rang dans les cubes"})
+            const pinAllInput=CE("input",{type:"checkbox",className:"sat-pin-all-box"})
+            pinAllInput.addEventListener("click",event=>event.stopPropagation())
+            pinAllInput.addEventListener("change",()=>this.setAllPinned(rank,level,pinAllInput.checked))
+            pinAll.appendChild(pinAllInput)
+            summary.append(pinAll)
+            this.rankPinAllInputs.set(rank,pinAllInput)
+            this.stampPinAllInput(pinAllInput,rank)
             details.appendChild(summary)
             const body=CE("div",{className:"sat-rank-body"},[])
             details.appendChild(body)
@@ -1841,7 +1860,13 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     this.hoveredSeriesGroup=null
                     this.hoveredSeriesLevel=null
                     this.refreshPlotHighlight()
-                }
+                },
+                /* LA COCHE DU VERROU D'UN GROUPE : épingler = il reste surligné
+                   dans les cubes même sans survol. `isPinned` est relu à chaque
+                   recyclage de rangée, donc les coches suivent les tris et les
+                   reconstructions. */
+                onTogglePin:(row,checked)=>this.setGroupPinned(rank,row?.group?.key,checked),
+                isPinned:row=>this.isGroupPinned(rank,row?.group?.key)
             })
             body.appendChild(table.element)
             this.rankTablesHost.appendChild(details)
@@ -2722,6 +2747,70 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         return point?lookup(point):null
     }
 
+    /* --- pinning ------------------------------------------------------- */
+    /* Verrouiller un groupe = il reste surligné (points + géométrie de rang)
+       dans les cubes même sans survol, via la coche de sa rangée ou la coche
+       « tout » de la barre de titre du rang. L'état est un objet rang -> liste
+       de group.key (clés stables), donc il sérialise et survit aux recompute. */
+    pinnedKeys(rank){
+        const list=this.parameters.pinnedGroups?.[rank]
+        return Array.isArray(list)?list:[]
+    }
+
+    isGroupPinned(rank,key){
+        return key!=null&&this.pinnedKeys(rank).includes(key)
+    }
+
+    setGroupPinned(rank,key,checked){
+        if(key==null) return
+        const list=this.pinnedKeys(rank).filter(candidate=>candidate!==key)
+        if(checked) list.push(key)
+        this.parameters.pinnedGroups[rank]=list
+        this.stampPinInputs()
+        this.refreshPlotHighlight()
+    }
+
+    /* Tout cocher / tout décocher dans la barre de titre du rang : l'état est
+       remplacé par toutes les clés du rang, ou vidé. */
+    setAllPinned(rank,level,checked){
+        const keys=(level?.groups??[]).map(group=>group.key)
+        this.parameters.pinnedGroups[rank]=checked?keys:[]
+        this.stampPinInputs()
+        this.refreshPlotHighlight()
+    }
+
+    /* Re-estampille les coches « tout » de chaque barre de titre : cochée
+       quand TOUT le rang est épinglé, indéterminée quand une partie l'est. */
+    stampPinInputs(){
+        for(const [rank,input] of this.rankPinAllInputs??[]){
+            if(input) this.stampPinAllInput(input,rank)
+        }
+    }
+
+    stampPinAllInput(input,rank){
+        if(!input) return
+        const keys=this.pinnedKeys(rank)
+        const count=this.rankLevel(rank)?.groups?.length??0
+        input.checked=count>0&&keys.length===count
+        input.indeterminate=keys.length>0&&keys.length<count
+    }
+
+    /* Le groupe survolé d'un rang se combine aux épingles d'un cube : la
+       cible du surlignage est l'union, hover dédupliqué s'il est déjà épinglé. */
+    rankHighlightTargets(level,rank,hoveredGroup){
+        if(!level?.groups?.length) return []
+        const targets=this.pinnedKeys(rank)
+            .map(key=>level.groups.find(group=>group.key===key))
+            .filter(Boolean)
+        const hoverBelongs=(this.hoveredSeriesLevel?.rank??rank)===rank
+            &&level.groups.some(group=>group.key===hoveredGroup?.key)
+        if(hoveredGroup?.key&&hoverBelongs
+            &&!targets.some(group=>group.key===hoveredGroup.key)){
+            targets.push(hoveredGroup)
+        }
+        return targets
+    }
+
     /* A group in the coordinate system of a rank cube: x=repeat index,
        y=intensity, z=tranche (the order position of the group). The fit
        polyline, when the group has one, rides the same z. */
@@ -2750,41 +2839,65 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         return {points,lines,planes:[]}
     }
 
-    /* The same colour source drives every cube: a group that carries on being
-       hovered is brought forward in the cube where it lives, the others are
-       left as they are. The cubes are different projections of one cloud, so
-       a selection must read identically in all of them. */
+    /* One colour source drives every cube: the groups of a rank that are
+       PINNED stay highlighted wherever they live, and the group being hovered
+       is brought forward IN ADDITION — the lock must survive the hover. The
+       cubes are different projections of one cloud, so a selection must read
+       identically in all of them. */
     refreshRankCubeHighlights(group){
-        const activeLevel=group
-            ?(this.hoveredSeriesLevel??this.rankOneLevel())
-            :null
-        const colorFor=group?this.highlightColorLookup():null
-        const color=group?this.highlightColorFor(group,colorFor):null
+        const colorFor=this.highlightColorLookup()
         for(const entry of this.rankCubes??[]){
             if(!entry.plot) continue
             const level=this.rankLevel(entry.rank)
-            let target=null
-            if(group&&activeLevel?.rank===entry.rank){
-                target=level?.groups?.find(candidate=>candidate.key===group.key)??null
-            }
-            if(!target){
+            const targets=this.rankHighlightTargets(level,entry.rank,group)
+            if(!targets.length){
                 entry.plot.setHighlight([],[],[])
                 continue
             }
-            const highlight=this.rankCubeHighlight(level,target,entry.rank,color)
-            entry.plot.setHighlight(highlight.points,highlight.lines,highlight.planes)
+            const points=[]
+            const lines=[]
+            const planes=[]
+            for(const target of targets){
+                const color=this.highlightColorFor(target,colorFor)
+                if(!color) continue
+                const highlight=this.rankCubeHighlight(level,target,entry.rank,color)
+                points.push(...highlight.points)
+                lines.push(...highlight.lines)
+                planes.push(...highlight.planes)
+            }
+            entry.plot.setHighlight(points,lines,planes)
         }
     }
 
     /* One place decides what is drawn: a whole rank folder hovered in the
        series wins (all its beams, no circles), then a single group hovered in
        the series, then the fitted group currently shown or hovered in the
-       parameter map. Keeps the interactions from fighting over the 3D view. */
+       parameter map. PINNED groups are always drawn in the cloud too — the
+       lock is exactly that: visible without any pointer over it. */
     refreshPlotHighlight(){
+        const colorFor=this.highlightColorLookup()
+        const pinnedPoints=[]
+        const pinnedLines=[]
+        const pinnedPlanes=[]
+        for(const level of this.projectionLevels??[]){
+            const rank=level?.rank
+            if(!(rank>=1)) continue
+            for(const key of this.pinnedKeys(rank)){
+                const target=level.groups.find(group=>group.key===key)
+                if(!target) continue
+                const color=this.highlightColorFor(target,colorFor)
+                if(!color) continue
+                for(const point of target.formulas??[]){
+                    pinnedPoints.push({...this.highlightCoordinatesFor(point),color})
+                }
+                const geometry=this.rankHighlightGeometry(level,target,color)
+                pinnedLines.push(...geometry.lines)
+                pinnedPlanes.push(...geometry.planes)
+            }
+        }
         if(this.hoveredRankFolder){
-            const lines=[]
-            const planes=[]
-            const colorFor=this.highlightColorLookup()
+            const lines=[...pinnedLines]
+            const planes=[...pinnedPlanes]
             for(const level of this.hoveredRankFolder.levels){
                 for(const group of level.groups){
                     const geometry=this.rankHighlightGeometry(level,group,this.highlightColorFor(group,colorFor))
@@ -2792,7 +2905,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     planes.push(...geometry.planes)
                 }
             }
-            this.plot?.setHighlight([],lines,planes)
+            this.plot?.setHighlight(pinnedPoints,lines,planes)
             this.refreshRankCubeHighlights(null)
             return
         }
@@ -2807,13 +2920,17 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 level=rankLevel
             }
         }
-        const colorFor=group?this.highlightColorLookup():null
         const color=group?this.highlightColorFor(group,colorFor):null
-        const points=(group?.formulas??[]).map(point=>({...this.highlightCoordinatesFor(point),color}))
+        const points=[...pinnedPoints]
+        if(hovered&&group){
+            for(const point of group?.formulas??[]){
+                points.push({...this.highlightCoordinatesFor(point),color})
+            }
+        }
         const geometry=hovered&&group
             ?this.rankHighlightGeometry(level,group,color)
             :{lines:[],planes:[]}
-        this.plot?.setHighlight(points,geometry.lines,geometry.planes)
+        this.plot?.setHighlight(points,[...pinnedLines,...geometry.lines],[...pinnedPlanes,...geometry.planes])
         this.refreshRankCubeHighlights(hovered?group:null)
     }
 
@@ -3050,6 +3167,13 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     }
 
     serializeState(){
+        const pinnedGroups={}
+        for(const [rank,keys] of Object.entries(this.parameters.pinnedGroups??{})){
+            const index=Number(rank)
+            if(Number.isInteger(index)&&index>=1&&Array.isArray(keys)){
+                pinnedGroups[index]=keys.filter(key=>typeof key==="string"&&key.length)
+            }
+        }
         return {
             elements:[...this.elements()],
             patterns:[...this.patterns()],
@@ -3058,7 +3182,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 orthographic:this.plot?._orthographic??this.parameters.projection.orthographic===true
             },
             pca:{...this.parameters.pca},
-            fit:{...this.parameters.fit}
+            fit:{...this.parameters.fit},
+            pinnedGroups
         }
     }
 
@@ -3084,6 +3209,17 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         }
         if(state.fit&&typeof state.fit==="object"){
             this.parameters.fit={...this.parameters.fit,...state.fit}
+        }
+        if(state.pinnedGroups&&typeof state.pinnedGroups==="object"){
+            this.parameters.pinnedGroups={}
+            for(const [rank,keys] of Object.entries(state.pinnedGroups)){
+                if(!Array.isArray(keys)) continue
+                const index=Number(rank)
+                if(Number.isInteger(index)&&index>=1){
+                    this.parameters.pinnedGroups[index]=keys
+                        .filter(key=>typeof key==="string"&&key.length)
+                }
+            }
         }
         if(state.rankViews&&typeof state.rankViews==="object"){
             this.parameters.rankViews={}

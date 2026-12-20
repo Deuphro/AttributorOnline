@@ -17,7 +17,7 @@ import {sortRankRows} from "../stoich/rankTable.js"
    ===================================================================== */
 export class VirtualSortTable{
     static ROW_HEIGHT=30
-    constructor({columns=[],rows=[],metric=null,onSort=null,onHover=null,onLeave=null}={}){
+    constructor({columns=[],rows=[],metric=null,onSort=null,onHover=null,onLeave=null,onTogglePin=null,isPinned=null}={}){
         this.base=[]                 // rows as produced by rankTableRows
         this.columns=[]              // the CURRENT column set (=== header)
         this.sortKey=columns[0]?.key??null
@@ -26,6 +26,12 @@ export class VirtualSortTable{
         this.onSort=onSort
         this.onHover=onHover
         this.onLeave=onLeave
+        /* PIN COLUMN: `onTogglePin(row, checked)` is the checkbox of a ROW,
+           `isPinned(row)` re-stamps its state every time the pool recycles the
+           row. When the pin column is present, the header gets a spacer in the
+           same slot and every row a leading 2em checkbox. */
+        this.onTogglePin=onTogglePin
+        this.isPinned=isPinned
         this.grid=CE("div",{className:"fc-viewport-wrap sat-rows"},[])
         this.list=new VirtualRowList({
             rowHeight:VirtualSortTable.ROW_HEIGHT,
@@ -67,6 +73,15 @@ export class VirtualSortTable{
         this.header.replaceChildren()
         const row=CE("div",{className:"sat-head-row"},[])
         row.style.gridTemplateColumns=this.gridColumnTemplate()
+        if(this.hasPinColumn()){
+            /* diamond slot over the row checkboxes: the header checkbox for
+               "all" lives in the rank title bar (node side), so this is a
+               spacer, not a control — a clickable one would fight the sort. */
+            const spacer=CE("span",{className:"sat-pin-head"},[])
+            spacer.title="Pin the group from its row to keep it highlighted in the cubes"
+            spacer.setAttribute("aria-hidden","true")
+            row.appendChild(spacer)
+        }
         for(const column of columns){
             const cell=CE("button",{
                 type:"button",
@@ -112,13 +127,18 @@ export class VirtualSortTable{
         }
     }
     /* the shared cell grid: numeric columns stay narrow, quality columns
-       breathe — the same template is read by the header and every row */
+       breathe — the same template is read by the header and every row. A pin
+       column prepends a fixed 2em slot for the row checkboxes. */
     gridColumnTemplate(){
-        return this.columns.map(column=>
+        const body=this.columns.map(column=>
             /groupNumber|formulaCount|intensity|targetCount|model/.test(column.key)
                 ?"minmax(2.4em,1fr)"
                 :"minmax(4em,1.6fr)"
         ).join(" ")
+        return this.hasPinColumn()?`2em ${body}`:body
+    }
+    hasPinColumn(){
+        return typeof this.onTogglePin==="function"
     }
     /* --- data -------------------------------------------------------- */
     setRows(rows){
@@ -148,12 +168,41 @@ export class VirtualSortTable{
             element.addEventListener("mouseenter",()=>this.onHover?.(element._row??row))
             element.addEventListener("mouseleave",()=>this.onLeave?.(element._row??row))
             element._cells={}
+            /* THE PIN CHECKBOX, BUILT ONCE. The pool recycles the element for
+               a different row on every scroll, so the loop below re-stamps
+               `checked` from `isPinned(row)` at every draw — the build-time
+               closure only wires the click, which then reads the CURRENT row
+               off the stamp. */
+            if(this.hasPinColumn()){
+                const pin=CE("label",{className:"sat-cell sat-pin-cell"},[])
+                const pinInput=CE("input",{type:"checkbox",className:"sat-pin-box"})
+                pinInput.title="Keep this group highlighted in the 3D cubes"
+                pinInput.addEventListener("click",event=>event.stopPropagation())
+                pinInput.addEventListener("change",()=>{
+                    const current=element._row??row
+                    if(current?.group&&this.onTogglePin){
+                        this.onTogglePin(current,pinInput.checked)
+                    }
+                })
+                pin.appendChild(pinInput)
+                element._pin={cell:pin,input:pinInput}
+                element.appendChild(pin)
+            }
         }
         element._row=row
         element.style.gridTemplateColumns=this.gridColumnTemplate()
         element.dataset.groupKey=row?.group?.key??""
         element.classList.toggle("has-fit",!!row&&!row.error&&!!row.fit)
         element.classList.toggle("fit-error",!!row&&!!row.error)
+        element.classList.toggle("pinned",!!(this.isPinned?.(row)??false))
+        /* keep the pin column in step with the header: rows recycled when the
+           column was absent must drop their stale checkbox */
+        if(this.hasPinColumn()){
+            if(element._pin) element._pin.input.checked=!!(this.isPinned?.(row)??false)
+        }else if(element._pin){
+            element._pin.cell.remove()
+            element._pin=null
+        }
         for(const column of this.columns){
             let cell=element._cells[column.key]
             if(!cell){
