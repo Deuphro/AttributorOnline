@@ -9,7 +9,7 @@ import {CE,stylize} from "../util.js"
 import {traceColor} from "./formulaCollectionHelpers.js"
 import {VirtualSortTable} from "./VirtualSortTable.js"
 import {rankGroupOrder,groupIndex,groupRepeatIndices} from "../stoich/cascade.js"
-import {buildCascadeTraces,buildRankStackTraces} from "../stoich/cascadeTraces.js"
+import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent} from "../stoich/cascadeTraces.js"
 import {rankTableRows,QUALITY_METRICS,GROUP_COLUMNS} from "../stoich/rankTable.js"
 import {SOCKET} from "../socketTypes.js"
 import {columnLatticeBasis,quotientRepresentative} from "../math/integerLattice.js"
@@ -505,7 +505,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         if(!entry.plot._orthographic){
             entry.plot.setCameraType(true)
         }
-        entry.plot.controls?.frame(Plot3DWebGL.WORLD_BOX,{resetAngles:true,angles})
+        entry.plot.controls?.frame(entry.plot.worldBox(),{resetAngles:true,angles})
         entry.plot.requestFrame?.()
         entry.plot.drawOverlay?.()
         const view=this.rankCubeView(entry.rank)
@@ -525,7 +525,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const axis=String(view.axis??"").toUpperCase()
         const angles=AXIS_VIEW_ANGLES[axis]
         if(angles&&entry.plot.controls){
-            entry.plot.controls.frame(Plot3DWebGL.WORLD_BOX,{resetAngles:true,angles})
+            entry.plot.controls.frame(entry.plot.worldBox(),{resetAngles:true,angles})
         }
         entry.plot.requestFrame?.()
         entry.plot.drawOverlay?.()
@@ -618,6 +618,15 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 ?buildCascadeTraces(level,{rank:1,fitForGroup:group=>fitByGroupKey.get(group.key)??null})
                 :buildRankStackTraces(level,{rank:entry.rank})
             :[]
+        /* Le rang 1 vit dans un PAVÉ, pas dans le cube : x et z sont des axes
+           d'entiers (repeat index et numéro de groupe), connus du modèle —
+           on garde x à pleine taille et on étire z proportionnellement au
+           nombre de tranches, pour que chaque tranche ait la même épaisseur
+           que chaque colonne. Les rangs supérieurs (surfaces empilées) gardent
+           le cube. Posé AVANT setTraces : computeBounds en a besoin. */
+        entry.plot.boxExtent=entry.rank===1&&level
+            ?cascadeBoxExtent(level)
+            :{x:1,y:1,z:1}
         entry.plot.setTraces(traces)
         entry.plot.axisLabels=entry.rank===1
             ?{x:"repeat index",y:"intensity",z:"group number"}
@@ -2486,7 +2495,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         if(!this.plot._orthographic){
             this.plot.setCameraType(true)
         }
-        this.plot.controls?.frame(Plot3DWebGL.WORLD_BOX,{resetAngles:true,angles})
+        this.plot.controls?.frame(this.plot.worldBox(),{resetAngles:true,angles})
         this.plot.requestFrame?.()
         this.plot.drawOverlay?.()
         this.parameters.projection.orthographic=true
@@ -2528,7 +2537,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const axis=String(this.parameters.projection?.axis??"").toUpperCase()
         const angles=AXIS_VIEW_ANGLES[axis]
         if(angles&&this.plot.controls){
-            this.plot.controls.frame(Plot3DWebGL.WORLD_BOX,{resetAngles:true,angles})
+            this.plot.controls.frame(this.plot.worldBox(),{resetAngles:true,angles})
             this.plot.requestFrame?.()
             this.plot.drawOverlay?.()
         }

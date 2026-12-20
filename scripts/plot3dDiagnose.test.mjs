@@ -155,7 +155,7 @@ test("CalibrationNode alternates BOTH boxes, not just the one being opened",()=>
         "the 2D container must be kept on the instance, or the swap has nothing to toggle")
 })
 
-test("each axis is mapped onto its own side of a CUBE",()=>{
+test("each axis is mapped onto its own side of a BOX, the cube by default",()=>{
     /* THE CAUSE of "one axis label and no surface" in CalibrationNode.
        Its error surface runs over m/z in the hundreds and INTENSITY in the
        millions, with an error in ppm barely a unit wide. In world units that
@@ -163,22 +163,28 @@ test("each axis is mapped onto its own side of a CUBE",()=>{
        the per-axis guard drops them, and the surface degenerates to a sheet
        seen edge-on. The guard only hid the symptom.
 
-       So the camera frames a cube and each axis is stretched onto its own
+       So the camera frames a box and each axis is stretched onto its own
        side. The LABELS keep data units — the reader still sees 104.3 and 4.2 —
-       which is what makes this a mapping rather than a distortion of the data. */
+       which is what makes this a mapping rather than a distortion of the data.
+       The box is the cube [-1,1]^3 unless a caller stretches an axis through
+       `boxExtent`: the cascade cube asks for it so every group slice keeps
+       the same visible thickness as every repeat-index column. */
     ok(/WORLD_MIN=-1/.test(source)&&/WORLD_MAX=1/.test(source),
-        "the world frame must be a fixed cube: the data lives in units, the world does not")
+        "the default world well must remain the cube: the data lives in units, the world does not")
+    ok(/this\.boxExtent=\{x:1,y:1,z:1\}/.test(source),
+        "boxExtent must default to the cube, so no existing plot changes shape")
     const bounds=methodBody(source,"computeBounds",source.indexOf("export class Plot3DWebGL"))
-    ok(/_axisWorld/.test(bounds)&&/linear\(bounds\./.test(bounds),
-        "computeBounds() must build one data->world mapper PER AXIS")
-    for(const builder of ["buildSurface","buildScatter"]){
+    ok(/_axisWorld/.test(bounds)&&/linear\(bounds\.xMin,bounds\.xMax,e\.x\)/.test(bounds)
+        &&/linear\(bounds\.zMin,bounds\.zMax,e\.z\)/.test(bounds),
+        "computeBounds() must build one data->world mapper PER AXIS, through that axis' extent")
+    for(const builder of ["buildSurface","buildScatter","buildSegments"]){
         const body=methodBody(source,builder,source.indexOf("export class Plot3DWebGL"))
         ok(/world\.x\(/.test(body)&&/world\.y\(/.test(body),
             `${builder}() must map x and y through the per-axis mappers, or it draws in raw units`)
     }
     const box=source.slice(source.indexOf("    drawBox(svg,bounds"),source.indexOf("    drawTicks(svg,bounds"))
-    ok(/WORLD_MIN/.test(box)&&!/bounds\.xMin/.test(box),
-        "the box must be drawn on the cube, not on the raw data extents")
+    ok(/worldBox\(\)/.test(box)&&!/bounds\.xMin/.test(box),
+        "the box edges must follow the per-axis extents (worldBox), never the raw data bounds")
     const ticks=source.slice(source.indexOf("    drawTicks(svg,bounds"))
     ok(/world\[axis\.key\]\(value\)/.test(ticks),
         "ticks must be POSITIONED in world units but LABELLED with the data value")
@@ -218,23 +224,30 @@ test("the three axes pick their edges without landing on each other",()=>{
         "it must not simply take the longest edge per axis")
 })
 
-test("the camera frames the CUBE, never the data extents",()=>{
+test("the camera frames the BOX (worldBox), never the data extents",()=>{
     /* THE REGRESSION THIS CAUGHT. Framing on `this.bounds` was correct while
        the world WAS the data, and broke the moment each axis was mapped onto
-       its own side of the cube: a calibration surface spans 1e7 in intensity,
-       so frame() placed the camera 1.6e7 units away from an object two units
-       across — which draws nothing at all. The per-axis mapping was half a
-       change; this was the other half, and it took a round trip to see. */
-    ok(/static WORLD_BOX=\{xMin:-1,xMax:1/.test(source),
-        "the framed box must be the world cube")
+       its own side of the world box: a calibration surface spans 1e7 in
+       intensity, so frame() placed the camera 1.6e7 units away from an object
+       two units across — which draws nothing at all. The per-axis mapping was
+       half a change; this was the other half, and it took a round trip to see.
+
+       The framed box is per-instance: `worldBox()` derives it from
+       `boxExtent`, so the cube stays the default and a stretched cascade pavé
+       frames its own extents — a plot whose box changed must not keep the
+       zoom of the old one either. */
+    ok(/worldBox\(\)\s*\{\s*\n\s*const e=this\.boxExtent/.test(source),
+        "worldBox() must derive the framed box from the per-axis extents")
+    ok(/boxKey!==this\._lastBoxKey/.test(source),
+        "drawGraph() must re-frame the new box, or a stretch leaves the old zoom on the scene")
     const frames=source.match(/controls\.frame\([^)]*\)/g)||[]
-    /* Every call must frame the cube. The COUNT is not the invariant — the
+    /* Every call must frame the box. The COUNT is not the invariant — the
        perspective/orthographic swap frames too — so this only refuses a
        frame() that was never wired up at all. */
-    ok(frames.length>=2,`expected at least two frame() calls, found ${frames.length}`)
+    ok(frames.length>=3,`expected at least three frame() calls, found ${frames.length}`)
     for(const call of frames){
-        ok(/WORLD_BOX/.test(call),
-            `the camera must frame the cube, not the data bounds: ${call}`)
+        ok(/worldBox\(\)/.test(call),
+            `the camera must frame the per-axis box, not a fixed constant: ${call}`)
         ok(!/this\.bounds/.test(call),
             `frame() on this.bounds places the camera at the data scale: ${call}`)
     }

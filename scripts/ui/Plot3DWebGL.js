@@ -10,6 +10,9 @@ const PLOT3D_DEFAULTS={
     //the box is padded by this fraction of its own size, so a surface never
     //touches the edge of the frame
     padding:0.08,
+    /* zoom to cursor (google-maps): the wheel keeps the world point under the
+       mouse under the mouse, instead of zooming around the frame centre. */
+    zoomToCursor:true,
     //plus de hover : le raycast testait chaque triangle à chaque mousemove,
     //impraticable sur une grille 512×512 (≈500k triangles en JS pur)
 }
@@ -171,6 +174,13 @@ class OrbitPanControls{
         this.rotateSpeed=0.008
         this.zoomSpeed=0.0016
         this.panSpeed=0.0022
+        /* Zoom to cursor. Copied from the plot's renderOptions at install
+           time; kept here so the wheel sees it without a round trip. */
+        this.zoomToCursor=true
+        /* NDC of the last wheel event, in [-1,1]^2 (x right, y UP). Consumed
+           by update() the same frame it is set, so an orbit that happens to
+           call update() next never inherits a stale cursor. */
+        this._zoomNDC=null
         this._mode=0            // 0 idle, 1 orbit, 2 pan
         this._theta=Math.PI/4
         this._phi=Math.PI/3
@@ -247,8 +257,29 @@ class OrbitPanControls{
     }
     _onWheel(e){
         e.preventDefault()
+        /* WHEEL DIRECTION. The DOM reports deltaY<0 for a wheel rolled UP
+           (away from the user) and deltaY>0 for DOWN, but WHICH one means
+           "come closer" depends on the machine: the trackpad this app is used
+           on produces deltaY>0 for the zoom gesture. An earlier attempt to
+           follow the "maps convention" (up = zoom in) inverted the sign and
+           the result was the exact report it made: the zoom gesture whipped
+           the camera straight out to maxDistance — "le cube va vers
+           l'infini". So the sign stays the shipped one: deltaY>0 shrinks
+           the distance (zoom in), deltaY<0 grows it. */
         const notches=-e.deltaY*(e.deltaMode===1?16:1)
         this._scale*=Math.exp(notches*this.zoomSpeed)
+        /* The wheel becomes a google-maps zoom when the cursor is inside the
+           box: remember the NDC the update() that follows must keep pinned. A
+           wheel outside the box still zooms around the frame centre. */
+        if(this.zoomToCursor){
+            const rect=this.domElement.getBoundingClientRect()
+            if(rect.width>0&&rect.height>0){
+                this._zoomNDC={
+                    x:((e.clientX-rect.left)/rect.width)*2-1,
+                    y:1-((e.clientY-rect.top)/rect.height)*2
+                }
+            }
+        }
         this.update()
     }
     /* NO DAMPING, ON PURPOSE.
@@ -281,10 +312,65 @@ class OrbitPanControls{
         this._phi+=this._deltaPhi
         this._deltaTheta=0
         this._deltaPhi=0
+        this._distanceBefore=this._distance
         this._distance*=this._scale
         this._scale=1
         this._phi=Math.max(0.02,Math.min(Math.PI-0.02,this._phi))
         this._distance=Math.max(this.minDistance,Math.min(this.maxDistance,this._distance))
+        /* ZOOM TO CURSOR — the google-maps gesture. A wheel that only changed
+           the distance keeps the frame CENTRE pinned, so the point under the
+           mouse slides away on the first notch. The cursor is not a mesh:
+           it is unprojected onto the plane through the pivot perpendicular to
+           the view, and the pivot is panned by exactly the amount that keeps
+           that world point under the cursor. No raycast — which is not a
+           shortcut but a feature: the gesture behaves identically on a full
+           surface, on the empty sky around the cube, and at any depth.
+
+           WHY THE DELTA IS (d − d'), NOT d' NOR THE OFFSET: the pivot sits on
+           the view axis, so its right/up offsets from the camera are zero by
+           construction — an ortho formulation that paned by them did nothing.
+           And the world point under the cursor lies at depth d on the old
+           ray; after the zoom it must still project at its cursor NDC, which
+           pins the pivot exactly (1 − s) of the way toward it. Both lenses
+           collapse to the same invariant, verified numerically in the
+           one-shot scripts/zoomToCursor.sim.mjs. */
+        const cursor=this._zoomNDC
+        this._zoomNDC=null
+        if(cursor&&this.zoomToCursor){
+            const zoomFactor=this._distance/Math.max(this._distanceBefore,1e-12)
+            if(Math.abs(zoomFactor-1)>1e-9){
+                const cam=this.camera
+                /* The matrix still describes the view this zoom started from
+                   (position/quaternion are the previous frame's); refresh it
+                   rather than trust a stale THREE cache. */
+                cam.updateMatrixWorld()
+                const right=new THREE.Vector3().setFromMatrixColumn(cam.matrix,0)
+                const up=new THREE.Vector3().setFromMatrixColumn(cam.matrix,1)
+                const travel=this._distanceBefore-this._distance
+                if(cam.isOrthographicCamera){
+                    /* Ortho has no perspective divide: the world extent of a
+                       pixel scales with zoom, so the pivot shift is the world
+                       half-extent (at the OLD zoom, read off the frustum)
+                       times the cursor NDC times (1 − s). */
+                    const halfW=((cam.right-cam.left)/2)/Math.max(cam.zoom,1e-6)
+                    const halfH=((cam.top-cam.bottom)/2)/Math.max(cam.zoom,1e-6)
+                    const t=1-zoomFactor
+                    this._panOffset.addScaledVector(right,cursor.x*halfW*t)
+                    this._panOffset.addScaledVector(up,cursor.y*halfH*t)
+                }else{
+                    /* Perspective: the world point under the cursor sits at
+                       nx·tan(fov/2)·aspect·d along right and
+                       ny·tan(fov/2)·d along up; the pivot must move (d − d')
+                       of that amount, both verified numerically. */
+                    const tanHalf=Math.tan(THREE.MathUtils.degToRad(cam.fov/2))
+                    const aspect=(Number.isFinite(cam.aspect)&&cam.aspect>0)
+                        ?cam.aspect
+                        :((this.domElement.clientWidth/this.domElement.clientHeight)||1)
+                    this._panOffset.addScaledVector(right,cursor.x*tanHalf*aspect*travel)
+                    this._panOffset.addScaledVector(up,cursor.y*tanHalf*travel)
+                }
+            }
+        }
         this._spherical.set(this._distance,this._phi,this._theta)
         this.camera.position.setFromSpherical(this._spherical).add(this.target).add(this._panOffset)
         this.camera.lookAt(this.target.clone().add(this._panOffset))
@@ -320,7 +406,15 @@ class OrbitPanControls{
     frame(box,{resetAngles=false,angles=null}={}){
         this.target.set((box.xMin+box.xMax)/2,(box.yMin+box.yMax)/2,(box.zMin+box.zMax)/2)
         const size=Math.max(box.xMax-box.xMin,box.yMax-box.yMin,box.zMax-box.zMin,1e-6)
-        this.minDistance=size*0.15
+        /* The zoom-IN floor. It must be RELATIVE to the box (the old absolute
+           0.6 was three times a unit cube's half-width), but not too tall:
+           the cascade pavé is framed by its long z extent, so a floor of
+           size*0.15 stopped the wheel at ~2.9 world units from the centre —
+           which reads as \"the points never get closer\". size*0.03 (≈53× from
+           the default framing, still 33× above the near-plane guard) lets the
+           camera dive into a tranche while the depth range still scales with
+           the distance. */
+        this.minDistance=size*0.03
         this.maxDistance=size*40
         this._distance=size*1.6
         this._panOffset.set(0,0,0)
@@ -482,6 +576,18 @@ export class Plot3DWebGL{
            glowing outline, in the same data coordinates. */
         this.highlightPlanes=[]
         this.bounds=null
+        /* THE WORLD IS A BOX, NOT A CUBE — per-axis half-extents. Left at
+           {1,1,1} this is exactly the historical cube [-1,1]^3, so every
+           existing plot (calibration, Hough, scatter) is untouched. The
+           cascade cube stretches one axis (z = group number) proportionally
+           to its integer span, so each slice gets the same visible thickness
+           as each repeat-index column — see `cascadeBoxExtent()` in
+           cascadeTraces.js. `worldBox()` derives the framed box from these
+           extents, so the camera and the overlay agree on the same pavé. */
+        this.boxExtent={x:1,y:1,z:1}
+        /* The box-key is compared at drawGraph: a stretch change re-frames
+           the same angles instead of keeping a zoom that no longer frames. */
+        this._lastBoxKey=null
         this._orthographic=false
         this.defaultAngles=defaultAngles
         this._traces=[]           // what is currently on the GPU
@@ -583,6 +689,7 @@ export class Plot3DWebGL{
                 //know how far away the camera is
                 onDistance:distance=>this.glLayer?.setDepthRange(distance)
             })
+            this.controls.zoomToCursor=this.renderOptions.zoomToCursor??true
         }
         /* TWO GESTURES, because one gesture was asked to do two unrelated things.
            Double-click REFRAMES: back to the angles the plot was given, so the
@@ -597,7 +704,7 @@ export class Plot3DWebGL{
                 this._orthographic=!this._orthographic
                 this.setCameraType(this._orthographic)
             }else{
-                this.controls.frame(Plot3DWebGL.WORLD_BOX,
+                this.controls.frame(this.worldBox(),
                     {resetAngles:true,angles:this.defaultAngles??undefined})
             }
             this.requestFrame()
@@ -635,10 +742,11 @@ export class Plot3DWebGL{
             },
             onDistance:distance=>layer?.setDepthRange(distance)
         })
+        this.controls.zoomToCursor=this.renderOptions.zoomToCursor??true
         /* resetAngles with the angles we just read: a perspective/orthographic
            toggle is a change of lens, not of viewpoint. Without them the view
            would snap back to pi/4, pi/3 on every toggle. */
-        this.controls.frame(Plot3DWebGL.WORLD_BOX,{resetAngles:true,angles:kept})
+        this.controls.frame(this.worldBox(),{resetAngles:true,angles:kept})
     }
 
     /* --- data -------------------------------------------------------- */
@@ -707,7 +815,7 @@ export class Plot3DWebGL{
         const bounds={xMin,xMax,yMin,yMax,zMin,zMax}
         /* DATA -> WORLD, ONE MAPPER PER AXIS.
 
-           The camera frames a CUBE, not the raw extents, and each axis is
+           The camera frames a BOX, not the raw extents, and each axis is
            mapped onto its own side of it. This is not a cosmetic choice: the
            axes of a real surface have nothing in common — CalibrationNode's
            error surface runs over m/z in the hundreds and INTENSITY in the
@@ -718,30 +826,41 @@ export class Plot3DWebGL{
 
            Which is exactly what was reported: one surviving axis label, no
            surface. The per-axis guard below only hid the symptom; this is the
-           cause. Each axis is therefore stretched to [-1,1] and the TICKS keep
+           cause. Each axis is therefore stretched onto [-extent, +extent] per
+           axis — the cube [-1,1]^3 when boxExtent is left alone, a pavé when
+           a caller stretches it (the cascade cube gives every group slice the
+           same thickness as every repeat-index column) — and the TICKS keep
            reporting the real values, so nothing is lost but the distortion. */
-        const linear=(lo,hi)=>{
+        const e=this.boxExtent??{x:1,y:1,z:1}
+        const linear=(lo,hi,extent)=>{
             const span=(hi-lo)||1
-            return value=>((value-lo)/span)*2-1
+            return value=>((value-lo)/span)*(2*extent)-extent
         }
         this._axisWorld={
-            x:linear(bounds.xMin,bounds.xMax),
-            y:linear(bounds.yMin,bounds.yMax),
-            z:linear(bounds.zMin,bounds.zMax)
+            x:linear(bounds.xMin,bounds.xMax,e.x),
+            y:linear(bounds.yMin,bounds.yMax,e.y),
+            z:linear(bounds.zMin,bounds.zMax,e.z)
         }
         return bounds
     }
-    /* The cube every 3D plot is drawn in. Fixed, because it is a FRAME of
-       reference, not a range: the data lives in units, the world does not. */
+    /* The box every 3D plot is framed and drawn in. A rectangular BOX of
+       per-axis extents — the cube [-1,1]^3 when `boxExtent` is unset, which
+       is every plot except the ones that ask for a stretch. The camera frames
+       THIS box, always — never the data extents. Framing on the data worked
+       while the world WAS the data, and broke the moment each axis got mapped
+       onto its own side: a calibration surface spans 1e7 in intensity, so
+       frame() placed the camera 1.6e7 units from an object two units across,
+       which is nothing at all on screen. The bounds are for the TICKS now,
+       not for the camera. */
+    worldBox(){
+        const e=this.boxExtent??{x:1,y:1,z:1}
+        return {xMin:-e.x,xMax:e.x,yMin:-e.y,yMax:e.y,zMin:-e.z,zMax:e.z}
+    }
+    /* The default well each axis is drawn in when nobody stretched the box.
+       Kept for the drawBox/drawTicks fallbacks and for the tests; the
+       per-instance `boxExtent` is what the scene actually uses. */
     static WORLD_MIN=-1
     static WORLD_MAX=1
-    /* WHAT THE CAMERA FRAMES. The CUBE, always — never the data extents.
-       Framing on the data worked while the world WAS the data, and broke the
-       moment each axis got mapped onto its own side: a calibration surface
-       spans 1e7 in intensity, so frame() placed the camera 1.6e7 units from an
-       object two units across, which is nothing at all on screen. The bounds
-       are for the TICKS now, not for the camera. */
-    static WORLD_BOX={xMin:-1,xMax:1,yMin:-1,yMax:1,zMin:-1,zMax:1}
 
     /* --- GPU upload -------------------------------------------------- */
     /* Cheap O(#traces) fingerprint. The buffers are only rebuilt when the
@@ -749,7 +868,12 @@ export class Plot3DWebGL{
        so dragging never re-uploads a 200k-vertex surface. */
     traceSignature(bounds){
         const parts=[this._dataRevision,this.traces.length,
-            bounds?.xMin,bounds?.xMax,bounds?.yMin,bounds?.yMax,bounds?.zMin,bounds?.zMax]
+            bounds?.xMin,bounds?.xMax,bounds?.yMin,bounds?.yMax,bounds?.zMin,bounds?.zMax,
+            /* The world extents too: the buffers hold WORLD coordinates baked
+               through axisWorld(), so a stretch of the box moves every vertex —
+               a surface that kept the old buffers would change colour and not
+               shape. */
+            this.boxExtent?`${this.boxExtent.x}:${this.boxExtent.y}:${this.boxExtent.z}`:"1:1:1"]
         for(const trace of this.visibleTraces){
             const options=trace.options??{}
             const wave=trace.wave
@@ -1129,10 +1253,19 @@ export class Plot3DWebGL{
         if(!this.glLayer) return
         this.bounds=this.computeBounds()
         const firstDraw=!this._traces.length
+        const boxKey=this.boxExtent?`${this.boxExtent.x}:${this.boxExtent.y}:${this.boxExtent.z}`:"1:1:1"
         this.syncScene(this.bounds)
-        if(firstDraw&&this.bounds&&this.controls){
-            this.controls.frame(Plot3DWebGL.WORLD_BOX,{resetAngles:true,angles:this.defaultAngles})
+        if(this.controls&&this.bounds){
+            if(firstDraw){
+                this.controls.frame(this.worldBox(),{resetAngles:true,angles:this.defaultAngles})
+            }else if(boxKey!==this._lastBoxKey){
+                /* The box was stretched (a cascade level with a different number
+                   of groups or repeat indices): re-fit the SAME angles on the
+                   new box instead of keeping a zoom that no longer frames it. */
+                this.controls.frame(this.worldBox(),{resetAngles:false})
+            }
         }
+        this._lastBoxKey=boxKey
         this.syncViewport()
         this.drawOverlay()
         this.requestFrame()
@@ -1327,19 +1460,20 @@ export class Plot3DWebGL{
             svg.appendChild(group)
         }
     }
-    /* The twelve edges of the CUBE, at the world corners. Not the data
-       corners: those would be 100 x 1e7 x 1 for a real error surface, and a
-       box that thin has no depth cues left to give. */
+    /* The twelve edges of the BOX, at the world corners given by `worldBox()`.
+       Not the data corners: those would be 100 x 1e7 x 1 for a real error
+       surface, and a box that thin has no depth cues left to give. The cube
+       [-1,1]^3 is the default well; a stretched box (cascade) simply spaces
+       its slices the way the caller asked. */
     drawBox(svg,bounds,width,height){
         const ns="http://www.w3.org/2000/svg"
         const group=document.createElementNS(ns,"g")
         group.setAttribute("class","gl3d-box")
-        const lo=Plot3DWebGL.WORLD_MIN
-        const hi=Plot3DWebGL.WORLD_MAX
+        const box=this.worldBox()
         const corners=[]
-        for(const x of [lo,hi]){
-            for(const y of [lo,hi]){
-                for(const z of [lo,hi]){
+        for(const x of [box.xMin,box.xMax]){
+            for(const y of [box.yMin,box.yMax]){
+                for(const z of [box.zMin,box.zMax]){
                     corners.push({x,y,z})
                 }
             }
@@ -1355,7 +1489,7 @@ export class Plot3DWebGL{
             const line=document.createElementNS(ns,"line")
             //the two edges that make the floor are dimmer, so the box reads as
             //a volume and not as a cage
-            const isFloor=corners[i].z===Plot3DWebGL.WORLD_MIN&&corners[j].z===Plot3DWebGL.WORLD_MIN
+            const isFloor=corners[i].z===box.zMin&&corners[j].z===box.zMin
             line.setAttribute("x1",a.x)
             line.setAttribute("y1",a.y)
             line.setAttribute("x2",b.x)
@@ -1385,8 +1519,7 @@ export class Plot3DWebGL{
         const ns="http://www.w3.org/2000/svg"
         const group=document.createElementNS(ns,"g")
         group.setAttribute("class","gl3d-rules")
-        const lo=Plot3DWebGL.WORLD_MIN
-        const hi=Plot3DWebGL.WORLD_MAX
+        const box=this.worldBox()
         const world=this.axisWorld()
         const isOrtho=this.cameraType===true
         /* Pour orthographique : empiler les étiquettes sur le bord HAUT du mur par bin x.
@@ -1400,7 +1533,16 @@ export class Plot3DWebGL{
             const at=(u,v)=>axis==="x"?{x:w,y:u,z:v}
                 :axis==="y"?{x:u,y:w,z:v}
                 :{x:u,y:v,z:w}
-            const corners=[at(lo,lo),at(hi,lo),at(hi,hi),at(lo,hi)]
+            /* Le mur est un plan à {axis = w} : ses quatre coins suivent le
+               PAVÉ (les extents de la boîte sur les deux axes libres), pas un
+               cube global. */
+            const [firstKey,secondKey]=axis==="x"?["y","z"]:axis==="y"?["x","z"]:["x","y"]
+            const corners=[
+                at(box[`${firstKey}Min`],box[`${secondKey}Min`]),
+                at(box[`${firstKey}Max`],box[`${secondKey}Min`]),
+                at(box[`${firstKey}Max`],box[`${secondKey}Max`]),
+                at(box[`${firstKey}Min`],box[`${secondKey}Max`])
+            ]
                 .map(c=>this.project(c.x,c.y,c.z))
             if(corners.some(p=>p.behind)) continue
             const color=rule.color??"#FF8C00"
@@ -1585,6 +1727,7 @@ export class Plot3DWebGL{
         const group=document.createElementNS(ns,"g")
         group.setAttribute("class","gl3d-ticks")
         const count=Math.max(2,Math.trunc(this.renderOptions.ticks??6))
+        const box=this.worldBox()
         const world=this.axisWorld()
         const axes=[
             {key:"x",label:this.axisLabels.x??"x",range:[bounds.xMin,bounds.xMax],free:["y","z"]},
@@ -1592,10 +1735,10 @@ export class Plot3DWebGL{
             {key:"z",label:this.axisLabels.z??"z",range:[bounds.zMin,bounds.zMax],free:["x","y"]}
         ]
         const pick=(axis,at)=>{
-            //the origin corner for this axis: min on the other two axes
+            //the origin corner for this axis: the box's own min/max on the other two
             const corner={x:0,y:0,z:0}
             for(const key of axis.free){
-                corner[key]=at===0?Plot3DWebGL.WORLD_MIN:Plot3DWebGL.WORLD_MAX
+                corner[key]=at===0?box[`${key}Min`]:box[`${key}Max`]
             }
             return corner
         }
@@ -1615,7 +1758,7 @@ export class Plot3DWebGL{
             for(const at of [0,1]){
                 const from=pick(axis,at)
                 const to={...from}
-                to[axis.key]=Plot3DWebGL.WORLD_MAX
+                to[axis.key]=box[`${axis.key}Max`]
                 const a=this.project(from.x,from.y,from.z)
                 const b=this.project(to.x,to.y,to.z)
                 if(a.behind||b.behind) continue

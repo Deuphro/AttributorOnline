@@ -19,6 +19,39 @@ function cascadeGroupColor(group,z){
     return `hsl(${Math.round(hue*360)},72%,58%)`
 }
 
+/* ------------------------------------------------------------------------
+   L'ÉTENDUE DU PAVÉ pour le rang 1. Le cube par défaut écrase les tranches :
+   z (numéro de groupe) va de 1 à Ng tandis que x (repeat index) n'a que
+   quelques colonnes. Chaque axe mappé sur [-1,1], UN pas de groupe vaut
+   2/(Ng-1) monde quand UN pas de repeat index vaut 2/(nRep-1) — avec 20
+   tranches et 4 colonnes, les tranches sont 6× plus fines que les colonnes,
+   et le moulage du fit n'est pas jugeable.
+
+   On garde donc x a pleine taille du cube (l'espacement actuel des colonnes
+   est celui que l'oeil connait déjà) et on étire z proportionnellement au
+   nombre de pas de tranches : chaque tranche a la même épaisseur visuelle
+   que chaque colonne. y (intensité) garde toute la hauteur. Le ratio est
+   écrit ici parce qu'il duplique exactement les coordonnées que
+   buildCascadeTraces va écrire dans les traces (repeat indices ou chute sur
+   la position dans le groupe) — pas une seconde copie de l'arithmétique.
+   ------------------------------------------------------------------------ */
+export function cascadeBoxExtent(level){
+    let xMin=Infinity,xMax=-Infinity
+    for(const group of level?.groups??[]){
+        const xs=groupRepeatIndices(level,group)
+        const formulas=group.formulas??[]
+        for(let i=0;i<formulas.length;i++){
+            const k=xs?xs[i]:i
+            if(k<xMin) xMin=k
+            if(k>xMax) xMax=k
+        }
+    }
+    if(!Number.isFinite(xMin)) return {x:1,y:1,z:1}
+    const xSpan=Math.max(xMax-xMin,1)
+    const zSpan=Math.max((level.groups.length-1)||0,1)
+    return {x:1,y:1,z:zSpan/xSpan}
+}
+
 /* ----------------------------------------------------------------
    buildCascadeTraces(level, {rank, fitForGroup})
 

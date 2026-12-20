@@ -14,7 +14,7 @@
 import {Wave,Segment3DTrace,SurfaceTrace} from "../formats.js"
 import {rankGroupOrder,groupIndex,groupRepeatIndices} from "./cascade.js"
 import {rankTableRows,sortRankRows,QUALITY_METRICS} from "./rankTable.js"
-import {buildCascadeTraces,buildRankStackTraces} from "./cascadeTraces.js"
+import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent} from "./cascadeTraces.js"
 
 let passed=0
 const failures=[]
@@ -149,6 +149,33 @@ test("buildRankStackTraces produit un tapis par groupe pour les rangs supérieur
     const second=surfaces[1]
     ok(second.options.zOffset===0.6,"each carpet rides an offset tranche")
     close(second.options.heightRange[0],0,1e-12,"the global min stays zero")
+})
+test("cascadeBoxExtent garde x/y au cube et étire z selon le nombre de tranches",()=>{
+    /* Le niveau de TEST : 3 groupes (zSpan=2) et des repeat indices 1..3
+       (xSpan=2) → un pas de tranche doit valoir un pas de colonne, donc un
+       pavé cubique : {x:1,y:1,z:1}. */
+    const cube=cascadeBoxExtent(level)
+    close(cube.x,1,1e-12,"x keeps the full cube width")
+    close(cube.y,1,1e-12,"y (intensity) keeps the full cube height")
+    close(cube.z,1,1e-12,`z spans 2 steps over x's 2 steps → ratio 1, got ${cube.z}`)
+    /* Le niveau ÉTIRÉ : 5 tranches contre deux repeat indices. zSpan=4,
+       xSpan=1 → chaque tranche doit prendre 4× la place d'une colonne, et
+       c'est L'AXE LE PLUS LONG qui tient le cube (z=1, x=1/4). */
+    const stretchedLevel={
+        rank:1,
+        vectors:[[0,1,0]],
+        groups:[
+            {key:"g1",representative:[0,0,0],formulas:[
+                formula("A",10,[0,1,0],3),formula("B",20,[0,2,0],2)]},
+            {key:"g2",representative:[0,0,0],formulas:[formula("C",1,[0,1,0],1)]},
+            {key:"g3",representative:[0,0,0],formulas:[formula("D",1,[0,1,0],1)]},
+            {key:"g4",representative:[0,0,0],formulas:[formula("E",1,[0,1,0],1)]},
+            {key:"g5",representative:[0,0,0],formulas:[formula("F",1,[0,1,0],1)]}
+        ]
+    }
+    const stretched=cascadeBoxExtent(stretchedLevel)
+    close(stretched.z,4,1e-12,`5 tranches vs 2 colonnes → e.z=4, got ${stretched.z}`)
+    close(stretched.x,1,1e-12,"the repeat-index spacing stays at full cube width")
 })
 
 console.log("")
