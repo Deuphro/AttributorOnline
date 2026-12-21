@@ -761,6 +761,13 @@ class SurfaceTrace extends Trace{
                surfaces of the stoichiometric rank cubes: each group's carpet
                rides its own tranche instead of all overlapping at z≈0. */
             zOffset:0,
+            /* directZ replaces the height reading: the THIRD column is a raw
+               z DATA coordinate, drawn through world.z() like the other two
+               axes (no place(), no zOffset). The mesh becomes a VERTICAL sheet
+               — the cascade fit curtain rides its group's tranche and drops to
+               the floor at y=0. A flat `color` (from options.color) replaces
+               the height ramp. */
+            directZ:false,
             ...options
         }
     }

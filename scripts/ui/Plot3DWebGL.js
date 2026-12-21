@@ -801,8 +801,11 @@ export class Plot3DWebGL{
                the SHARED mapping, not a second copy of the arithmetic. The box
                is what the overlay's tick labels are read off, so a second copy
                is a second answer: the mesh would sit somewhere its own axis said
-               it was not. A scatter's z is a coordinate and stays where it is. */
-            if(trace instanceof SurfaceTrace){
+               it was not. A scatter's z is a coordinate and stays where it is.
+               directZ surfaces (the vertical fit curtains) are the same as a
+               scatter: their third column is already a z coordinate, so the
+               height placement would flatten them onto the floor. */
+            if(trace instanceof SurfaceTrace&&!trace.options?.directZ){
                 const map=surfaceHeightMap(wave,trace.options??{})
                 const offset=trace.options?.zOffset??0
                 traceZMin=map.place(traceZMin)+offset
@@ -889,6 +892,9 @@ export class Plot3DWebGL{
                 options.scale??"",
                 options.heightRange?JSON.stringify(options.heightRange):"",
                 options.zOffset??0,
+                //directZ changes how the buffer is written (raw z vs height),
+                //so it belongs in the fingerprint, not just in the styling
+                options.directZ?"directZ":"",
                 options.size??"",
                 options.stride??1,
                 wave?(wave.revision??0):0,
@@ -952,6 +958,12 @@ export class Plot3DWebGL{
         const {normalise,place}=this.heightMapping(trace,bounds)
         const name=trace.options?.colormap
         const ramp=COLORMAPS[name]??COLORMAPS.viridis
+        /* directZ: the third column is a RAW z coordinate (the tranche), drawn
+           through world.z() exactly like the scatter; the mesh is a vertical
+           sheet, not a height carpet. A flat trace colour replaces the ramp,
+           because there is no height to read a colour from. */
+        const directZ=!!trace.options?.directZ
+        const flatColour=directZ?new THREE.Color(trace.options?.color??"#ffffff"):null
         /* AN ALPHA CHANNEL IN THE RAMP. A ramp returns [r,g,b] or [r,g,b,a],
            and the itemSize of the colour buffer has to follow it — a 4-item
            attribute is how three.js reads a per-vertex alpha, and writing one
@@ -961,7 +973,7 @@ export class Plot3DWebGL{
            It is asked of ONE vertex rather than of the whole grid: the ramp is
            read at the endpoints once, and a map that is opaque at both ends
            plainly has no alpha in it. */
-        const hasAlpha=ramp(0).length===4||ramp(1).length===4
+        const hasAlpha=directZ?false:(ramp(0).length===4||ramp(1).length===4)
         const stride=hasAlpha?4:3
         const world=this.axisWorld()
         const positions=new Float32Array(nx*ny*3)
@@ -973,16 +985,27 @@ export class Plot3DWebGL{
                 const z=wave.core[wave.index(ix,iy,2)]
                 positions[node]=world.x(wave.core[wave.index(ix,iy,0)])
                 positions[node+1]=world.y(wave.core[wave.index(ix,iy,1)])
-                positions[node+2]=world.z((Number.isFinite(z)?place(z):0)+(trace.options?.zOffset??0))
-                const c=ramp(normalise(z))
-                colors[colour]=c[0]
-                colors[colour+1]=c[1]
-                colors[colour+2]=c[2]
-                /* An opaque fallback, not a zero: a ramp that returned three
-                   components on a four-component buffer would leave this at 0
-                   and the surface would vanish, which is the same class of
-                   silent failure as the itemSize itself. */
-                if(stride===4) colors[colour+3]=c.length===4?c[3]:1
+                positions[node+2]=directZ
+                    ?world.z(z)
+                    :world.z((Number.isFinite(z)?place(z):0)+(trace.options?.zOffset??0))
+                if(directZ){
+                    /* flat colour: the whole curtain shares its group's colour,
+                       no height ramp to read it from */
+                    colors[colour]=flatColour.r
+                    colors[colour+1]=flatColour.g
+                    colors[colour+2]=flatColour.b
+                    if(stride===4) colors[colour+3]=1
+                }else{
+                    const c=ramp(normalise(z))
+                    colors[colour]=c[0]
+                    colors[colour+1]=c[1]
+                    colors[colour+2]=c[2]
+                    /* An opaque fallback, not a zero: a ramp that returned three
+                       components on a four-component buffer would leave this at 0
+                       and the surface would vanish, which is the same class of
+                       silent failure as the itemSize itself. */
+                    if(stride===4) colors[colour+3]=c.length===4?c[3]:1
+                }
             }
         }
         //two triangles per cell, wound so the normal points up: with

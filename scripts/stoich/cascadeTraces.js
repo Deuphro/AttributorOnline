@@ -8,6 +8,7 @@
    ===================================================================== */
 import {Wave,Segment3DTrace,SurfaceTrace} from "../formats.js"
 import {rankGroupOrder,groupRepeatIndices} from "./cascade.js"
+import {evaluateDistribution} from "../distributionFitKernel.js"
 
 /* Couleur stable d'un groupe pour le cascade - un degrade dore par numero
    de tranche, du meme esprit que le groupColor existant du noeud, pour que
@@ -65,6 +66,58 @@ export function cascadeBoxExtent(level){
    hauteur: on y met directement la tranche.
    ---------------------------------------------------------------- */
 
+/* --------------------------------------------------------------------
+   LE RIDEAU DU FIT. Le modele vit sur les repeat indices observes (quelques
+   points). Pour une vue lisible, on re-trace sa COURBE 10 fois plus dense le
+   long de x (FIT_DENSITY), puis on en fait une NAPPE VERTICALE qui descend
+   de la courbe jusqu'au sol (intensite 0) - la traduction de « une surface
+   qui va jusqu'au sol » au lieu d'un fil couleur dur.
+
+   sampleFit re-echantillonne le MODELE quand ses parametres sont connus
+   (le fit retourne aussi parameterVector: Float64Array [amplitude, shape,
+   location] et options {m0, massUnit, xIsIndex, ...}), sinon le repli est
+   une interpolation lineaire des yPred - la forme est moins juste mais les
+   points du modele restent relies, et c'est le sentier que le test node
+   peut exercer sans worker.
+   -------------------------------------------------------------------- */
+const FIT_DENSITY=10
+
+function interpFit(fit,x){
+    const xs=fit.x
+    if(x<=xs[0]) return Number(fit.yPred[0])||0
+    if(x>=xs[xs.length-1]) return Number(fit.yPred[xs.length-1])||0
+    for(let i=0;i<xs.length-1;i++){
+        const xa=xs[i],xb=xs[i+1]
+        if(x>=xa&&x<=xb){
+            const t=(x-xa)/Math.max(xb-xa,1e-12)
+            return Number(fit.yPred[i])*(1-t)+Number(fit.yPred[i+1])*t
+        }
+    }
+    return Number(fit.yPred[xs.length-1])||0
+}
+
+function sampleFit(fit,density=FIT_DENSITY){
+    if(!fit?.x?.length||fit.x.length<2) return null
+    const x0=Number(fit.x[0]),x1=Number(fit.x[fit.x.length-1])
+    if(!(x1>x0)) return null
+    const count=(fit.x.length-1)*density+1
+    const x=new Float64Array(count)
+    const y=new Float64Array(count)
+    /* Argument d'ordre du kernel: [amplitude, shape, location], le meme ordre
+       qui a construit fit.parameters via settings.parameterNames. */
+    const params=fit.parameterVector??(fit.parameters?Array.from(Object.values(fit.parameters)):null)
+    const hasModel=fit.model&&params&&fit.options
+    for(let i=0;i<count;i++){
+        const t=i/(count-1)
+        const xi=x0+(x1-x0)*t
+        x[i]=xi
+        y[i]=hasModel
+            ?evaluateDistribution(fit.model,xi,params,fit.options)
+            :interpFit(fit,xi)
+    }
+    return {x,y}
+}
+
 export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null}={}){
     if(!level?.groups) return []
     const traces=[]
@@ -105,28 +158,39 @@ export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null}={}){
                 options:{color:cascadeGroupColor(group,z),opacity:0.95,pointColors:group.pointColors??null,ramp:true}
             }))
         }
-        // polyligne du fit, le long de la meme tranche: Segment3DTrace lit des
-        // couples DISJOINTS (sommets 0-1, 2-3, ...). Une polyligne de nx points
-        // = nx-1 segments consecutifs, donc chaque point interieur est ecrit
-        // deux fois: p0,p1,p1,p2,p2,p3,... -> 2*(nx-1) sommets au total.
+        // RIDEAU du fit: la courbe du modele, densifiee 10x le long des repeat
+        // indices, puis extendede jusqu'au sol (intensite 0). SurfaceTrace lit
+        // une grille [nx, ny]: ny=2, ligne 0 = la courbe, ligne 1 = le sol, et
+        // la 3e colonne porte la TRANCHES en coordonnee brute (directZ) - la
+        // nappe est donc verticale dans le cube, pas un tapis horizontal.
         const fit=fitForGroup?.(group)
-        if(fit?.yPred?.length&&fit.x?.length>1){
-            const nx=fit.x.length
-            const wave=new Wave((nx-1)*2,1,3)
+        const dense=sampleFit(fit)
+        if(dense){
+            const nx=dense.x.length
+            const wave=new Wave(nx,2,3)
             wave.labels=["repeat index","intensity",`group ${z}`]
-            for(let i=0;i<nx-1;i++){
-                wave.core[wave.index(i*2,0,0)]=fit.x[i]
-                wave.core[wave.index(i*2,0,1)]=fit.yPred[i]
-                wave.core[wave.index(i*2,0,2)]=z
-                wave.core[wave.index(i*2+1,0,0)]=fit.x[i+1]
-                wave.core[wave.index(i*2+1,0,1)]=fit.yPred[i+1]
-                wave.core[wave.index(i*2+1,0,2)]=z
+            for(let i=0;i<nx;i++){
+                wave.core[wave.index(i,0,0)]=dense.x[i]
+                wave.core[wave.index(i,0,1)]=dense.y[i]
+                wave.core[wave.index(i,0,2)]=z
+                wave.core[wave.index(i,1,0)]=dense.x[i]
+                wave.core[wave.index(i,1,1)]=0
+                wave.core[wave.index(i,1,2)]=z
             }
-            traces.push(new Segment3DTrace({
+            traces.push(new SurfaceTrace({
                 id:`cascade/rank${rank}/g${z}/fit`,
                 title:`rank ${rank} - group ${z} fit`,
                 wave,
-                options:{color:cascadeGroupColor(group,z),opacity:0.9}
+                options:{
+                    /* directZ: la 3e colonne est la tranche (coordonnee brute),
+                       pas une hauteur - buildSurface ecrit world.z(z) sans la
+                       mapper, et peint la nappe d'une couleur UNIE (celle du
+                       groupe) a la place du ramp de hauteur. L'opacite reduite
+                       fait qu'elle se lit comme un fond, pas comme un fil. */
+                    directZ:true,
+                    color:cascadeGroupColor(group,z),
+                    opacity:0.45
+                }
             }))
         }
     }

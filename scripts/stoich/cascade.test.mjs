@@ -81,6 +81,14 @@ test("rankTableRows expose les quatre colonnes de groupe",()=>{
     const first=rows.find(row=>row.groupNumber===1)
     ok(first.formulaCount===3,"group 1 has 3 formulas")
     ok(first.intensity===140,"10+40+90")
+    ok(first.targetCount===6,"3+2+1 targets")
+    ok(first.model===null&&first.parameters===null&&first.quality===null,
+        "no fit yet -> no fit columns")
+})
+
+
+
+
 
 console.log("cascadeTraces.js — les traces 3D")
 test("buildCascadeTraces crée UNE trace de tiges par groupe rang 1, bien étagée",()=>{
@@ -111,33 +119,44 @@ test("les tiges portent le gradient alpha sans échelle globale (normalisation l
             `stem ${stem.id} must carry a local ramp flag, got ${JSON.stringify(stem.options.ramp)}`)
     }
 })
-test("buildCascadeTraces trace la polyligne du fit au-dessus de chaque tranche",()=>{
+test("buildCascadeTraces trace le rideau du fit, densifié 10×, jusqu'au sol",()=>{
     const fitForGroup=group=>group.formulas.length>1?{
         model:"wesslau",
         x:[1,2,3],y:[10,40,90],yPred:[20,50,80]
     }:null
     const traces=buildCascadeTraces(level,{rank:1,fitForGroup})
-    const segments=traces.filter(trace=>trace instanceof Segment3DTrace&&trace.id.endsWith("/fit"))
-    ok(segments.length===2,`expected polylines for the two multi-formula groups, got ${segments.length}`)
-    const seg=segments[0]
-    ok(seg.id==="cascade/rank1/g1/fit","first polyline belongs to tranche 1")
-    /* 3 points → 2 segments consécutifs: 4 sommets dans le buffer, chaque
-       paire reliant point i → point i+1 (Segment3DTrace lit des couples
-       disjoints, donc un point intérieur apparaît deux fois) */
-    ok(seg.wave.dims[0]===4,`prediction polyline has ${seg.wave.dims[0]} vertices`)
-    const firstZ=seg.wave.core[seg.wave.index(0,0,2)]
-    ok(firstZ===1,"the polyline rides its own tranche")
-    const u=seg.wave.index(0,0,0)
-    const v=seg.wave.index(1,0,0)
-    ok(seg.wave.core[u]===1&&seg.wave.core[v]===2,
-        `first pair links point 0 to point 1, got ${seg.wave.core[u]}->${seg.wave.core[v]}`)
-    const w=seg.wave.index(2,0,0)
-    const t=seg.wave.index(3,0,0)
-    ok(seg.wave.core[w]===2&&seg.wave.core[t]===3,
-        `second pair links point 1 to point 2, got ${seg.wave.core[w]}->${seg.wave.core[t]}`)
-    const y0=seg.wave.core[seg.wave.index(0,0,1)]
-    const y1=seg.wave.core[seg.wave.index(1,0,1)]
-    ok(y0===20&&y1===50,`predicted intensities pair correctly, got ${y0}->${y1}`)
+    const curtains=traces.filter(trace=>trace instanceof SurfaceTrace&&trace.id.endsWith("/fit"))
+    ok(curtains.length===2,`expected curtains for the two multi-formula groups, got ${curtains.length}`)
+    const [g1,g2]=curtains
+    ok(g1.id==="cascade/rank1/g1/fit","first curtain belongs to tranche 1")
+    ok(g2.id==="cascade/rank1/g2/fit","second curtain belongs to tranche 2")
+    ok(g1.options.directZ===true,"the curtain must be a raw-z vertical sheet, not a height carpet")
+    ok(g1.options.color==="#ff0000",`the curtain keeps its group colour, got ${g1.options.color}`)
+    ok(g1.options.opacity===0.45,`soft curtain opacity, got ${g1.options.opacity}`)
+    /* 3 observed points × density 10 → 21 samples along x, and EVERY sample
+       has a floor vertex: the wave is [21, 2, 3], row 0 = the curve, row 1 =
+       the floor at intensity 0. */
+    const [nx,ny]=g1.wave.dims
+    ok(nx===21&&ny===2,`expected [21,2], got [${nx},${ny}]`)
+
+    /* the curve column: x runs dense 1→3, intensity follows the predicted
+       values (interpolated from yPred since the fake fit has no model params) */
+    const step=g1.wave.core[g1.wave.index(1,0,0)]-g1.wave.core[g1.wave.index(0,0,0)]
+    close(step,2/20,1e-12,`dense x step is the observed span / (density×segments), got ${step}`)
+    close(g1.wave.core[g1.wave.index(0,0,1)],20,1e-9,"first prediction at x=1")
+    close(g1.wave.core[g1.wave.index(20,0,1)],80,1e-9,"last prediction at x=3")
+    close(g1.wave.core[g1.wave.index(10,0,1)],50,1e-9,"midpoint prediction at x=2")
+    /* the floor column: same x, intensity 0 — the curtain drops to the ground */
+    close(g1.wave.core[g1.wave.index(0,1,1)],0,1e-12,"floor starts at intensity 0")
+    close(g1.wave.core[g1.wave.index(20,1,1)],0,1e-12,"floor ends at intensity 0")
+    ok(g1.wave.core[g1.wave.index(0,1,0)]===g1.wave.core[g1.wave.index(0,0,0)],
+        "floor shares the curve's x column")
+    /* every vertex (curve AND floor) rides its own tranche in the raw z column */
+    for(let i=0;i<nx;i++){
+        close(g1.wave.core[g1.wave.index(i,0,2)],1,1e-12,`curve row rides tranche 1 at x step ${i}`)
+        close(g1.wave.core[g1.wave.index(i,1,2)],1,1e-12,`floor row rides tranche 1 at x step ${i}`)
+    }
+    ok(g2.wave.core[g2.wave.index(0,0,2)]===2,"tranche 2 rides z=2")
 })
 test("buildRankStackTraces produit un tapis par groupe pour les rangs supérieurs",()=>{
     const traces=buildRankStackTraces(level,{rank:2})
@@ -178,17 +197,17 @@ test("cascadeBoxExtent garde x/y au cube et étire z selon le nombre de tranches
     close(stretched.x,1,1e-12,"the repeat-index spacing stays at full cube width")
 })
 
-console.log("")
-if(failures.length){
-    console.log(`${passed} passed, ${failures.length} failed`)
-    process.exit(1)
-}
-console.log(`${passed} passed, 0 failed`)
 
-    ok(first.targetCount===6,"3+2+1 targets")
-    ok(first.model===null&&first.parameters===null&&first.quality===null,
-        "no fit yet → no fit columns")
-})
+
+
+
+
+
+
+
+
+
+
 test("rankTableRows ajoute modèle, paramètres et métrique après un fit",()=>{
     const fit={
         model:"flory_schulz",error:null,
@@ -216,3 +235,9 @@ test("sortRankRows trie croissant puis décroissant sur une colonne numérique",
     ok(desc.map(r=>r.formulaCount).join(",")==="3,2,1",`desc: ${desc.map(r=>r.formulaCount)}`)
     ok(desc[0].groupNumber===1&&asc[2].groupNumber===1,"the identity of the rows survives")
 })
+console.log("")
+if(failures.length){
+    console.log(`${passed} passed, ${failures.length} failed`)
+    process.exit(1)
+}
+console.log(`${passed} passed, 0 failed`)
