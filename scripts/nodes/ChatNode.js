@@ -31,6 +31,13 @@ export class ChatNode extends Node{
            proposal id. Each entry holds the action and args the bridge will
            run once the user clicks "Exécuter". */
         this.agentProposals=new Map()
+        /* BYOK ("bring your own key"): the user's own endpoint+model+key. The
+           KEY is deliberately NOT part of `parameters` — parameters land in
+           the session file — it lives in localStorage under its own key and is
+           never displayed again (spec D5). Only the switch and the harmless
+           endpoint/model are serialised. */
+        this.parameters.byok={enabled:false,baseUrl:"",model:""}
+        this._byokRuntime=null
     }
     /* The URL to dial: what the user typed, or the page's own host.
 
@@ -152,10 +159,65 @@ export class ChatNode extends Node{
             this.shareFlow()
         })
         this.shareButton=shareButton
+        /* BYOK toggle: shows its own config row. Kept small in the bar — it is
+           a switch, not a form. The row itself carries endpoint/model/key. */
+        const byokButton=CE("button",{type:"button",className:"byok-toggle"},["Direct AI"])
+        byokButton.title="Talk to your own LLM endpoint (BYOK), straight from this page. Your key never leaves your machine."
+        byokButton.addEventListener("click",()=>{
+            this.toggleByokPanel(byokButton)
+        })
+        this.byokButton=byokButton
         const bar=CE("div",{className:"chat-bar"},[
             this.statusLabel,urlField,nickField,roomField,
-            joinButton,createButton,privateButton,leaveButton,shareButton
+            joinButton,createButton,privateButton,leaveButton,shareButton,byokButton
         ])
+        /* --- the BYOK configuration row (hidden until "Direct AI") ---------- */
+        this.byokPanel=CE("div",{className:"chat-byok"},[])
+        this.byokPanel.style.display="none"
+        this.byokEndpointField=CE("input",{
+            type:"text",
+            value:this.parameters.byok?.baseUrl??"",
+            placeholder:"https://api.openai.com/v1 — or http://localhost:11434/v1",
+            title:"Base URL of an OpenAI-compatible endpoint"
+        },[])
+        this.byokEndpointField.addEventListener("change",()=>{
+            this.parameters.byok.baseUrl=this.byokEndpointField.value.trim()
+        })
+        this.byokModelField=CE("input",{
+            type:"text",
+            value:this.parameters.byok?.model??"",
+            placeholder:"model (ex. gpt-4o-mini)",
+            title:"Model name, as the endpoint knows it"
+        },[])
+        this.byokModelField.addEventListener("change",()=>{
+            this.parameters.byok.model=this.byokModelField.value.trim()
+        })
+        /* The key field is type=password and NEVER repopulated from storage:
+           whatever was saved stays invisible, this box only sets a new value. */
+        this.byokKeyField=CE("input",{
+            type:"password",
+            value:"",
+            placeholder:"sk-… (key)",
+            title:"Your API key. Stored only in this browser (localStorage), never in the session file, never sent to this server."
+        },[])
+        this.byokKeyField.addEventListener("change",()=>{
+            if(this.byokKeyField.value.trim()){
+                this.storeByokKey(this.byokKeyField.value.trim())
+                this.byokKeyField.value=""
+            }
+        })
+        this.byokEnableButton=CE("button",{type:"button",className:"byok-enable"},["Enable"])
+        this.byokEnableButton.addEventListener("click",()=>{
+            if(this.byokActive()){ this.disableByok() }
+            else{ this.enableByok() }
+        })
+        const byokHint=CE("div",{className:"byok-hint"},[
+            "Appels directs de cette page vers votre endpoint. La clé reste sur cette machine."
+        ])
+        this.byokPanel.append(
+            this.byokEndpointField,this.byokModelField,this.byokKeyField,
+            this.byokEnableButton,byokHint
+        )
         /* --- the log ------------------------------------------------------- */
         this.log=CE("div",{className:"chat-log"},[])
         /* --- the input ----------------------------------------------------- */
@@ -174,7 +236,7 @@ export class ChatNode extends Node{
             event.preventDefault()
             this.send()
         })
-        content.append(bar,this.log,this.inputField)
+        content.append(bar,this.byokPanel,this.log,this.inputField)
     }
     append(text,className=""){
         if(!this.log){
@@ -297,6 +359,146 @@ export class ChatNode extends Node{
             this.append("Action exécutée.","system")
         }
         this.transmit({type:"agent_command",id,approved:true,result:result??{ok:true}})
+    }
+    /* ---- BYOK: the user's own endpoint, dialled from this page ------------ */
+    /* The key is stored under its own localStorage key, apart from the session
+       file: parameters (endpoint/model/switch) are serialised, the secret is
+       not. See D5 in the spec. */
+    storedByokKey(){
+        try{
+            return window.localStorage.getItem("attributor.byok.key.v1")??""
+        }catch{
+            return ""
+        }
+    }
+    storeByokKey(key){
+        try{
+            window.localStorage.setItem("attributor.byok.key.v1",String(key).trim())
+        }catch{
+            /* storage can be off (private mode) — the user will type the key
+               each time instead of having it remembered */
+        }
+    }
+    byokActive(){
+        return Boolean(
+            this.parameters.byok?.enabled &&
+            this.parameters.byok?.baseUrl &&
+            this.parameters.byok?.model &&
+            this.storedByokKey()
+        )
+    }
+    toggleByokPanel(button){
+        const open=this.byokPanel.style.display==="none"
+        this.byokPanel.style.display=open?"grid":"none"
+        button.textContent=open?"Direct AI ▾":"Direct AI"
+        this.refreshByokPanel()
+    }
+    refreshByokPanel(){
+        if(this.byokEnableButton){
+            this.byokEnableButton.textContent=this.byokActive()?"Disable":"Enable"
+        }
+    }
+    enableByok(){
+        const endpoint=this.byokEndpointField.value.trim()
+        const model=this.byokModelField.value.trim()
+        const key=this.byokKeyField.value.trim()
+        if(!endpoint){
+            this.append("Renseigne d'abord l'URL de l'endpoint (ex. https://api.openai.com/v1).","system")
+            return
+        }
+        if(!model){
+            this.append("Renseigne d'abord le nom du modèle (ex. gpt-4o-mini).","system")
+            return
+        }
+        if(!this.storedByokKey()&&!key){
+            this.append("Renseigne ta clé API (sk-…).","system")
+            return
+        }
+        if(key){
+            this.storeByokKey(key)
+            this.byokKeyField.value=""
+        }
+        this.parameters.byok.enabled=true
+        this.refreshByokPanel()
+        this.append("BYOK activé : les messages partent directement vers ton endpoint.","system")
+    }
+    disableByok(){
+        this.parameters.byok.enabled=false
+        this._byokRuntime=null
+        this.refreshByokPanel()
+        this.append("BYOK désactivé : retour au serveur de chat.","system")
+    }
+    /* Build the runtime lazily and cache it: one ModelClient + one history
+       per ChatNode. The shared modules are the same .mjs that the server bot
+       loads, so the protocol is identical in both worlds. */
+    async byokRuntime(){
+        if(this._byokRuntime){
+            return this._byokRuntime
+        }
+        const b=this.parameters.byok
+        const [modelClient,agentRuntime]=await Promise.all([
+            import("../chat/modelClient.mjs"),
+            import("../chat/agentRuntime.mjs")
+        ])
+        const client=modelClient.createModelClient({
+            baseUrl:b.baseUrl||undefined,
+            apiKey:this.storedByokKey(),
+            model:b.model||"",
+            timeoutMs:120000
+        })
+        this._byokRuntime=agentRuntime.createAgentRuntime({
+            client,
+            bridge:globalThis.AgentBridge
+        })
+        return this._byokRuntime
+    }
+    async sendByok(text){
+        this.inputField.value=""
+        const nick=this.parameters.nick.trim()||"Vous"
+        this.append(`${nick} : ${text}`)
+        try{
+            const runtime=await this.byokRuntime()
+            const result=await runtime.ask(text,{onPropose:(p)=>this.promptByokProposal(p)})
+            if(!result?.answer){
+                this.append("Aucune réponse du modèle.","system")
+                return
+            }
+            if(result.error){
+                this.append(result.answer,"system")
+            }else{
+                this.append(`AItributor : ${result.answer}`)
+            }
+        }catch(error){
+            this.append(`Erreur: ${error?.message??error}`,"system")
+        }
+    }
+    /* Proposal cards for the LOCAL loop. The runtime itself executes through
+       AgentBridge once the user clicks; this only gathers the verdict. */
+    promptByokProposal({action,args={},summary=""}){
+        return new Promise((resolve)=>{
+            const card=CE("div",{className:"chat-line agent-proposal"},[])
+            const label=CE("div",{className:"agent-proposal-summary"},[
+                summary||`${action} ${JSON.stringify(args)}`
+            ])
+            const run=CE("button",{type:"button",className:"agent-run"},["▶ Exécuter"])
+            run.title="Exécuter cette action sur le flow"
+            const refuse=CE("button",{type:"button",className:"agent-refuse"},["✕ Refuser"])
+            refuse.title="Ne pas exécuter et le dire à l'assistant"
+            run.addEventListener("click",()=>{
+                run.disabled=true
+                refuse.disabled=true
+                card.remove()
+                resolve(true)
+            })
+            refuse.addEventListener("click",()=>{
+                card.remove()
+                this.append("Action refusée.","system")
+                resolve(false)
+            })
+            card.append(label,refuse,run)
+            this.log.appendChild(card)
+            this.log.scrollTop=this.log.scrollHeight
+        })
     }
     connect(options={}){
         const nick=this.parameters.nick.trim()
@@ -522,6 +724,12 @@ export class ChatNode extends Node{
         if(!text){
             return
         }
+        /* BYOK routes locally: the direct-AI mode talks to the user's own
+           endpoint from this page, not to the room's server bot. */
+        if(this.byokActive()){
+            this.sendByok(text)
+            return
+        }
         if(this.transmit({type:"message",text})){
             /* Cleared ONLY on a successful send: wiping the box on a dead
                socket would throw away what the user just typed. */
@@ -603,7 +811,14 @@ export class ChatNode extends Node{
             room:this.parameters.room,
             /* The server's per-browser id. It is what makes a private room
                still ours after a reload, so it is part of the session. */
-            sessionId:this.parameters.sessionId
+            sessionId:this.parameters.sessionId,
+            /* The BYOK switch and its harmless fields travel with the session;
+               the API key never does (it lives in localStorage only). */
+            byok:{
+                enabled:Boolean(this.parameters.byok?.enabled),
+                baseUrl:this.parameters.byok?.baseUrl??"",
+                model:this.parameters.byok?.model??""
+            }
         }
     }
     restoreState(state){
@@ -614,6 +829,14 @@ export class ChatNode extends Node{
         this.parameters.nick=state.nick??""
         this.parameters.room=state.room??""
         this.parameters.sessionId=state.sessionId??""
+        /* BYOK comes back enabled if it was: a restored chat has its endpoint
+           and model filled in, and the key waiting in localStorage. The chat
+           itself stays closed until the user opens it — nothing dials an
+           endpoint on its own. */
+        const savedByok=state.byok
+        this.parameters.byok=savedByok
+            ?{enabled:Boolean(savedByok.enabled),baseUrl:savedByok.baseUrl??"",model:savedByok.model??""}
+            :{enabled:false,baseUrl:"",model:""}
         /* The chat is NOT reopened on a reload: a page that starts talking to a
            server on its own is a page that cannot be opened quietly. The node
            returns with its room and nick filled in, and the user presses

@@ -876,6 +876,46 @@ input[type=checkbox]{
     opacity:0.5;
     cursor:default;
 }
+/* The BYOK ("Direct AI") row: a compact two-line form under the bar. The key
+   field is password-styled so the secret is never readable in place. */
+.chat-bar button.byok-toggle{
+    border-color:var(--border);
+    color:var(--text);
+}
+.chat-bar button.byok-toggle:hover{
+    border-color:var(--accent-soft);
+    color:var(--accent-soft);
+}
+.chat-byok{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto;
+    gap:4px;
+    align-items:center;
+    border:1px dashed var(--border);
+    border-radius:5px;
+    padding:4px;
+    background:var(--bg-elevated);
+}
+.chat-byok input[type=text],.chat-byok input[type=password]{
+    min-width:0;
+    font-size:0.8em;
+}
+.chat-byok button.byok-enable{
+    font-size:0.8em;
+    padding:2px 10px;
+    cursor:pointer;
+    white-space:nowrap;
+}
+.chat-byok button.byok-enable{
+    background:var(--accent-soft);
+    color:var(--bg);
+    border:1px solid var(--accent-soft);
+}
+.byok-hint{
+    grid-column:1 / -1;
+    font-size:0.72em;
+    color:var(--text-dim);
+}
 
 /* ---- Quadrillage du flux ---- */
 .flow.container{

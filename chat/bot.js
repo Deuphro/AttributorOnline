@@ -19,7 +19,19 @@
    as the ONLY source the model may use. */
 
 const OLLAMA_URL = process.env.OLLAMA_URL || "http://localhost:11434/api/chat";
-const DEFAULT_MODEL = process.env.OLLAMA_MODEL || "qwen2.5-coder:3b";
+/* The endpoint is now OpenAI-compatible (/v1/chat/completions): one protocol
+   for every provider, Ollama included (it exposes /v1 too). AI_BASE_URL wins;
+   a bare OLLAMA_URL from the old era is converted to its /v1 twin so existing
+   installs keep working untouched. */
+function defaultBaseUrl() {
+  if (process.env.AI_BASE_URL && String(process.env.AI_BASE_URL).trim()) {
+    return process.env.AI_BASE_URL.trim();
+  }
+  return String(OLLAMA_URL).replace(/\/+$/, "").replace(/\/api\/chat$/, "") + "/v1";
+}
+const DEFAULT_BASE_URL = defaultBaseUrl();
+const AI_API_KEY = process.env.AI_API_KEY || "";
+const DEFAULT_MODEL = process.env.AI_MODEL || process.env.OLLAMA_MODEL || "qwen2.5-coder:3b";
 const BOT_NAME = process.env.AI_BOT_NAME || "AItributor";
 
 const { search, context } = require("./knowledge.js");
@@ -58,19 +70,47 @@ Pour les autres sujets (code, science, général) : réponds normalement avec te
 Sois concis, utile, et réponds en français.`;
 
 class AiBot {
-    constructor({name=BOT_NAME,model=DEFAULT_MODEL,systemPrompt=DEFAULT_SYSTEM_PROMPT,timeout=DEFAULT_TIMEOUT,useDocs=false,strictDocs=false}={}){
+    constructor({name=BOT_NAME,model=DEFAULT_MODEL,baseUrl=DEFAULT_BASE_URL,apiKey=AI_API_KEY,systemPrompt=DEFAULT_SYSTEM_PROMPT,timeout=DEFAULT_TIMEOUT,useDocs=false,strictDocs=false}={}){
         this.name=name
         this.model=model
+        this.baseUrl=baseUrl
+        this.apiKey=apiKey
         this.baseSystemPrompt=systemPrompt
         this.timeout=timeout
         this.useDocs=useDocs
         this.strictDocs=strictDocs
         this.history=[]
+        /* One ModelClient per bot, built lazily: it is loaded from the shared
+           ESM (scripts/chat/modelClient.mjs) so the browser BYOK mode and the
+           server rooms speak the exact same protocol. */
+        this._clientPromise=null
         /* Serialises this bot's own calls. Two messages typed in the same
            second must not produce two answers racing to be appended in the
            order they finished rather than the order they were asked. */
         this.queue=Promise.resolve()
         this.destroyed=false
+    }
+    /* Load the shared ModelClient once per bot. The ESM lives in scripts/chat
+       (it is also what the browser uses for BYOK), so Node loads it through a
+       dynamic import — a promise cache makes the many concurrent room turns
+       share a single construction. */
+    client(){
+        if(this._clientPromise){
+            return this._clientPromise
+        }
+        this._clientPromise=import("../scripts/chat/modelClient.mjs")
+            .then((m)=>m.createModelClient({
+                baseUrl:this.baseUrl,
+                apiKey:this.apiKey,
+                model:this.model,
+                timeoutMs:this.timeout,
+                maxTokens:600
+            }))
+            .catch((error)=>{
+                this._clientPromise=null
+                throw error
+            })
+        return this._clientPromise
     }
     /* The conversation as Ollama wants it, trimmed so a long chat cannot grow
        the prompt until the context window overflows. */
@@ -128,39 +168,22 @@ class AiBot {
     }
     async callOllama(question){
         this.history.push({role:"user",content:question})
-        const controller=new AbortController()
-        const timer=setTimeout(()=>controller.abort(),this.timeout)
         let answer=null
         try{
-            const response=await fetch(OLLAMA_URL,{
-                method:"POST",
-                headers:{"Content-Type":"application/json"},
-                signal:controller.signal,
-                body:JSON.stringify({
-                    model:this.model,
-                    stream:false,
-                    /* Keeping the model resident between questions is what makes
-                       a private room answer in about a second instead of
-                       reloading several gigabytes each time. */
-                    keep_alive:"30m",
-                    messages:this.ollamaMessages(),
-                    options:{
-                        temperature:0.3,
-                        top_p:0.9,
-                        num_predict:500
-                    }
-                })
+            const client=await this.client()
+            const response=await client.chat({
+                messages:this.ollamaMessages(),
+                jsonMode:false
             })
-            if(!response.ok){
-                throw new Error(`Ollama HTTP ${response.status}: ${await response.text()}`)
-            }
-            const data=await response.json()
-            answer=(data.message?.content||data.response||"").trim()||null
+            answer=(response?.content||"").trim()||null
             if(answer){
                 this.history.push({role:"assistant",content:answer})
             }
-        } finally {
-            clearTimeout(timer)
+        }catch(error){
+            /* The answer is dropped but the user turn stays: Ollama/endpoint
+               failures are presented to the room as-is, and a retry is a new
+               question on top of the same conversation. */
+            throw error
         }
         if(this.destroyed){
             /* The room was closed while Ollama was thinking. The answer is
@@ -177,35 +200,15 @@ class AiBot {
        whole working set every turn, and only the final answer is committed to
        the conversation. */
     async callGenerate(messages){
-        const controller=new AbortController()
-        const timer=setTimeout(()=>controller.abort(),this.timeout)
+        const client=await this.client()
         try{
-            const response=await fetch(OLLAMA_URL,{
-                method:"POST",
-                headers:{"Content-Type":"application/json"},
-                signal:controller.signal,
-                body:JSON.stringify({
-                    model:this.model,
-                    stream:false,
-                    /* JSON mode: the prompt promises an object and the API
-                       enforces it — the parser never has to survive prose. */
-                    format:"json",
-                    keep_alive:"30m",
-                    messages,
-                    options:{
-                        temperature:0.2,
-                        top_p:0.9,
-                        num_predict:600
-                    }
-                })
+            const response=await client.chat({
+                messages,
+                jsonMode:true
             })
-            if(!response.ok){
-                throw new Error(`Ollama HTTP ${response.status}: ${await response.text()}`)
-            }
-            const data=await response.json()
-            return (data.message?.content||data.response||"").trim()||null
-        } finally {
-            clearTimeout(timer)
+            return (response?.content||"").trim()||null
+        }catch(error){
+            throw error
         }
     }
     /* The agentic entry point: the model is asked, turn by turn, to come back
@@ -337,4 +340,4 @@ class AiBot {
     }
 }
 
-module.exports={AiBot,BOT_NAME,DEFAULT_SYSTEM_PROMPT,DOC_SYSTEM_PROMPT,RELAXED_DOC_SYSTEM_PROMPT,OLLAMA_URL}
+module.exports={AiBot,BOT_NAME,DEFAULT_SYSTEM_PROMPT,DOC_SYSTEM_PROMPT,RELAXED_DOC_SYSTEM_PROMPT,OLLAMA_URL,DEFAULT_BASE_URL,AI_API_KEY,DEFAULT_MODEL}

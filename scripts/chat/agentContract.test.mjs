@@ -1,0 +1,102 @@
+/* scripts/chat/agentContract.test.mjs — le contrat ne doit pas dériver.
+
+   Le registre des actions vit en DEUX endroits par nécessité d'architecture :
+   - chat/tools.js (CJS serveur, non servi au navigateur) ;
+   - scripts/chat/agentContract.mjs (ESM partagé, y compris navigateur BYOK).
+
+   Le repo refuse le drift des contrats (cf. nodeWiring.test.mjs). Ce test relit
+   le fichier serveur et compare méthodiquement les clés avec le contrat ESM :
+   si quelqu'un ajoute une action côté serveur sans la déclarer dans le contrat
+   (ou l'inverse), le test rougit. */
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import {
+  TOOLS,
+  NODE_TYPES,
+  validateAction,
+  summarizeAction,
+  toolsDescription,
+  extractJson
+} from "./agentContract.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const serverTools = readFileSync(path.join(here, "..", "..", "chat", "tools.js"), "utf8");
+const serverPrompts = readFileSync(path.join(here, "..", "..", "chat", "prompts.js"), "utf8");
+
+const failures = [];
+const test = async (name, fn) => {
+  try {
+    await fn();
+    console.log(`ok - ${name}`);
+  } catch (error) {
+    failures.push(name);
+    console.error(`FAIL - ${name}: ${error?.stack ?? error}`);
+  }
+};
+const eq = (a, b, msg) => {
+  if (a !== b) throw new Error(msg ?? `${a} != ${b}`);
+};
+const ok = (value, msg) => {
+  if (!value) throw new Error(msg ?? "expected a truthy value");
+};
+
+/* Extrait les clés d'un objet littéral `const X = { ... \n};`. */
+function objectKeys(source, name) {
+  const match = source.match(new RegExp(`const ${name} = \\{([\\s\\S]*?)\\n\\};`));
+  if (!match) throw new Error(`const ${name} introuvable dans le fichier serveur`);
+  return [...match[1].matchAll(/^\s{2}(\w+):/gm)].map((m) => m[1]);
+}
+
+const serverToolKeys = objectKeys(serverTools, "TOOLS");
+const serverNodeTypeKeys = objectKeys(serverTools, "NODE_TYPES");
+
+await test("les actions du contrat copient EXACTEMENT le registre serveur", () => {
+  const contractKeys = Object.keys(TOOLS).sort();
+  eq(contractKeys.join(","), serverToolKeys.slice().sort().join(","));
+  for (const name of Object.keys(TOOLS)) {
+    ok(typeof TOOLS[name].validate === "function", `${name}: validate manquant`);
+    ok(typeof TOOLS[name].summarize === "function", `${name}: summarize manquant`);
+    if (name !== "getState" && name !== "arrange") {
+      ok(Object.keys(TOOLS[name].args).length > 0, `${name}: devrait déclarer des args`);
+    }
+  }
+});
+
+await test("les types de nœuds du contrat copient EXACTEMENT le registre serveur", () => {
+  const contractKeys = Object.keys(NODE_TYPES).sort();
+  eq(contractKeys.join(","), serverNodeTypeKeys.slice().sort().join(","));
+});
+
+await test("le prompt serveur et le contrat listent les mêmes actions", () => {
+  const contractDesc = toolsDescription();
+  for (const name of Object.keys(TOOLS)) {
+    ok(contractDesc.includes(name), `la description du contrat oublie l'action ${name}`);
+    ok(serverPrompts.includes(name), `le prompt serveur oublie l'action ${name}`);
+  }
+  ok(serverPrompts.includes("FORMAT DE RÉPONSE"), "le prompt serveur garde son format JSON");
+});
+
+await test("validateAction feuilles identiques (action inconnue, type inconnu, args manquants)", () => {
+  eq(validateAction("hack", {}).ok, false);
+  eq(validateAction("createNode", { type: "nope" }).ok, false);
+  eq(validateAction("createNode", null).ok, false);
+  eq(validateAction("connect", { from: "A", to: "B", out: 0, in: 0 }).ok, true);
+  /* Miroir exact du serveur : sans titre, createNode échoue à la validation
+     (le champ est déclaré optionnel dans la prose, mais checkString refuse
+     undefined — un quirk historique que le contrat reproduit fidèlement). */
+  eq(validateAction("createNode", { type: "peakPicking" }).ok, false);
+  eq(validateAction("createNode", { type: "peakPicking", title: "Peak" }).ok, true);
+  eq(validateAction("getState", {}).ok, true);
+});
+
+await test("summarizeAction et extractJson se comportent comme le serveur", () => {
+  ok(/Câbler/.test(summarizeAction("connect", { from: "A", to: "B" })));
+  const obj = extractJson("pouet\n```json\n{\"action\":\"getState\",\"args\":{}}\n```\nfin");
+  ok(obj && obj.action === "getState", "extrait l'objet malgré code fences");
+  eq(extractJson("pas de json"), null);
+  eq(extractJson("{\"action\":\"x\""), null);
+});
+
+process.exit(failures.length ? 1 : 0);
