@@ -2,6 +2,7 @@
 import {Dialog} from "../ui/Dialog.js"
 import {CE,stylize} from "../util.js"
 import {exportSkeleton} from "../sessionStore.js"
+import {OrbiSpinner} from "../app/Spinners.js"
 
 export class ChatNode extends Node{
     constructor(title,origin,destinationFlow,position={x:180,y:10}){
@@ -38,6 +39,10 @@ export class ChatNode extends Node{
            endpoint/model are serialised. */
         this.parameters.byok={enabled:false,baseUrl:"",model:""}
         this._byokRuntime=null
+        /* The transient "thinking" line (OrbiSpinner) shown while the AI is
+           working — in a room AND in the direct-BYOK mode. A single slot: a new
+           turn replaces the previous indicator instead of stacking. */
+        this._thinkingLine=null
     }
     /* The URL to dial: what the user typed, or the page's own host.
 
@@ -162,7 +167,7 @@ export class ChatNode extends Node{
         /* BYOK toggle: shows its own config row. Kept small in the bar — it is
            a switch, not a form. The row itself carries endpoint/model/key. */
         const byokButton=CE("button",{type:"button",className:"byok-toggle"},["Direct AI"])
-        byokButton.title="Talk to your own LLM endpoint (BYOK), straight from this page. Your key never leaves your machine."
+        byokButton.title="Talk to your own LLM endpoint through the server relay (BYOK). Your key is never stored or logged."
         byokButton.addEventListener("click",()=>{
             this.toggleByokPanel(byokButton)
         })
@@ -212,7 +217,7 @@ export class ChatNode extends Node{
             else{ this.enableByok() }
         })
         const byokHint=CE("div",{className:"byok-hint"},[
-            "Appels directs de cette page vers votre endpoint. La clé reste sur cette machine."
+            "Tes messages passent par le serveur, qui relaie vers ton endpoint (n'importe quel /v1). Ta clé n'est jamais stockée ni journalisée."
         ])
         this.byokPanel.append(
             this.byokEndpointField,this.byokModelField,this.byokKeyField,
@@ -251,6 +256,27 @@ export class ChatNode extends Node{
         this.log.appendChild(line)
         //stick to the bottom, the way a log reads
         this.log.scrollTop=this.log.scrollHeight
+    }
+    /* A transient "thinking" line while the AI works. Begining again replaces
+       the previous one instead of stacking; `endThinking` folds it away. The
+       OrbiSpinner is the app's own orbitrap-style animation (App.js uses the
+       very same class for its long computations). */
+    beginThinking(label="AItributor réfléchit…"){
+        if(this._thinkingLine){
+            this._thinkingLine.remove()
+        }
+        const line=CE("div",{className:"chat-line thinking"},[])
+        line.append(new OrbiSpinner(32,16),CE("span",{},[label]))
+        this.log.appendChild(line)
+        this.log.scrollTop=this.log.scrollHeight
+        this._thinkingLine=line
+    }
+    endThinking(){
+        if(!this._thinkingLine){
+            return
+        }
+        this._thinkingLine.remove()
+        this._thinkingLine=null
     }
     /* Sources returned by the doc-aware AI: shown as a collapsible block under
        the answer so the user can verify what the model was given. */
@@ -420,13 +446,13 @@ export class ChatNode extends Node{
         }
         this.parameters.byok.enabled=true
         this.refreshByokPanel()
-        this.append("BYOK activé : les messages partent directement vers ton endpoint.","system")
+        this.append("BYOK activé : les messages passent par le relais serveur vers ton endpoint.","system")
     }
     disableByok(){
         this.parameters.byok.enabled=false
         this._byokRuntime=null
         this.refreshByokPanel()
-        this.append("BYOK désactivé : retour au serveur de chat.","system")
+        this.append("BYOK désactivé : retour au chat de la salle.","system")
     }
     /* Build the runtime lazily and cache it: one ModelClient + one history
        per ChatNode. The shared modules are the same .mjs that the server bot
@@ -436,12 +462,16 @@ export class ChatNode extends Node{
             return this._byokRuntime
         }
         const b=this.parameters.byok
-        const [modelClient,agentRuntime]=await Promise.all([
-            import("../chat/modelClient.mjs"),
+        const [relayClient,agentRuntime]=await Promise.all([
+            import("../chat/relayClient.mjs"),
             import("../chat/agentRuntime.mjs")
         ])
-        const client=modelClient.createModelClient({
-            baseUrl:b.baseUrl||undefined,
+        /* La connexion passe par notre relais serveur (pas de CORS, n'importe
+           quel endpoint, la clé jamais stockée). Le runtime et les cartes de
+           proposition restent identiques. */
+        const client=relayClient.createRelayClient({
+            relayUrl:"/api/llm/relay",
+            baseUrl:b.baseUrl||"",
             apiKey:this.storedByokKey(),
             model:b.model||"",
             timeoutMs:120000
@@ -456,6 +486,7 @@ export class ChatNode extends Node{
         this.inputField.value=""
         const nick=this.parameters.nick.trim()||"Vous"
         this.append(`${nick} : ${text}`)
+        this.beginThinking()
         try{
             const runtime=await this.byokRuntime()
             const result=await runtime.ask(text,{onPropose:(p)=>this.promptByokProposal(p)})
@@ -470,6 +501,8 @@ export class ChatNode extends Node{
             }
         }catch(error){
             this.append(`Erreur: ${error?.message??error}`,"system")
+        }finally{
+            this.endThinking()
         }
     }
     /* Proposal cards for the LOCAL loop. The runtime itself executes through
@@ -555,6 +588,7 @@ export class ChatNode extends Node{
         })
         socket.addEventListener("close",()=>{
             this.socket=null
+            this.endThinking()
             this.setStatus("Disconnected",false)
             this.scheduleReconnect()
         })
@@ -624,6 +658,12 @@ export class ChatNode extends Node{
             this.parameters.sessionId=data.sessionId??""
             return
         }
+        if(data.type==="bot_thinking"){
+            /* The server's bot started working on the last message: show the
+               orbitrap spinner. It is folded away by the bot's own answer. */
+            this.beginThinking()
+            return
+        }
         if(data.type==="rooms"){
             this.renderRoomList(data.rooms??[])
             return
@@ -649,6 +689,7 @@ export class ChatNode extends Node{
                rejoin a room that a private session has just destroyed. */
             this.parameters.room=""
             this.log?.replaceChildren()
+            this.endThinking()
             this.setStatus("Room left",false)
             this.append(`You left #${data.room}.`,"system")
             return
@@ -658,6 +699,11 @@ export class ChatNode extends Node{
             return
         }
         if(data.type==="message"){
+            /* The bot's own answer folds the thinking line away; a human
+               message just posts (the spinner survives until the bot speaks). */
+            if(data.message?.isBot){
+                this.endThinking()
+            }
             const sources = data.message.sources;
             this.append(`${data.message.user} : ${data.message.text}`)
             if(sources && sources.length){
@@ -681,6 +727,7 @@ export class ChatNode extends Node{
             /* The server's own complaints go in the log: it is the only way a
                user learns that their nick was taken or the room is full. */
             this.append(data.text,"system")
+            this.endThinking()
             if(this.pendingJoinOnCreated&&/existe déjà/.test(data.text)){
                 const room=this.pendingJoinOnCreated
                 this.pendingJoinOnCreated=null

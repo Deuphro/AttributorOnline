@@ -37,7 +37,7 @@ export const NODE_TYPES = {
   thermoRaw: "Thermo Raw"
 };
 
-function isFiniteNumber(value) {
+export function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
 
@@ -221,4 +221,120 @@ export function extractJson(text) {
   } catch {
     return null;
   }
+}
+
+/* Compacte l'historique de la boucle agent quand il déborde. UNE SEULE
+   implémentation, partagée par les deux boucles (serveur bot.js et BYOK).
+
+   Le problème : chaque getState renvoie tout le flow (nœuds + ports + liens) et
+   ce JSON massif est recopié dans le feedback « Résultat: … » à chaque tour
+   tool. Sur un modèle à contexte étroit (Albert/OpenGateRAG, type 8k),
+   l'historique finit par saturer la fenêtre et le modèle renvoie un 200 vide.
+
+   La compaction est le remède — basée sur la TAILLE, pas sur le préfixe :
+   - les k derniers messages (défaut 4) gardent leur contenu réel : le modèle
+     voit encore les dernières actions, résultats et décisions ;
+   - les messages plus anciens sont remplacés par des TIRETS courts
+     (une action + son issue, une réponse tronquée) ; le budget de caractères
+     autorisé pour ces tirets est plafonné (défaut 12000), l'excédent est
+     purement retiré ;
+   - chaque message « gardé » est lui-même tronqué s'il dépasse
+     maxContentLength, pour qu'un getState géant à lui seul ne suffise pas à
+     faire déborder ;
+   - le system prompt (messages[0]) n'est jamais touché.
+
+   ```js
+   compactContext(messages, { keepRecent: 4, maxOlderChars: 12000, maxContentLength: 10000 })
+   ```
+*/
+function clipContent(message, max) {
+  if (!message || typeof message.content !== "string" || message.content.length <= max) return message;
+  return {
+    ...message,
+    content:
+      message.content.slice(0, max) +
+      "\n… (contenu tronqué pour tenir dans la fenêtre de contexte)."
+  };
+}
+
+function summarizeMessage(message) {
+  const content = String(message?.content ?? "");
+  const role = message?.role ?? "user";
+  const compactText = (s, n) => s.replace(/\s+/g, " ").trim().slice(0, n);
+  const trimmed = content.trim();
+
+  /* Un message du modèle en JSON (action ou réponse), ou un feedback qui
+     commence par un objet : on extrait le sens, pas le volume. */
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    const obj = extractJson(content);
+    if (obj && typeof obj === "object") {
+      if (typeof obj.action === "string") {
+        const args = obj.args ? ` args=${JSON.stringify(obj.args).slice(0, 100)}` : "";
+        return `- ${role}: action=${obj.action}${args}`;
+      }
+      if (typeof obj.answer === "string") {
+        return `- ${role}: réponse: ${compactText(obj.answer, 90)}`;
+      }
+    }
+    return `- ${role}: ${compactText(content, 90)}`;
+  }
+
+  /* Un feedback de la boucle : « Action « … » exécutée avec succès. Résultat: {…} ».
+     C'est lui qui transporte le JSON de résultat des outils (getState) — on
+     garde l'action et l'issue, on jette le JSON. */
+  const action = content.match(/Action « ([^»]+) »/);
+  if (action) {
+    const outcome = /a ÉCHOUÉ/.test(content)
+      ? "échec"
+      : /REFUSÉE/.test(content)
+        ? "refusée"
+        : "succès";
+    return `- ${role}: ${compactText(action[1], 60)} → ${outcome}`;
+  }
+
+  return `- ${role}: ${compactText(content, 90)}`;
+}
+
+export function compactContext(messages, { keepRecent = 4, maxOlderChars = 12000, maxContentLength = 10000 } = {}) {
+  if (!Array.isArray(messages) || messages.length === 0) return messages ?? [];
+  if (messages.length === 1) return messages;
+
+  const system = messages[0];
+  const rest = messages.slice(1);
+  if (rest.length <= keepRecent) {
+    /* Au-dessous du seuil on ne touche RIEN (seule protection des très gros
+       messages récents) SAUF la troncature de sécurité. */
+    const clipped = rest.map((m) => clipContent(m, maxContentLength));
+    return [system, ...clipped];
+  }
+
+  const recent = rest.slice(-keepRecent).map((m) => clipContent(m, maxContentLength));
+  const older = rest.slice(0, -keepRecent);
+
+  /* On résume les plus récents d'abord, jusqu'à épuisement du budget. */
+  const bullets = [];
+  let used = 0;
+  for (let i = older.length - 1; i >= 0; i--) {
+    const bullet = summarizeMessage(older[i]);
+    const cost = bullet.length;
+    if (used + cost > maxOlderChars) break; /* l'excédent est retiré, pas résumé */
+    bullets.unshift(bullet);
+    used += cost;
+  }
+  const dropped = older.length - bullets.length;
+  const note = dropped
+    ? `\n\n[Historique compacté : ${dropped} message(s) antérieur(s) ont été retirés pour tenir dans la fenêtre de contexte.]`
+    : "";
+
+  return [
+    system,
+    ...recent,
+    {
+      role: "user",
+      content:
+        "Voici un résumé de l'historique (les messages détaillés plus anciens ont été volontairement retirés pour tenir dans la fenêtre de contexte) :\n" +
+        bullets.join("\n") +
+        note
+    }
+  ];
 }

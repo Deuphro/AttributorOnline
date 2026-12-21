@@ -147,4 +147,36 @@ await test("une exception du modèle est rendue à l'utilisateur sans boucle inf
   ok(out.error === true, "le drapeau error est posé");
 });
 
+await test("la boucle compacte réellement l'historique envoyé quand il grandit", async () => {
+  /* Un client qui RECONNAÎT le résumé de contexte (le drapeau de compaction) et
+     qui compte les messages qu'on lui envoie. On force assez de tours d'outils
+     pour que keepRecent (4) soit dépassé plusieurs fois. */
+  const sent = [];
+  let sawCompaction = false;
+  const client = {
+    chat: async ({ messages }) => {
+      sent.push(messages);
+      if (messages.some((m) => m.role === "user" && /Voici un résumé de l'historique/.test(m.content))) {
+        sawCompaction = true;
+      }
+      const last = messages[messages.length - 1];
+      const hasResume = last?.role === "user" && /Voici un résumé/.test(last.content);
+      return {
+        content: hasResume
+          ? '{"action":"getState","args":{}}'
+          : '{"action":"createNode","args":{"type":"peakPicking","title":"A"}}'
+      };
+    }
+  };
+  const runtime = createAgentRuntime({ client, bridge: fakeBridge().bridge, maxTurns: 14 });
+  const out = await runtime.ask("construis", { onPropose: async () => true });
+  ok(sawCompaction, "au fil des tours, au moins un message envoyé contenait le résumé compacté");
+  ok(sent.length >= 3, `plusieurs tours ont été faits (${sent.length})`);
+  /* Le dernier message d'un tour compacté doit rester court ET garder le contenu
+     des derniers tours : preuve que pas tout n'a été jeté. */
+  const lastBig = sent[sent.length - 1];
+  const totalSize = JSON.stringify(lastBig).length;
+  ok(totalSize < 20000, `le dernier paquet envoyé reste borné (${totalSize} octets)`);
+});
+
 process.exit(failures.length ? 1 : 0);

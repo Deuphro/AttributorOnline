@@ -156,6 +156,13 @@ const server = http.createServer((req, res) => {
         }
     }else if(req.method === 'POST'){
         console.log(req.url)
+        if(req.url.startsWith('/api/llm/relay')){
+            /* Relais LLM : chaque utilisateur amène url+clé+modèle, notre
+               serveur relaie vers l'endpoint. Évite le CORS navigateur, la clé
+               n'est jamais stockée ni journalisée (voir chat/relay.js). */
+            require('./chat/relay.js').handleRelay(req,res)
+            return
+        }
         if(req.url.match("/uploads/outputs")){
             console.log("on est bien dans le Post avec l'url pour DL")
             serveUploadsFile(req,res)

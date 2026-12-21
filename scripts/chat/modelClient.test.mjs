@@ -208,5 +208,45 @@ await test("un échec réseau navigable est remonté comme erreur cors, sans ret
   eq(attempts, 1);
 });
 
+
+await test("un 200 à contenu VIDE est retenté, puis remonte une erreur claire", async () => {
+  const ep = await makeEndpoint(() => jsonOk(""));
+  try {
+    const client = createModelClient({ baseUrl: completions(ep.port), model: "m1", retryDelaysMs: [1, 1, 1, 1] });
+    await client.chat({ messages: [{ role: "user", content: "x" }] }).then(
+      () => {
+        throw new Error("devrait avoir jeté");
+      },
+      (error) => {
+        ok(error instanceof ModelClientError, "c'est un ModelClientError");
+        eq(error.code, "empty-response");
+        ok(/contenu vide/.test(error.message), `message lisible: ${error.message}`);
+      }
+    );
+    ok(ep.requests.length > 1, `le 200 vide a bien été retenté (${ep.requests.length} requêtes)`);
+  } finally {
+    ep.server.close();
+  }
+});
+
+await test("200 vide en mode JSON → repli sans response_format, puis retour", async () => {
+  let calls = 0;
+  const ep = await makeEndpoint(() => {
+    calls++;
+    if (calls === 1) return jsonOk("");
+    return jsonOk('{"answer":"reussi après repli"}');
+  });
+  try {
+    const client = createModelClient({ baseUrl: completions(ep.port), model: "m1", retryDelaysMs: [1, 1, 1, 1] });
+    const out = await client.chat({ messages: [{ role: "user", content: "x" }], jsonMode: true });
+    eq(out.content, '{"answer":"reussi après repli"}');
+    const withFormat = ep.requests[0].body["response_format"]?.type;
+    ok(withFormat === "json_object" || withFormat === undefined, "format initial présent");
+    ok(!ep.requests[1].body["response_format"], "le repli retire response_format");
+  } finally {
+    ep.server.close();
+  }
+});
+
 process.exit(failures.length ? 1 : 0);
 

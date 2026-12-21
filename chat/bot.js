@@ -38,6 +38,23 @@ const { search, context } = require("./knowledge.js");
 const { validateAction, summarizeAction } = require("./tools.js");
 const { agentSystemPrompt, extractJson } = require("./prompts.js");
 
+/* CompactContext vient du contrat partagé ESM (scripts/chat/agentContract.mjs),
+   le même que la boucle BYOK du navigateur. Chargé de la même façon que le
+   ModelClient : import dynamique + cache, tout en restant synchrone à l'usage
+   dans une boucle async. */
+let _compactContextPromise = null;
+function compactContext(messages) {
+  if (!_compactContextPromise) {
+    _compactContextPromise = import("../scripts/chat/agentContract.mjs")
+      .then((m) => m.compactContext)
+      .catch((error) => {
+        _compactContextPromise = null;
+        throw error;
+      });
+  }
+  return _compactContextPromise.then((fn) => fn(messages));
+}
+
 /* One model serves many rooms, but Ollama only runs OLLAMA_NUM_PARALLEL
    requests at a time (4 by default) and queues the rest. The queue below is
    PER BOT, so a busy public room can never make a private room wait behind it
@@ -240,15 +257,15 @@ class AiBot {
         const maxTurns=MAX_AGENT_TURNS
         for(let turn=0;turn<maxTurns;turn++){
             if(this.destroyed) return {answer:null,sources:null}
-            const messages=[
+            const messages=await compactContext([
                 {role:"system",content:system},
                 ...this.history.slice(-MAX_HISTORY_MESSAGES),
                 {role:"user",content:question},
                 ...loop.slice(-MAX_AGENT_LOOP_MESSAGES)
-            ]
+            ])
             const raw=await this.callGenerate(messages)
             if(!raw){
-                return {answer:"Je n'ai pas pu obtenir de réponse du modèle.",sources:null}
+                return {answer:"Le modèle a renvoyé une réponse vide. Réessayez, ou vérifiez le modèle et l'endpoint choisis (le provider peut être en surcharge).",sources:null}
             }
             const obj=extractJson(raw)
             if(!obj){

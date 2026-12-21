@@ -18,7 +18,8 @@ import {
   validateAction,
   summarizeAction,
   toolsDescription,
-  extractJson
+  extractJson,
+  compactContext
 } from "./agentContract.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -97,6 +98,64 @@ await test("summarizeAction et extractJson se comportent comme le serveur", () =
   ok(obj && obj.action === "getState", "extrait l'objet malgré code fences");
   eq(extractJson("pas de json"), null);
   eq(extractJson("{\"action\":\"x\""), null);
+});
+
+await test("compactContext garde le system et les messages récents, résume les anciens", () => {
+  const messages = [
+    { role: "system", content: "SYS" },
+    { role: "user", content: "question initiale" },
+    { role: "assistant", content: '{"action":"getState","args":{}}' },
+    { role: "user", content: "Action « Lire l'état du flow (nœuds et liens) » exécutée avec succès. Résultat: {\"ok\":true}" },
+    { role: "assistant", content: '{"action":"createNode","args":{"type":"peakPicking","title":"Peak"}}' },
+    { role: "user", content: "Action « Créer un nœud » exécutée avec succès. Résultat: {\"ok\":true}" }
+  ];
+  const out = compactContext(messages, { keepRecent: 2, maxOlderChars: 2000 });
+  eq(out[0].content, "SYS", "le system prompt est préservé");
+  ok(out.length < messages.length, "l'historique a été réduit");
+  /* les 2 derniers messages restent verbatim : messages[4] (JSON createNode)
+     et messages[5] (feedback). Avec keepRecent=2 ils sont les messages[1] et
+     [2] du résultat (après le system en [0]). */
+  ok(String(out[out.length - 3].content).includes('{"action":"createNode"'), "le JSON d'action récent est conservé en entier");
+  ok(String(out[out.length - 2].content).includes("Créer un nœud") && String(out[out.length - 2].content).includes("Résultat"), "le feedback récent est conservé en entier");
+  ok(out[out.length - 1].role === "user" && out[out.length - 1].content.startsWith("Voici un résumé"), "le résumé est un message user en fin");
+  ok(out[out.length - 1].content.includes("getState"), "le résumé mentionne l'action ancienne résumée");
+});
+
+await test("compactContext résume aussi les feedbacks texte (JSON de résultat jeté)", () => {
+  const big = "x".repeat(40000); // imite un getState qui renvoie tout le flow
+  const messages = [
+    { role: "system", content: "SYS" },
+    { role: "user", content: "build" },
+    { role: "assistant", content: '{"action":"getState","args":{}}' },
+    { role: "user", content: `Action « Lire l'état du flow » exécutée avec succès. Résultat: {"nodes":["a","b","c"],"blob":"${big}"}` },
+    { role: "assistant", content: '{"action":"createNode","args":{}}' },
+    { role: "user", content: "Action « Créer un nœud » exécutée avec succès. Résultat: {\"ok\":true}" }
+  ];
+  const out = compactContext(messages, { keepRecent: 1 });
+  const totalChars = JSON.stringify(out).length;
+  ok(totalChars < 5000, `le résultat compacté doit rester petit (${totalChars} octets) — le blob de 40k a été jeté`);
+  ok(out[out.length - 1].content.includes("getState"), "l'action getState est résumée");
+});
+
+await test("compactContext tronque un message récent géant (gardé verbatim sinon)", () => {
+  const messages = [
+    { role: "system", content: "SYS" },
+    { role: "user", content: "question" },
+    { role: "assistant", content: "y".repeat(50000) }
+  ];
+  const out = compactContext(messages, { keepRecent: 4, maxContentLength: 8000 });
+  ok(out[2].content.length <= 8100, `le contenu géant est tronqué à maxContentLength (${out[2].content.length})`);
+  ok(out[2].content.startsWith("yyy"), "le début du message géant est conservé");
+});
+
+await test("compactContext laisse passer un petit historique sans le déformer", () => {
+  const messages = [
+    { role: "system", content: "SYS" },
+    { role: "user", content: "bonjour" },
+    { role: "assistant", content: '{"answer":"Bonjour !"}' }
+  ];
+  const out = compactContext(messages, { keepRecent: 4 });
+  eq(JSON.stringify(out), JSON.stringify(messages), "pas de résumé, pas de note, contenu intact");
 });
 
 process.exit(failures.length ? 1 : 0);

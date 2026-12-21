@@ -77,6 +77,7 @@ export function createModelClient({
   temperature = 0.2,
   topP = 0.9,
   fetchImpl = globalThis.fetch,
+  redirect = "error",
   onRetry = null
 } = {}) {
   const endpoint = buildEndpoint(baseUrl);
@@ -114,6 +115,10 @@ export function createModelClient({
         method: "POST",
         headers: headers(),
         signal: controller.signal,
+        /* "error" par défaut : les endpoints /v1 ne redirigent pas. Au relais,
+           interdire la redirection empêche un hôte autorisé de renvoyer le
+           fetch vers une IP interne (SSRF par redirection). */
+        redirect,
         body: JSON.stringify(body)
       });
       let text = "";
@@ -176,7 +181,28 @@ export function createModelClient({
         body["response_format"] = { type: "json_object" };
       }
       try {
-        return await callOnce(body, effectiveTimeout);
+        const out = await callOnce(body, effectiveTimeout);
+        /* Un 200 peut arriver avec un content VIDE (passerelle en cold start,
+           refus silencieux, finish_reason inhabituel). Ce n'est pas une réponse
+           exploitable : soit on reproduit demander sans le mode JSON (certains
+           endpoints l'acceptent silencieusement sans produire de texte), soit
+           on retente, soit on lève une erreur lisible. */
+        const hasText = String(out.content ?? "").trim().length > 0;
+        const hasTools = Array.isArray(out.toolCalls) && out.toolCalls.length > 0;
+        if (hasText || hasTools) {
+          return out;
+        }
+        if (jsonEnabled && !body.tools) {
+          /* Peut-être que response_format est ignoré en silence : on retire le
+             JSON contraint et on rejoue, sans consommer de tentative. */
+          jsonEnabled = false;
+          attempt--;
+          continue;
+        }
+        throw new ModelClientError(
+          `L'endpoint a répondu avec un contenu vide (200). Le modèle n'a rien renvoyé (finish_reason: ${out.finishReason ?? "n/a"}). Réessayez ou essayez un autre modèle.`,
+          { code: "empty-response", retryable: true }
+        );
       } catch (error) {
         if (error instanceof ModelClientError) {
           if (jsonEnabled && error.status && error.status < 500 && /response_format|json_object/i.test(error.message)) {

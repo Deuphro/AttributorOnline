@@ -916,6 +916,19 @@ input[type=checkbox]{
     font-size:0.72em;
     color:var(--text-dim);
 }
+/* The "thinking" line while the AI works: the app's orbitrap spinner plus a
+   dimmed italic label, kept on one row so the log does not jump. */
+.chat-line.thinking{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    color:var(--text-dim);
+    font-style:italic;
+    font-size:0.85em;
+}
+.chat-line.thinking>div{
+    flex:none;
+}
 
 /* ---- Quadrillage du flux ---- */
 .flow.container{

@@ -193,6 +193,9 @@ function broadcastUsers(room) {
    only — every user has their own graphe, and nobody else's must move. */
 async function letAiAnswer(room, text, socket) {
   if (!room.bot) return;
+  /* Tell the room the bot is on it: the client shows its orbitrap "thinking"
+     spinner and folds it away when the bot's own message (isBot) arrives. */
+  broadcast(room, { type: "bot_thinking" });
   let result = null;
   try {
     if (ENABLE_AGENT) {
@@ -204,13 +207,13 @@ async function letAiAnswer(room, text, socket) {
     }
   } catch (error) {
     console.error(`[Chat] Ollama error in #${room.id}:`, error.message);
-    broadcast(room, { type: "message", message: { user: BOT_NAME, text: "Désolé, j'ai eu un problème pour répondre.", time: Date.now() } });
+    broadcast(room, { type: "message", message: { user: BOT_NAME, text: "Désolé, j'ai eu un problème pour répondre.", time: Date.now(), isBot: true } });
     return;
   }
   /* The room can be gone by now: the user quit while the model was thinking.
      The answer is dropped rather than posted to whoever came next. */
   if (!result || !result.answer || !rooms.has(room.id) || !room.bot) return;
-  const message = { user: BOT_NAME, text: result.answer, time: Date.now(), sources: result.sources };
+  const message = { user: BOT_NAME, text: result.answer, time: Date.now(), sources: result.sources, isBot: true };
   room.messages.push(message);
   if (room.messages.length > HISTORY_LIMIT) room.messages.shift();
   broadcast(room, { type: "message", message });

@@ -10,7 +10,7 @@
    ModelClient est appelé depuis la page, et seule la réponse du modèle rentre
    dans le log du chat. */
 
-import { agentSystemPrompt, extractJson, validateAction, summarizeAction } from "./agentContract.mjs";
+import { agentSystemPrompt, extractJson, validateAction, summarizeAction, compactContext } from "./agentContract.mjs";
 
 const MAX_HISTORY_MESSAGES = 40;
 const MAX_AGENT_LOOP_MESSAGES = 30;
@@ -62,12 +62,12 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
     const maxTurnsBound = Math.max(1, maxTurns);
 
     for (let turn = 0; turn < maxTurnsBound; turn++) {
-      const messages = [
+      const messages = compactContext([
         { role: "system", content: system },
         ...history.slice(-MAX_HISTORY_MESSAGES),
         { role: "user", content: question },
         ...loop.slice(-MAX_AGENT_LOOP_MESSAGES)
-      ];
+      ]);
 
       let raw = null;
       try {
@@ -76,7 +76,13 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
       } catch (error) {
         return { answer: `Erreur d'appel au modèle: ${String(error?.message ?? error)}`, error: true };
       }
-      if (!raw) return { answer: "Je n'ai pas pu obtenir de réponse du modèle.", error: true };
+      if (!raw) {
+        return {
+          answer:
+            "Le modèle a renvoyé une réponse vide. Réessayez, ou vérifiez le modèle et l'endpoint choisis (le provider peut être en surcharge).",
+          error: true
+        };
+      }
 
       const obj = extractJson(raw);
       if (!obj) {
