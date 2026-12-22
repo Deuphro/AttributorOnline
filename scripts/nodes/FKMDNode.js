@@ -236,6 +236,21 @@ export class FKMDNode extends NodeWithAccordion{
         this.status=status
         dispatchEvent(this.events.broadcast.nodeStatusChanged.call(this,status))
     }
+    summarizeState(){
+        /* The bookkeeping notation, whether it parses, and how many input
+           waves it acted on. The formula object is reduced to its string. */
+        return {
+            params:{
+                notation:this.parameters.notation??"C"
+            },
+            result:{
+                formula:this.formula?String(this.formula):null,
+                parseError:this.parseError??null,
+                inputs:Array.isArray(this.inputWaves)?this.inputWaves.length:0
+            }
+        }
+    }
+
     serializeState(){
         return {
             notation:this.parameters.notation

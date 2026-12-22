@@ -30,6 +30,25 @@ export class ThermoRawNode extends NodeWithAccordion{
         super.registered(e)
         this.renderAccordion()
     }
+    summarizeState(){
+        /* What the agent needs: the file, the selected scan, the number of
+           spectra decoded. The raw payload stays out of the summary. */
+        const source=this.parameters?.source??{}
+        const spectra=Array.isArray(source.spectra)?source.spectra:[]
+        const selected=Number.isInteger(source.selectedScan)?source.selectedScan:null
+        const current=selected!==null?spectra[selected]:null
+        return {
+            params:{
+                fileName:source.fileName||null,
+                selectedScan:selected
+            },
+            result:{
+                spectra:spectra.length,
+                points:current?(current.pointCount??current.mz?.length??0):0
+            }
+        }
+    }
+
     serializeState(){
         return {
             source:this.parameters.source,

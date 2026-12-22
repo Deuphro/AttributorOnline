@@ -1131,6 +1131,22 @@ export class MassCalculatorNode extends Node{
         if(this._peakTip) this._peakTip.style.display="none"
     }
 
+    summarizeState(){
+        /* The formula under test and the calculator settings. All three are
+           short strings and numbers, so they travel as-is. The calculator has
+           no stored result: the formula mass is a read-out, not a payload. */
+        return {
+            params:{
+                formula:this.parameters.formula??"",
+                charge:this.parameters.charge??0,
+                ratio:this.parameters.ratio??0.01
+            },
+            result:{
+                mass:this.currentStoich?.mass??null
+            }
+        }
+    }
+
     serializeState(){
         return {
             formula:this.parameters.formula,

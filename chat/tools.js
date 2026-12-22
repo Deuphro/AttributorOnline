@@ -59,27 +59,27 @@ function checkOptionalInt(value) {
 const TOOLS = {
   getState: {
     description:
-      "Renvoie l'état courant du flow: pour chaque nœud son titre EXACT, son type, son statut, le nombre d'entrées/sorties, et les ports libres (freeInputs/freeOutputs). Renvoie aussi la liste des liens avec leurs index de ports. À utiliser AVANT chaque action, surtout connect, pour connaître les titres exacts et les ports disponibles.",
+      "Returns the current flow state: for each node its EXACT title, type, status, number of inputs/outputs, the free ports (freeInputs/freeOutputs) and a `summary` of its settings and latest result (loaded file, counters — never the bulk data). Also returns the list of links with their port indexes. Use BEFORE every action, especially connect, to learn the exact titles and the available ports.",
     args: {},
     validate() {
       return null;
     },
     summarize() {
-      return "Lire l'état du flow (nœuds et liens)";
+      return "Read the flow state (nodes and links)";
     }
   },
   createNode: {
     description:
-      "Crée un nœud du type indiqué dans le flow, avec le titre indiqué (titre par défaut si absent). REFUSÉ si un nœud du même titre existe déjà: dans ce cas, connecte l'existant ou choisis un titre différent.",
+      "Creates a node of the given type in the flow, with the given title (default title when absent). REFUSED if a node with the same title already exists: in that case, connect the existing one or choose a different title.",
     args: {
-      type: "string — un des types: " + Object.keys(NODE_TYPES).join(", "),
-      title: "string? — titre affiché du nœud (optionnel)",
-      x: "number? — position x (optionnel)",
-      y: "number? — position y (optionnel)"
+      type: "string — one of the types: " + Object.keys(NODE_TYPES).join(", "),
+      title: "string? — displayed node title (optional)",
+      x: "number? — x position (optional)",
+      y: "number? — y position (optional)"
     },
     validate(args) {
       if (!NODE_TYPES[args.type]) {
-        return `type inconnu: "${String(args.type)}". Types disponibles: ${Object.keys(NODE_TYPES).join(", ")}`;
+        return `unknown type: "${String(args.type)}". Available types: ${Object.keys(NODE_TYPES).join(", ")}`;
       }
       return (
         checkString(args.title, { min: 0, max: 120 }) ||

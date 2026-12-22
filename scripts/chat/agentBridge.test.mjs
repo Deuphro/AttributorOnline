@@ -31,14 +31,18 @@ const ok = (value, msg) => { if (!value) throw new Error(msg ?? "expected a trut
 
 /* --- a stand-in for the app, with the graph rules Flow.js really applies --- */
 
-const mockNode = (title, { inputs = 1, outputs = 1 } = {}) => ({
-    title,
-    inputs: Array.from({ length: inputs }, () => [0]),
-    outputs: Array.from({ length: outputs }, () => [0]),
-    constructor: { name: "MockNode" },
-    status: "floating",
-    parameters: { position: { x: 10, y: 10 } }
-})
+const mockNode = (title, { inputs = 1, outputs = 1, summarize } = {}) => {
+    const node = {
+        title,
+        inputs: Array.from({ length: inputs }, () => [0]),
+        outputs: Array.from({ length: outputs }, () => [0]),
+        constructor: { name: "MockNode" },
+        status: "floating",
+        parameters: { position: { x: 10, y: 10 } }
+    }
+    if (typeof summarize === "function") node.summarizeState = summarize
+    return node
+}
 
 class MockFlow {
     constructor() {

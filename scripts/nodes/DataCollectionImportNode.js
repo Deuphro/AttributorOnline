@@ -15,6 +15,21 @@ export class DataCollectionImportNode extends NodeWithAccordionGraph{
         this.parameters.selectedForMultiplex=[]
 this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollectionImportNode
     }
+    summarizeState(){
+        /* How many data items were imported and which one is destinated to
+           the outputs. The raw buffers stay out of the summary. */
+        return {
+            params:{
+                selectedForOutput:this.parameters.selectedForOutput??null,
+                multiplex:Array.isArray(this.parameters.selectedForMultiplex)?this.parameters.selectedForMultiplex.length:0,
+                enabledScans:Object.keys(this.parameters.enabledScans??{}).length
+            },
+            result:{
+                dataItems:Array.isArray(this.parameters.dataItems)?this.parameters.dataItems.length:0
+            }
+        }
+    }
+
     serializeState(){
         const graphState=super.serializeState?.()??{}
         return {

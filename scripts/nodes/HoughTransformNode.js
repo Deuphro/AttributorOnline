@@ -1436,6 +1436,21 @@ in half. A single XY wave is already columnar that way, but concatenating
     }
 
     /* --- persistence -------------------------------------------------- */
+    summarizeState(){
+        /* The (slope, intercept) box asked of the kernel and how many pairs
+           its detection pass found. The surface grid stays out. */
+        return {
+            params:{
+                grid:[this.parameters.gridX??null,this.parameters.gridY??null],
+                slope:[this.parameters.slopeMin??null,this.parameters.slopeMax??null],
+                intercept:[this.parameters.interceptMin??null,this.parameters.interceptMax??null]
+            },
+            result:{
+                detections:Array.isArray(this.detection)?this.detection.length:null
+            }
+        }
+    }
+
     serializeState(){
         return {
             gridX:this.parameters.gridX,

@@ -42,7 +42,7 @@ serveur. Voir §6 « Pile des chemins ».
 | **Bonus** | Animation « le bot réfléchit » (spinner orbitrap) | ✅ Fait |
 | **Bonus** | Gestion du **200 vide** (retry + repli JSON + message clair) | ✅ Fait |
 | **Bonus** | **Compaction de contexte** (fin du « au bout de quelques commandes ») | ✅ Fait |
-| **B** | `getState` par nœud (`summarizeState()` par classe) | ⏳ **RESTE À FAIRE** |
+| **B** | `getState` par nœud (`summarizeState()` par classe) | ✅ Fait |
 | **C** | Nœud de pilotage AI dédié (à part de ChatNode) | ⏳ **RESTE À FAIRE** |
 | **D** | Serveur MCP desktop (agents externes) | ⏳ **RESTE À FAIRE** |
 
@@ -69,6 +69,12 @@ serveur. Voir §6 « Pile des chemins ».
 | `styles/main.css` | Styles panneau BYOK + ligne `.chat-line.thinking`. |
 | `index.js` | MIME `.mjs` (indispensable), route `POST /api/llm/relay`. |
 | `scripts/chat/agentContract.test.mjs` | Garde anti-dérive : relit `chat/tools.js`/`chat/prompts.js`, compare TOOLS/NODE_TYPES/descriptions. **Si le registre serveur change, il faut mettre à jour le contrat ET le test.** |
+| `scripts/core/index.js` | **Chantier B** : `Node.summarizeState()` par défaut → `{ params:{}, result:{} }`. Les sous-classes l'écrasent ; le pont n'a jamais à traiter un `summary` optionnel d'un nœud sur deux. |
+| `scripts/nodes/*.js` (22 classes) | **Chantier B** : `summarizeState()` par classe — fichier chargé, réglages clés, métriques du dernier résultat. Toujours compact (`{params, result}`), jamais le payload. |
+| `scripts/chat/agentBridge.js` | **Chantier B** : `getState` agrège `node.summarizeState()` dans `summary` de chaque nœud, rubrique la description dans `freeInputs/freeOutputs`. |
+| `chat/tools.js` + `scripts/chat/agentContract.mjs` | **Chantier B** : description `getState` mentionne le `summary` (parité conservée, testée). |
+| `chat/prompts.js` + `scripts/chat/agentContract.mjs` | **Chantier B** : règle 1 → « … et le `summary` de chaque nœud » (\`summary\` échappé dans le template). |
+| `scripts/nodeState.test.mjs` | **Chantier B** : garde `summarizeState` atteint sur chaque classe enregistrée + forme `{params, result}` vérifiée sur celles qui l'écrasent. |
 
 ---
 
@@ -142,8 +148,11 @@ Aucun ne dépend d'un LLM réel (faux endpoint HTTP scripté dans le processus).
 | `relayClient.test.mjs` | Client du relais : même interface que modèle, erreur HTTP → message clair, sans messages → erreur. |
 | `agentBridge.test.mjs` | Pont navigateur (pré-existant, toujours vert). |
 
-Régressions vérifiées : `nodeWiring` 32/32, `nodeState` 74/74, `sessionStore` 58/58.
-`node --check` sur `chat/*.js`, `scripts/nodes/ChatNode.js`, `index.js`.
+Régressions vérifiées : `nodeWiring` 32/32, `nodeState` 119/119 (dont les gardes
+`summarizeState` ajoutées au Chantier B), `sessionStore` 58/58, `forestNode` 32/0
+(slices des classes inchangées malgré l'ajout des méthodes).
+`node --check` sur `chat/*.js`, `scripts/nodes/*.js`, `scripts/core/index.js`,
+`scripts/chat/agentContract.mjs`, `scripts/chat/agentBridge.js`, `index.js`.
 
 ---
 
@@ -155,8 +164,10 @@ Régressions vérifiées : `nodeWiring` 32/32, `nodeState` 74/74, `sessionStore`
 - **`createNode` exige un `title`** malgré la prose « optionnel » (quirk
   historique de `checkString`, reproduit à l'identique dans le contrat).
 - **Fenêtres de contexte étroites** (ex. équivalents Llama 8k) : la compaction
-  aide pour 4-5 actions, mais un très gros flow saturera vite `getState` — le
-  chantier B (résumé par nœud) est la vraie solution de fond.
+  aide pour 4-5 actions. Depuis le Chantier B, `getState` renvoie un `summary`
+  compact par nœud (`{params, result}` — jamais le payload), donc un très gros
+  flow reste lisible par l'agent ; seuls les `links`/`freeInputs`/`freeOutputs`
+  (structurés, petits) accompagnent les 22 résumés.
 - `require(esm)` nécessite Node ≥ 22.12 (Electron 45 OK, vérifié en v26).
 - `/chat/` n'est PAS servi au navigateur : le relais et le code serveur ne
   fuient jamais côté client (404 volontaire).
@@ -167,9 +178,10 @@ Régressions vérifiées : `nodeWiring` 32/32, `nodeState` 74/74, `sessionStore`
 
 ## 9. Prochaines actions (par ordre)
 
-1. **Chantier B** — `getState` enrichi : contrat `summarizeState()` par classe
-   de nœud (params + métriques), agrégation dans `AgentBridge.getState`,
-   consommé par l'agent, l'export de session, et plus tard le headless.
+1. **Chantier B fait** — `summarizeState()` par classe de nœud (params compacts
+   + métriques), agrégé dans `AgentBridge.getState` sous `summary`, gardé par
+   `nodeState.test.mjs`. Reste un reliquat éventuel : un test ciblé du contenu
+   d'un `summary` réel (ex. Trimmer après un trim simulé).
 2. **Chantier C** — nœud de pilotage AI dédié (à part de ChatNode) : historique
    d'actions tracé, état « agent occupé », config endpoint.
 3. **Chantier D** — serveur MCP desktop (agents externes pilotent Attributor) :

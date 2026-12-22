@@ -883,6 +883,20 @@ export class SankeyNode extends NodeWithRightAccordionGraph {
         this.outputs[0] = published.length ? published : null
     }
 
+    summarizeState() {
+        /* The way the diagram is read (sort, grouping) and how many input
+           collections feed it. The D3 graph itself stays out. */
+        return {
+            params:{
+                sortMode:this.parameters.sortMode??null,
+                groupMode:this.parameters.groupMode??null
+            },
+            result:{
+                collections:Array.isArray(this.lastCollections)?this.lastCollections.length:0
+            }
+        }
+    }
+
     serializeState() {
         return {
             sortMode: this.parameters.sortMode,

@@ -2795,6 +2795,28 @@ export class AttributionNode extends NodeWithAccordion{
        attributions and the table are all DERIVED, so keeping them would mean a
        reload showing results computed from settings that may have changed since.
        Only the INTENTIONS travel. */
+    summarizeState(){
+        /* The attribution question (groups, charge, window) and how many
+           readings the last resolve published. Only counts and short lists
+           travel: the proposals themselves stay in the node. */
+        const combining=Array.isArray(this.parameters?.combining)
+            ?this.parameters.combining.map(group=>group.group).slice(0,8):null
+        const ionising=Array.isArray(this.parameters?.ionising)
+            ?this.parameters.ionising.map(group=>group.group).slice(0,8):null
+        return {
+            params:{
+                ppm:this.parameters?.ppm??10,
+                charge:[this.parameters?.chargeMin??null,this.parameters?.chargeMax??null],
+                bestMatches:this.parameters?.bestMatches??1,
+                combining,
+                ionising
+            },
+            result:{
+                attributed:Array.isArray(this.attributions)?this.attributions.length:null
+            }
+        }
+    }
+
     serializeState(){
         /* Les listes sont ÉCRITES sous leur forme lue, donc une session
            enregistrée contient déjà les bornes. Une session plus ancienne, elle,

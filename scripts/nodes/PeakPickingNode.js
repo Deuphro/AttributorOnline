@@ -1265,6 +1265,25 @@ if(!this.graph) return
     //copy of the traversal, identical to TrimmerNode's, and both now delegate
     //to the flow.
 
+    summarizeState(){
+        /* The classifier and filtration settings plus what the last resolve
+           kept. Counts only: pairsData carries no wave data. */
+        const totals=this.multiplexTotals??null
+        return {
+            params:{
+                slope:this.parameters.slope??null,
+                filtrationMode:this.parameters.filtrationMode??null,
+                sumPeakIntensities:this.parameters.sumPeakIntensities!==false,
+                z:this.parameters.z??null
+            },
+            result:{
+                pairs:this.pairsData?.count??null,
+                kept:totals?.keptTotal??null,
+                total:totals?.pairsTotal??null
+            }
+        }
+    }
+
     serializeState(){
         return {
             slope: this.parameters.slope,

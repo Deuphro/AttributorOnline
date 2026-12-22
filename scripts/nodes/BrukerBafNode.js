@@ -43,6 +43,26 @@ export class BrukerBafNode extends NodeWithAccordion{
         super.registered(e)
         this.renderAccordion()
     }
+    summarizeState(){
+        /* The acquisition facts the agent can reason on — file, profile mode,
+           the m/z span and the peak count. The spectra arrays stay out. */
+        const source=this.parameters?.source??{}
+        return {
+            params:{
+                fileName:source.fileName||null,
+                mode:source.mode??null,
+                mzMin:source.mzMin??null,
+                mzMax:source.mzMax??null
+            },
+            result:{
+                spectra:Array.isArray(source.spectra)?source.spectra.length:0,
+                pointCount:source.pointCount??0,
+                maxIntensity:source.maxIntensity??null,
+                error:source.error??null
+            }
+        }
+    }
+
     serializeState(){
         /* The .baf payload itself is not written here: the three raw files are
            tens of megabytes, and a session that carried them would be larger

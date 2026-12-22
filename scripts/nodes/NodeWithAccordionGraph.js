@@ -43,6 +43,15 @@ export class NodeWithAccordionGraph extends Node{
     onGraphHoverChange(info){
         //override in subclasses
     }
+    summarizeState(){
+        /* A graph node is summarised by what it shows: the trace count. Rich
+           subclasses override this and keep the graph half they inherit. */
+        return {
+            params:{},
+            result:{ traces:this.graph?.traces?.length??0 }
+        }
+    }
+
     serializeState(){
         if(!this.graph){
             return null

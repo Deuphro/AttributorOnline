@@ -112,6 +112,12 @@ const AgentBridge = {
         freeOutputs: outputs.filter((j) => !(usedOut.get(node)?.has(j))),
         position: node.parameters?.position
           ? { x: node.parameters.position.x, y: node.parameters.position.y }
+          : null,
+        /* Chantier B: wherever the node knows how to summarise what it holds
+           (file, settings, result counts), that summary rides with the state —
+           always compact, never the data itself. */
+        summary: typeof node.summarizeState === "function"
+          ? node.summarizeState()
           : null
       });
     }

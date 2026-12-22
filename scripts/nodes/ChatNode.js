@@ -848,6 +848,22 @@ export class ChatNode extends Node{
             this.socket=null
         }
     }
+    summarizeState(){
+        /* The room and nick the agent addresses, and whether the chat is
+           connected right now. Nothing else: the socket and the log are
+           this visit's, and the session file agrees. */
+        return {
+            params:{
+                room:this.parameters.room??null,
+                nick:this.parameters.nick??null,
+                byok:!!this.parameters.byok?.enabled
+            },
+            result:{
+                connected:this.socket?this.socket.readyState===1:false
+            }
+        }
+    }
+
     serializeState(){
         /* Only the three fields the user typed. The socket, the log and the
            retry counter belong to THIS visit: storing them would make the

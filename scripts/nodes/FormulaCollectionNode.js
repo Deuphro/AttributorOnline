@@ -3437,6 +3437,30 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
     }
 
     /* --- the two halves of the state, and the restorations -------------- */
+    summarizeState(){
+        /* The reading the user set (view, filter, sort) and the collection
+           behind it. Formula objects never travel: only names and sizes. */
+        const current=Array.isArray(this.collections)
+            ?this.collections.find(collection=>collection.name===this.parameters.current)
+            :null
+        const currentSize=current
+            ?current.formulas?.length??current.entries?.length??null
+            :null
+        return {
+            params:{
+                view:this.parameters.view??null,
+                filter:this.parameters.filter??null,
+                sort:this.parameters.sort??null,
+                ppmWindow:this.parameters.ppmWindow??null
+            },
+            result:{
+                collections:Array.isArray(this.collections)?this.collections.length:0,
+                current:current?.name??this.parameters.current??null,
+                size:currentSize
+            }
+        }
+    }
+
     serializeState(){
         /* Only the CHOICES are stored, never the chemistry.
 

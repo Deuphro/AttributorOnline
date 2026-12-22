@@ -1278,6 +1278,23 @@ export class TrimmerNode extends NodeWithAccordion{
        links, so spelling it out in the state would mean saying it twice — here,
        and in every session file — for something a resolve can read off the
        graph in one line. */
+    summarizeState(){
+        /* What the trim is set to and what the LAST run kept. Only counts
+           travel: the waves themselves stay out of the summary. */
+        const totals=this.trimResult??this.multiplexTotals??null
+        return {
+            params:{
+                method:this.parameters.method??"passthrough",
+                lowBound:this.parameters.lowBound??null,
+                highBound:this.parameters.highBound??null,
+                logY:!!this.parameters.logY
+            },
+            result:totals
+                ?{ kept:totals.keptCount??null, total:totals.totalCount??null, inputs:totals.inputs??null }
+                :{}
+        }
+    }
+
     serializeState(){
         return {
             method:this.parameters.method,

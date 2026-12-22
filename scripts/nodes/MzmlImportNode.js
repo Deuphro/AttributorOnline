@@ -76,6 +76,21 @@ export class MzmlImportNode extends NodeWithAccordion{
     }
     // ---------------------------------------------------------------------
     // SERIALISATION (state persistence)
+    summarizeState(){
+        /* The file and how many spectra it decoded. The raw XML text is not
+           summarised — it is the whole payload, and nothing there is a count. */
+        const mzml=this.parameters?.mzml??{}
+        return {
+            params:{
+                fileName:mzml.fileName||null
+            },
+            result:{
+                spectra:Array.isArray(this._parsedWaves)?this._parsedWaves.length:0,
+                error:mzml.error??null
+            }
+        }
+    }
+
     serializeState(){
         return {
             source: {

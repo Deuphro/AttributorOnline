@@ -759,4 +759,17 @@ export class SimpleXYPlotNode extends NodeWithRightAccordionGraph{
     }
 
 
+    summarizeState(){
+        /* A viewer is summarised by what it holds on screen: the trace count
+           and how many points each trace carries. The waves stay out. */
+        const traces=(this.graph?.traces??[]).map(trace=>({
+            title:trace?.title??null,
+            points:Number.isFinite(trace?.pointCount)?trace.pointCount:0
+        }))
+        return {
+            params:{},
+            result:{ traces }
+        }
+    }
+
 }

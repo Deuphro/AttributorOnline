@@ -1645,6 +1645,21 @@ export class MatchingCenterNode extends NodeWithRightAccordionGraph {
     /* --------------------------------------------------------------- */
     /* state                                                           */
 
+    summarizeState(){
+        /* The matching configuration and how many sources feed it. The
+           marriages and tests stay out: they are the payload, not summary. */
+        return {
+            params:{
+                ppm:this.parameters?.ppm??10,
+                activeSource:this.activeSourceIndex??0,
+                enabledRules:this.enabledRules?.size??0
+            },
+            result:{
+                sources:Array.isArray(this.lastSources)?this.lastSources.length:0
+            }
+        }
+    }
+
     serializeState() {
         return {
             ruleOrder: [...this.ruleOrder],

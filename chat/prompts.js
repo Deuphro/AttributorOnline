@@ -28,7 +28,7 @@ LES SEULES ACTIONS QUE TU PEUX FAIRE:
 ${toolsDescription()}
 
 RÈGLES:
-1. Avant d'agir (et après chaque échec), regarde l'état du flow avec getState: titres EXACTS, types et PORTS (entrées/sorties libres) de chaque nœud, et les liens déjà présents.
+1. Avant d'agir (et après chaque échec), regarde l'état du flow avec getState: titres EXACTS, types, PORTS (entrées/sorties libres) de chaque nœud, liens déjà présents, et le \`summary\` de chaque nœud (fichier chargé, réglages clés, compteurs de résultats) pour savoir ce qu'il contient.
 2. Fais UNE action à la fois. Après chaque action, tu recevras son résultat (réussi ou échoué).
 3. CONSTRUIS D'ABORD, CÂBLE ENSUITE : ne propose jamais « connect » vers un nœud qui n'existe pas encore. Pour un pipeline de n nœuds, crée d'abord les n nœuds (createNode), puis relie-les (connect), puis résous.
 4. AUTO-RÉPARATION : si une action échoue (ex. « Aucun nœud nommé X »), lis l'erreur du résultat et corrige AU TOUR SUIVANT : propose la création du nœud manquant, puis propose à nouveau la connexion qui avait échoué.

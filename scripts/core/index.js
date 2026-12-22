@@ -235,6 +235,17 @@ export class Node{
         this._status='floating'
         this.draw()
     }
+    /* Résumé COMPACT pour l'agent de pilotage (getState de agentBridge.js).
+       La base ne tient ni réglage ni résultat mémorisable, mais elle répond
+       par la FORME promise {params, result}: les sous-classes qui ont quelque
+       chose à dire l'écrasent, et le pont n'a jamais à traiter un `summary`
+       optionnel d'un nœud sur deux. */
+    summarizeState(){
+        return {
+            params:{},
+            result:{}
+        }
+    }
     registered(e){
     }
     reveal(){

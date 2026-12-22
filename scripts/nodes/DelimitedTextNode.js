@@ -29,6 +29,21 @@ export class DelimitedTextNode extends NodeWithAccordion{
         super.registered(e)
         this.renderAccordion()
     }
+    summarizeState(){
+        /* Compact payload for the agent's getState: the file loaded and how
+           many (x,y) pairs it parsed, never the raw text itself. */
+        const source=this.parameters?.source??{}
+        return {
+            params:{
+                fileName:source.fileName||null,
+                labels:source.labels??null
+            },
+            result:{
+                points:Array.isArray(source.pairs)?source.pairs.length:0
+            }
+        }
+    }
+
     serializeState(){
         return {
             source:this.parameters.source,

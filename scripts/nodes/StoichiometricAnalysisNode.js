@@ -3166,6 +3166,23 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.renderAll()
     }
 
+    summarizeState(){
+        /* The element set and the count of pinned groups per rank. The
+           lattice itself stays out: it is the payload, not a summary. */
+        const pinned=this.parameters?.pinnedGroups??{}
+        const pinnedTotal=Object.values(pinned).reduce((sum,keys)=>sum+(Array.isArray(keys)?keys.length:0),0)
+        return {
+            params:{
+                elements:Array.isArray(this.parameters?.elements)?this.parameters.elements:null,
+                patterns:Array.isArray(this.parameters?.patterns)?this.parameters.patterns:null,
+                fit:Object.keys(this.parameters?.fit?.byRank??{}).map(Number).filter(Number.isInteger)??null
+            },
+            result:{
+                pinnedGroups:pinnedTotal
+            }
+        }
+    }
+
     serializeState(){
         const pinnedGroups={}
         for(const [rank,keys] of Object.entries(this.parameters.pinnedGroups??{})){

@@ -19,7 +19,7 @@
     scripts/nodeSource.mjs now reads the modules that replaced it.
    ------------------------------------------------------------------------- */
 import {readFileSync} from "fs"
-import {blocks,parents,DUPLICATE_CLASSES,balancedObject,defines,reaches} from "./nodeSource.mjs"
+import {blocks,parents,DUPLICATE_CLASSES,balancedObject,defines,reaches,stripComments} from "./nodeSource.mjs"
 
 let passed=0
 const failures=[]
@@ -104,6 +104,28 @@ for(const name of RESTORABLE){
     })
     test(`${name} can read that state back`,()=>{
         ok(reaches(name,"restoreState"),`${name} saves a state it cannot read back`)
+    })
+}
+
+console.log("a node the agent can act on can say what it holds")
+for(const name of RESTORABLE){
+    /* Chantier B: getState (chat/agentBridge.js) calls summarizeState on every
+       node. The base Node supplies a default, so `reaches` is the contract: a
+       registered node that lost every summary would still answer, but one that
+       never reaches the method at all would leave the agent blind. */
+    test(`${name} summarises itself for the agent`,()=>{
+        ok(reaches(name,"summarizeState"),`${name} has no summarizeState: getState cannot tell the agent what it holds`)
+    })
+}
+for(const name of [...blocks.keys()].sort()){
+    /* One shape, everywhere: the agent prompt promises `summary` with `params`
+       and `result`, so a class that writes its own summary must keep BOTH
+       halves. Catches a copy-paste that returns a flat object instead. */
+    if(!defines(blocks.get(name),"summarizeState")) continue
+    test(`${name} summary keeps the { params, result } shape`,()=>{
+        const body=stripComments(blocks.get(name))
+        ok(/\bparams\s*:/.test(body),`${name} summarizeState returns no params key`)
+        ok(/\bresult\s*:/.test(body),`${name} summarizeState returns no result key`)
     })
 }
 

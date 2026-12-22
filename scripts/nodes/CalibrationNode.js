@@ -1137,6 +1137,26 @@ export class CalibrationNode extends NodeWithAccordion{
         this.graph?.drawGraph()
     }
 
+    summarizeState(){
+        /* The calibration mode, the fitted coefficients and how many reference
+           points anchored the fit. Enough to judge whether the node is set. */
+        const calibration=this.calibrationResult??null
+        const refs=Array.isArray(calibration?.refPoints)?calibration.refPoints.length:null
+        const coeffs=this.parameters?.calibrationCoeffs??null
+        return {
+            params:{
+                calibrationMode:this.parameters?.calibrationMode??null,
+                useCollectionErrors:this.parameters?.useCollectionErrors!==false,
+                show3DSurface:!!this.parameters?.show3DSurface
+            },
+            result:{
+                fitted:Array.isArray(coeffs)?coeffs.length:null,
+                refPoints:refs,
+                is2D:calibration?.is2D??null
+            }
+        }
+    }
+
     serializeState(){
         return {
             calibrationMode:this.parameters.calibrationMode,

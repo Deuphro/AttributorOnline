@@ -317,6 +317,22 @@ export class MZMLExportNode extends NodeWithAccordion{
         setTimeout(()=>URL.revokeObjectURL(url),1000)
     }
 
+    summarizeState(){
+        /* The export target and how many waves are waiting on the input.
+           The waves themselves never leave the node. */
+        return {
+            params:{
+                fileName:this.parameters.fileName??null,
+                compression:this.parameters.compression??null,
+                precision:this.parameters.precision??null
+            },
+            result:{
+                waves:Array.isArray(this.inputWaves)?this.inputWaves.length:0,
+                enabled:Array.isArray(this.inputWaves)?this.inputWaves.reduce((sum,wave,index)=>sum+((this.enabledByWave?.get(wave)??this.parameters.enabled!==false)?1:0),0):0
+            }
+        }
+    }
+
     serializeState(){
         return {
             enabled:!!this.parameters.enabled,

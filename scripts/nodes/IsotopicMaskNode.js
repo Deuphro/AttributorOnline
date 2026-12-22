@@ -545,6 +545,20 @@ export class IsotopicMaskNode extends NodeWithAccordion {
         content.appendChild(list)
     }
 
+    summarizeState(){
+        /* The mask window and how many formulas the funnel left standing.
+           Counts only, so a large collection never floods the agent. */
+        return {
+            params:{
+                ppm:this.parameters?.ppm??10
+            },
+            result:{
+                attributions:Array.isArray(this.attributions)?this.attributions.length:null,
+                excluded:this.excludedInputs?.size??0
+            }
+        }
+    }
+
     serializeState(){
         return {
             ppm:this.parameters?.ppm??10,
