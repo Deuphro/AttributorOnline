@@ -213,11 +213,10 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const scroller=CE("div",{className:"sa-views"},[])
         stylize(scroller,{
             height:"100%",
-            overflowY:"auto",
-            overflowX:"hidden",
-            display:"grid",
+            overflow:"hidden",
+            display:"flex",
+            flexDirection:"column",
             gap:"6px",
-            alignContent:"start",
             padding:"6px",
             boxSizing:"border-box"
         })
@@ -225,7 +224,13 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.viewPanels.main=this.discreetAccordion(`${label} — stoichiometric cloud`,{
             onUnfold:()=>requestAnimationFrame(()=>this.plot?.handleResize?.())
         })
-        this.viewPanels.cubes=this.discreetAccordion("Rank cubes — one per rank",{folded:false})
+        this.viewPanels.cubes=this.discreetAccordion("Rank cubes — one per rank",{
+            folded:false,
+            column:true,
+            onUnfold:()=>requestAnimationFrame(()=>{
+                for(const entry of this.rankCubes??[]) entry.plot?.handleResize?.()
+            })
+        })
         scroller.append(this.viewPanels.main.DOMelt.container,this.viewPanels.cubes.DOMelt.container)
         this.rankCubes=[]                 // [{rank,panel,host,plot,built}]
         this.setupMainView()
@@ -233,7 +238,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.renderRankCubePanels()
     }
 
-    discreetAccordion(title,{folded=false,onUnfold=null}={}){
+    discreetAccordion(title,{folded=false,onUnfold=null,column=false}={}){
         const container=CE("div",{className:"sa-discreet-panel"},[])
         stylize(container,{
             display:"flex",
@@ -241,6 +246,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             minHeight:"0",
             minWidth:"0",
             overflow:"hidden",
+            flex:folded?"0 0 auto":"1 1 0",
             border:"1px solid rgba(255,255,255,0.12)",
             borderRadius:"4px",
             background:"rgba(255,255,255,0.025)"
@@ -265,7 +271,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const caret=CE("span",{},["▾"])
         stylize(caret,{width:"1em",display:"inline-block",textAlign:"center"})
         const label=CE("span",{},[title])
-        stylize(label,{flex:"1 1 auto"})
+        stylize(label,{flex:"1 1 auto",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"})
         const hint=CE("span",{},["click to fold"])
         stylize(hint,{fontWeight:"normal",opacity:"0.5"})
         head.append(caret,label,hint)
@@ -274,12 +280,28 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             minHeight:"0",
             minWidth:"0",
             flex:"1 1 auto",
-            overflow:"auto"
+            overflow:column?"hidden":"auto",
+            ...(column?{display:"flex",flexDirection:"column",gap:"6px",padding:"2px"}:{})
         })
         container.append(head,content)
         let isFolded=!!folded
+        /* Le panneau PLIÉ rend la main à son en-tête (flex 0 0 auto) ; le
+           panneau DÉPLIÉ se partage l'espace restant (flex 1 1 0) avec les
+           autres dépliés — c'est le conteneur flex de l'écran qui tranche, et
+           chaque plot se redimensionne par son handleResize observé. */
+        let contentDisplay=column?"flex":"block"
         const apply=()=>{
-            content.style.display=isFolded?"none":"block"
+            if(isFolded){
+                /* Se souvenir du display du contenu (grid/flex posé par le
+                   setup) pour le rendre au dépliage au lieu de l'écraser. Un
+                   fold() déjà plié ne doit pas capturer "none" comme retour. */
+                if(content.style.display!=="none") contentDisplay=content.style.display||contentDisplay
+                content.style.display="none"
+                container.style.flex="0 0 auto"
+            }else{
+                content.style.display=contentDisplay
+                container.style.flex="1 1 0"
+            }
             caret.textContent=isFolded?"▸":"▾"
             hint.textContent=isFolded?"click to unfold":"click to fold"
             head.setAttribute("aria-expanded",isFolded?"false":"true")
@@ -342,8 +364,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.plotHost=CE("div",{className:"sa-plot-host"},[])
         stylize(this.plotHost,{
             position:"relative",
-            minHeight:"320px",
-            height:"min(60vh, 560px)",
+            minHeight:"0",
+            height:"auto",
             border:"1px solid rgba(255,255,255,0.14)",
             borderRadius:"4px",
             overflow:"hidden"
@@ -568,13 +590,17 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             const entry={rank,panel:null,host:null,plot:null,built:false,folds:rank>1}
             entry.panel=this.discreetAccordion(`Rank ${rank} — ${rank===1?"cascade":"stacked surfaces"}`,{
                 folded:entry.folds,
-                onUnfold:()=>this.ensureRankCube(entry)
+                column:true,
+                onUnfold:()=>{
+                    this.ensureRankCube(entry)
+                    requestAnimationFrame(()=>entry.plot?.handleResize?.())
+                }
             })
             const host=CE("div",{className:"sa-plot-host rank-cube"},[])
             stylize(host,{
                 position:"relative",
-                minHeight:"320px",
-                height:"min(50vh, 440px)",
+                minHeight:"0",
+                flex:"1 1 auto",
                 border:"1px solid rgba(255,255,255,0.14)",
                 borderRadius:"4px",
                 overflow:"hidden"
