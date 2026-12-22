@@ -65,10 +65,10 @@ function hostAllowed(endpoint) {
   try {
     url = new URL(endpoint);
   } catch {
-    return { allowed: false, reason: "URL d'endpoint invalide." };
+    return { allowed: false, reason: "Invalid endpoint URL." };
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    return { allowed: false, reason: "Seuls http:// et https:// sont acceptés." };
+    return { allowed: false, reason: "Only http:// and https:// are accepted." };
   }
   if (isLoopbackIp(url.hostname)) return { allowed: true, hostname: url.hostname };
   if (allowlistEnv.wildcard) return { allowed: true, hostname: url.hostname };
@@ -82,7 +82,7 @@ function hostAllowed(endpoint) {
   return {
     allowed: false,
     reason:
-      "Cet hôte d'endpoint n'est pas autorisé par le relais. Ajoutez-le via la variable AI_RELAY_ALLOWED_HOSTS (séparée par des virgules) ou définissez-la à \"*\" en local uniquement."
+      "This endpoint host is not allowed by the relay. Add it via the AI_RELAY_ALLOWED_HOSTS variable (comma-separated) or set it to \"*\" for local use only."
   };
 }
 
@@ -124,7 +124,7 @@ function sendJson(res, status, obj) {
 
 async function handleRelay(req, res, { config = {} } = {}) {
   if (String(req.headers["content-type"] || "").indexOf("application/json") === -1) {
-    return sendJson(res, 400, { error: { message: "Content-Type doit être application/json." } });
+    return sendJson(res, 400, { error: { message: "Content-Type must be application/json." } });
   }
 
   const ip =
@@ -133,14 +133,14 @@ async function handleRelay(req, res, { config = {} } = {}) {
     req.socket.remoteAddress ||
     "?";
   if (rateLimit(ip)) {
-    return sendJson(res, 429, { error: { message: "Trop de requêtes relais. Réessayez dans une minute." } });
+    return sendJson(res, 429, { error: { message: "Too many relay requests. Try again in a minute." } });
   }
 
   let body;
   try {
     body = JSON.parse(await readBody(req));
   } catch {
-    return sendJson(res, 400, { error: { message: "Corps JSON invalide." } });
+    return sendJson(res, 400, { error: { message: "Invalid JSON body." } });
   }
 
   const baseUrl = String(body?.baseUrl || "").trim();
@@ -149,10 +149,10 @@ async function handleRelay(req, res, { config = {} } = {}) {
   const messages = body?.messages;
 
   if (!baseUrl || !model) {
-    return sendJson(res, 400, { error: { message: "baseUrl et model sont requis." } });
+    return sendJson(res, 400, { error: { message: "baseUrl and model are required." } });
   }
   if (!Array.isArray(messages) || messages.length === 0) {
-    return sendJson(res, 400, { error: { message: "messages doit être un tableau non vide." } });
+    return sendJson(res, 400, { error: { message: "messages must be a non-empty array." } });
   }
 
   const { buildEndpoint } = await import(MODEL_CLIENT_URL);
@@ -160,7 +160,7 @@ async function handleRelay(req, res, { config = {} } = {}) {
   try {
     endpoint = buildEndpoint(baseUrl);
   } catch (e) {
-    return sendJson(res, 400, { error: { message: e?.message || "baseUrl invalide." } });
+    return sendJson(res, 400, { error: { message: e?.message || "invalid baseUrl." } });
   }
   const check = hostAllowed(endpoint);
   if (!check.allowed) {
@@ -191,7 +191,7 @@ async function handleRelay(req, res, { config = {} } = {}) {
     const status = error?.status && error.status >= 400 && error.status < 600 ? error.status : null;
     sendJson(res, status || (error?.cors ? 502 : 500), {
       error: {
-        message: error?.message || "Erreur du relais.",
+        message: error?.message || "Relay error.",
         status: error?.status || null,
         retryable: Boolean(error?.retryable),
         cors: Boolean(error?.cors),

@@ -32,7 +32,7 @@ export class ModelClientError extends Error {
 export function buildEndpoint(baseUrl) {
   const raw = String(baseUrl ?? "").trim();
   if (!raw) {
-    throw new ModelClientError("Une URL d'endpoint est requise pour appeler un modèle.", { code: "no-base-url" });
+    throw new ModelClientError("An endpoint URL is required to call a model.", { code: "no-base-url" });
   }
   const withoutQuery = raw.split("?")[0];
   if (/(\/chat\/completions)$/.test(withoutQuery)) return withoutQuery;
@@ -156,7 +156,7 @@ export function createModelClient({
 
   async function chat({ messages = [], tools = null, toolChoice = "auto", jsonMode = false, timeoutMs: callTimeoutMs = null } = {}) {
     if (!Array.isArray(messages) || messages.length === 0) {
-      throw new ModelClientError("chat() attend un tableau `messages` non vide.", { code: "no-messages" });
+      throw new ModelClientError("chat() expects a non-empty `messages` array.", { code: "no-messages" });
     }
     /* Certains providers rejettent response_format (erreur 4xx). On retombe
        alors sur la promesse de JSON du system prompt, comme le faisait Ollama
@@ -200,7 +200,7 @@ export function createModelClient({
           continue;
         }
         throw new ModelClientError(
-          `L'endpoint a répondu avec un contenu vide (200). Le modèle n'a rien renvoyé (finish_reason: ${out.finishReason ?? "n/a"}). Réessayez ou essayez un autre modèle.`,
+          `The endpoint returned an empty content (200). The model returned nothing (finish_reason: ${out.finishReason ?? "n/a"}). Try again or try another model.`,
           { code: "empty-response", retryable: true }
         );
       } catch (error) {
@@ -218,7 +218,7 @@ export function createModelClient({
           throw error;
         }
         if (isAbortError(error)) {
-          const wrapped = new ModelClientError(`Délai dépassé après ${Math.round(effectiveTimeout / 1000)}s sur ${endpoint}`, {
+          const wrapped = new ModelClientError(`Timed out after ${Math.round(effectiveTimeout / 1000)}s on ${endpoint}`, {
             code: "timeout",
             retryable: true
           });
@@ -232,12 +232,12 @@ export function createModelClient({
         /* Un TypeError nu est typiquement un échec réseau navigable — dont
            CORS, qui ne se répare pas tout seul : on le remonte, pas de retry. */
         throw new ModelClientError(
-          `Impossible de joindre ${endpoint} (${error?.message ?? error}). Si vous êtes dans le navigateur, vérifiez que l'endpoint autorise les requêtes CORS ou utilisez le relais serveur.`,
+          `Could not reach ${endpoint} (${error?.message ?? error}). If you are in the browser, check that the endpoint allows CORS requests or use the server relay.`,
           { cors: true }
         );
       }
     }
-    throw new ModelClientError("Nombre maximal de tentatives atteint.", { code: "max-attempts" });
+    throw new ModelClientError("Maximum number of attempts reached.", { code: "max-attempts" });
   }
 
   return { chat, endpoint };

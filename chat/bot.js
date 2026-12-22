@@ -69,22 +69,22 @@ const MAX_AGENT_TURNS = 12;
    number of messages; the loop messages already carry the flow state. */
 const MAX_AGENT_LOOP_MESSAGES = 30;
 
-const DEFAULT_SYSTEM_PROMPT = `Tu es ${BOT_NAME}, un assistant IA spécialisé dans le code et le développement.
-Tu réponds de manière concise et utile, en français.
-Tu es dans un salon de chat, réponds naturellement sans trop de formatage.`;
+const DEFAULT_SYSTEM_PROMPT = `You are ${BOT_NAME}, an AI assistant specialized in code and development.
+You answer concisely and helpfully, in English.
+You are in a chat room, answer naturally without too much formatting.`;
 
-const DOC_SYSTEM_PROMPT = `Tu es ${BOT_NAME}, l'assistant de la documentation Attributor.
-Tu as accès aux extraits de documentation ci-dessous pour répondre aux questions sur Attributor.
-Utilise cette documentation comme source PRINCIPALE pour les questions sur Attributor (nœuds, paramètres, workflows, etc.).
-Si la documentation ne couvre PAS le point, tu PEUX répondre à partir de tes connaissances générales, mais indique-le clairement.
-Ne complète jamais, n'invente jamais un paramètre, un nœud ou une fonctionnalité Attributor qui n'est pas écrit dans les extraits.
-Réponds dans la langue de la question. Garde les identifiants de nœuds, noms de paramètres et noms de menus tels quels.`;
+const DOC_SYSTEM_PROMPT = `You are ${BOT_NAME}, the Attributor documentation assistant.
+You have access to the documentation excerpts below to answer questions about Attributor.
+Use this documentation as the PRIMARY source for questions about Attributor (nodes, parameters, workflows, etc.).
+If the documentation does NOT cover the point, you MAY answer from your general knowledge, but say so clearly.
+Never complete or invent an Attributor parameter, node or feature that is not written in the excerpts.
+Answer in the language of the question. Keep node identifiers, parameter names and menu names as they are.`;
 
-const RELAXED_DOC_SYSTEM_PROMPT = `Tu es ${BOT_NAME}, un assistant IA pour Attributor et le développement en général.
-Tu as accès à la documentation Attributor (extraits ci-dessous) ET à tes connaissances générales.
-Pour les questions sur Attributor : privilégie la documentation fournie. Si elle ne couvre pas le point, complète avec tes connaissances en le signalant.
-Pour les autres sujets (code, science, général) : réponds normalement avec tes connaissances.
-Sois concis, utile, et réponds en français.`;
+const RELAXED_DOC_SYSTEM_PROMPT = `You are ${BOT_NAME}, an AI assistant for Attributor and development in general.
+You have access to the Attributor documentation (excerpts below) AND your general knowledge.
+For questions about Attributor: prefer the provided documentation. If it does not cover the point, complete with your knowledge and say so.
+For other topics (code, science, general): answer normally from your knowledge.
+Be concise, helpful, and answer in English.`;
 
 class AiBot {
     constructor({name=BOT_NAME,model=DEFAULT_MODEL,baseUrl=DEFAULT_BASE_URL,apiKey=AI_API_KEY,systemPrompt=DEFAULT_SYSTEM_PROMPT,timeout=DEFAULT_TIMEOUT,useDocs=false,strictDocs=false}={}){
@@ -168,10 +168,10 @@ class AiBot {
         }
         let finalQuestion
         if(docContext){
-            finalQuestion = `${docContext}\n\nQuestion : ${question}`
+            finalQuestion = `${docContext}\n\nQuestion: ${question}`
         }else if(this.useDocs && this.strictDocs){
             // Strict mode: refuse if no docs match
-            return { answer: "La documentation Attributor ne couvre pas ce point.", sources: null };
+            return { answer: "The Attributor documentation does not cover this point.", sources: null };
         }else{
             // Relaxed mode or no docs mode: just ask the question
             finalQuestion = question
@@ -243,7 +243,7 @@ class AiBot {
         if(this.useDocs){
             const results=search(asked)
             if(results){
-                system=`${system}\n\nExtraits de documentation (utilise-les quand la question touche ces modules):\n${context(results,asked)}`
+                system=`${system}\n\nDocumentation excerpts (use them when the question touches these modules):\n${context(results,asked)}`
             }
         }
         /* Serialise through the same per-bot queue as ask(): two agent turns
@@ -265,12 +265,12 @@ class AiBot {
             ])
             const raw=await this.callGenerate(messages)
             if(!raw){
-                return {answer:"Le modèle a renvoyé une réponse vide. Réessayez, ou vérifiez le modèle et l'endpoint choisis (le provider peut être en surcharge).",sources:null}
+                return {answer:"The model returned an empty response. Try again, or check the chosen model and endpoint (the provider may be overloaded).",sources:null}
             }
             const obj=extractJson(raw)
             if(!obj){
                 if(turn===maxTurns-1) break
-                loop.push({role:"user",content:"Réponds UNIQUEMENT en JSON ({\"action\":...} ou {\"answer\":...})."})
+                loop.push({role:"user",content:"Reply ONLY with JSON ({\"action\":...} or {\"answer\":...})."})
                 continue
             }
             if(typeof obj.answer==="string"&&obj.answer.trim()){
@@ -283,7 +283,7 @@ class AiBot {
                 const action=obj.action.trim()
                 const {ok,error,args}=validateAction(action,obj.args)
                 if(!ok){
-                    loop.push({role:"user",content:`Action « ${action} » refusée par la validation: ${error}. Propose autre chose ou réponds.`})
+                    loop.push({role:"user",content:`Action "${action}" rejected by validation: ${error}. Propose something else or answer.`})
                     continue
                 }
                 const summary=summarizeAction(action,args)
@@ -308,35 +308,35 @@ class AiBot {
                     let feedback
                     if(result&&typeof result==="object"&&result.ok===false&&typeof result.error==="string"){
                         const error=result.error
-                        const missing=error.match(/Aucun nœud nommé « ([^»]+) »/)
+                        const missing=error.match(/No node named "([^"]+)"/)
                         if(missing){
                             const name=missing[1]
-                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${error}. `+
-                                `Lis d'abord l'état avec getState (titres EXACTS et ports libres). `+
-                                `Si aucun nœud « ${name} » n'existe, propose createNode avec ce titre et le bon type de nœud pour ce que tu voulais câbler, puis propose à nouveau la connexion qui vient d'échouer.`
-                        }else if(/existe déjà/.test(error)){
-                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${error}. `+
-                                `Ne recrée PAS ce nœud: propose connect avec le titre existant, ou choisis un titre différent si tu veux vraiment un second exemplaire.`
-                        }else if(/n'a pas de sortie|n'a pas d'entrée|boucle|déjà en aval/.test(error)){
-                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${error}. `+
-                                `Relis l'état avec getState pour les ports disponibles (entrées/sorties libres), propose une connexion valide dans le sens du pipeline, ou réponds si le pipeline demandé est déjà complet.`
+                            feedback=`Action "${summary}" FAILED: ${error}. `+
+                                `Read the state with getState first (EXACT titles and free ports). `+
+                                `If no node named "${name}" exists, propose createNode with that title and the right node type for what you wanted to wire, then propose again the connection that just failed.`
+                        }else if(/already exists/.test(error)){
+                            feedback=`Action "${summary}" FAILED: ${error}. `+
+                                `Do NOT create this node again: propose connect with the existing title, or choose a different title if you really want a second copy.`
+                        }else if(/has no output|has no input|loop|already downstream/.test(error)){
+                            feedback=`Action "${summary}" FAILED: ${error}. `+
+                                `Reload the state with getState for available ports (free inputs/outputs), propose a valid connection in the pipeline direction, or answer if the requested pipeline is already complete.`
                         }else{
-                            feedback=`L'action « ${summary} » a ÉCHOUÉ: ${error}. `+
-                                `Propose une action correctrice, ou réponds si le pipeline demandé est déjà complet.`
+                            feedback=`Action "${summary}" FAILED: ${error}. `+
+                                `Propose a corrective action, or answer if the requested pipeline is already complete.`
                         }
                     }else{
-                        feedback=`Action « ${summary} » exécutée avec succès. Résultat: ${resultJson}`
+                        feedback=`Action "${summary}" executed successfully. Result: ${resultJson}`
                     }
                     loop.push({role:"user",content:feedback})
                 }else{
-                    loop.push({role:"user",content:`Action « ${summary} » REFUSÉE par l'utilisateur. Propose une autre action ou conclus par une réponse.`})
+                    loop.push({role:"user",content:`Action "${summary}" REJECTED by the user. Propose another action or conclude with an answer.`})
                 }
                 continue
             }
             if(turn===maxTurns-1) break
-            loop.push({role:"user",content:"Objet JSON invalide: il faut une clé \"answer\" (texte) ou \"action\" (nom d'outil). Réponds-en un valide."})
+            loop.push({role:"user",content:"Invalid JSON object: it needs an \"answer\" (text) or \"action\" (tool name) key. Reply with a valid one."})
         }
-        return {answer:"Je n'ai pas pu mener le pipeline à terme dans le nombre d'étapes permis.",sources:null}
+        return {answer:"I could not complete the pipeline within the allowed number of steps.",sources:null}
     }
     /* Put something in the bot's mouth without asking the model for it. The
        greeting is ours, but the conversation that follows must still know it

@@ -207,7 +207,7 @@ async function letAiAnswer(room, text, socket) {
     }
   } catch (error) {
     console.error(`[Chat] Ollama error in #${room.id}:`, error.message);
-    broadcast(room, { type: "message", message: { user: BOT_NAME, text: "Désolé, j'ai eu un problème pour répondre.", time: Date.now(), isBot: true } });
+    broadcast(room, { type: "message", message: { user: BOT_NAME, text: "Sorry, I had a problem answering.", time: Date.now(), isBot: true } });
     return;
   }
   /* The room can be gone by now: the user quit while the model was thinking.
@@ -295,12 +295,12 @@ function attachChatServer(server) {
         const hidden = Boolean(data.hidden);
 
         if (!roomId) {
-          send(socket, { type: "error", text: "Nom de salon invalide." });
+          send(socket, { type: "error", text: "Invalid room name." });
           return;
         }
 
         if (rooms.has(roomId)) {
-          send(socket, { type: "error", text: "Ce salon existe déjà." });
+          send(socket, { type: "error", text: "This room already exists." });
           return;
         }
 
@@ -331,13 +331,13 @@ function attachChatServer(server) {
 
         const room = rooms.get(roomId);
         if (!room) {
-          send(socket, { type: "error", text: "Ce salon n'existe plus. Créez-le avec le bouton Create." });
+          send(socket, { type: "error", text: "This room no longer exists. Create it with the Create button." });
           send(socket, { type: "rooms", rooms: listRooms(socket) });
           return;
         }
 
         if (room.hidden && room.ownerSession !== socket.sessionId) {
-          send(socket, { type: "error", text: "Ce salon est privé." });
+          send(socket, { type: "error", text: "This room is private." });
           return;
         }
 
@@ -361,7 +361,7 @@ function attachChatServer(server) {
           ai: Boolean(room.bot)
         });
 
-        broadcast(room, { type: "system", text: `${name} est arrivé.` });
+        broadcast(room, { type: "system", text: `${name} joined.` });
         broadcastUsers(room);
         broadcastRoomList(wss);
 
@@ -369,7 +369,7 @@ function attachChatServer(server) {
            greeting repeated on every reconnection is noise. */
         if (room.bot && room.messages.length === 0 && hasHumans(room)) {
           const greeting = room.hidden
-            ? "Session ouverte. Pose ta question, je reste tant que tu es là."
+            ? "Session open. Ask your question, I will stay as long as you are here."
             : "Salut !";
           room.bot.seed(greeting);
           room.messages.push({

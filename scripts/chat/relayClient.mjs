@@ -18,7 +18,7 @@ export function createRelayClient({
 } = {}) {
   async function chat({ messages = [], tools = null, toolChoice = "auto", jsonMode = false, timeoutMs: callTimeoutMs = null } = {}) {
     if (!Array.isArray(messages) || messages.length === 0) {
-      throw new Error("chat() attend un tableau `messages` non vide.");
+      throw new Error("chat() expects a non-empty `messages` array.");
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), callTimeoutMs ?? timeoutMs);
@@ -50,7 +50,7 @@ export function createRelayClient({
     }
 
     if (!res.ok || data?.error) {
-      const error = new Error(data?.error?.message || `Relais HTTP ${res.status}`);
+      const error = new Error(data?.error?.message || `Relay HTTP ${res.status}`);
       error.status = res.status ?? null;
       error.retryable = Boolean(data?.error?.retryable);
       error.cors = Boolean(data?.error?.cors);

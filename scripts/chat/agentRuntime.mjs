@@ -26,31 +26,31 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
   function feedback(result, summary) {
     if (result && typeof result === "object" && result.ok === false && typeof result.error === "string") {
       const error = result.error;
-      const missing = error.match(/Aucun nœud nommé « ([^»]+) »/);
+      const missing = error.match(/No node named "([^"]+)"/);
       if (missing) {
         const name = missing[1];
         return (
-          `L'action « ${summary} » a ÉCHOUÉ: ${error}. ` +
-          `Lis d'abord l'état avec getState (titres EXACTS et ports libres). ` +
-          `Si aucun nœud « ${name} » n'existe, propose createNode avec ce titre et le bon type de nœud pour ce que tu voulais câbler, puis propose à nouveau la connexion qui vient d'échouer.`
+          `Action "${summary}" FAILED: ${error}. ` +
+          `Read the state with getState first (EXACT titles and free ports). ` +
+          `If no node named "${name}" exists, propose createNode with that title and the right node type for what you wanted to wire, then propose again the connection that just failed.`
         );
       }
-      if (/existe déjà/.test(error)) {
+      if (/already exists/.test(error)) {
         return (
-          `L'action « ${summary} » a ÉCHOUÉ: ${error}. ` +
-          `Ne recrée PAS ce nœud: propose connect avec le titre existant, ou choisis un titre différent si tu veux vraiment un second exemplaire.`
+          `Action "${summary}" FAILED: ${error}. ` +
+          `Do NOT create this node again: propose connect with the existing title, or choose a different title if you really want a second copy.`
         );
       }
-      if (/n'a pas de sortie|n'a pas d'entrée|boucle|déjà en aval/.test(error)) {
+      if (/has no output|has no input|loop|already downstream/.test(error)) {
         return (
-          `L'action « ${summary} » a ÉCHOUÉ: ${error}. ` +
-          `Relis l'état avec getState pour les ports disponibles (entrées/sorties libres), propose une connexion valide dans le sens du pipeline, ou réponds si le pipeline demandé est déjà complet.`
+          `Action "${summary}" FAILED: ${error}. ` +
+          `Reload the state with getState for available ports (free inputs/outputs), propose a valid connection in the pipeline direction, or answer if the requested pipeline is already complete.`
         );
       }
-      return `L'action « ${summary} » a ÉCHOUÉ: ${error}. Propose une action correctrice, ou réponds si le pipeline demandé est déjà complet.`;
+      return `Action "${summary}" FAILED: ${error}. Propose a corrective action, or answer if the requested pipeline is already complete.`;
     }
     const resultJson = typeof result === "object" ? JSON.stringify(result) : String(result ?? "{}");
-    return `Action « ${summary} » exécutée avec succès. Résultat: ${resultJson}`;
+    return `Action "${summary}" executed successfully. Result: ${resultJson}`;
   }
 
   async function ask(text, { onPropose = null } = {}) {
@@ -74,12 +74,12 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
         const response = await client.chat({ messages, jsonMode: true });
         raw = response?.content ?? null;
       } catch (error) {
-        return { answer: `Erreur d'appel au modèle: ${String(error?.message ?? error)}`, error: true };
+        return { answer: `Model call error: ${String(error?.message ?? error)}`, error: true };
       }
       if (!raw) {
         return {
           answer:
-            "Le modèle a renvoyé une réponse vide. Réessayez, ou vérifiez le modèle et l'endpoint choisis (le provider peut être en surcharge).",
+            "The model returned an empty response. Try again, or check the chosen model and endpoint (the provider may be overloaded).",
           error: true
         };
       }
@@ -87,7 +87,7 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
       const obj = extractJson(raw);
       if (!obj) {
         if (turn === maxTurnsBound - 1) break;
-        loop.push({ role: "user", content: 'Réponds UNIQUEMENT en JSON ({"action":...} ou {"answer":...}).' });
+        loop.push({ role: "user", content: 'Reply ONLY with JSON ({"action":...} or {"answer":...}).' });
         continue;
       }
 
@@ -104,7 +104,7 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
         if (!ok) {
           loop.push({
             role: "user",
-            content: `Action « ${action} » refusée par la validation: ${error}. Propose autre chose ou réponds.`
+            content: `Action "${action}" rejected by validation: ${error}. Propose something else or answer.`
           });
           continue;
         }
@@ -121,7 +121,7 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
         if (!approved) {
           loop.push({
             role: "user",
-            content: `Action « ${summary} » REFUSÉE par l'utilisateur. Propose une autre action ou conclus par une réponse.`
+            content: `Action "${summary}" REJECTED by the user. Propose another action or conclude with an answer.`
           });
           continue;
         }
@@ -130,7 +130,7 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
         let result;
         try {
           if (!bridge || typeof bridge[action] !== "function") {
-            result = { ok: false, error: `L'action « ${action} » n'est pas disponible dans ce navigateur` };
+            result = { ok: false, error: `Action "${action}" is not available in this browser` };
           } else {
             result = await bridge[action](args);
           }
@@ -144,11 +144,11 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
       if (turn === maxTurnsBound - 1) break;
       loop.push({
         role: "user",
-        content: 'Objet JSON invalide: il faut une clé "answer" (texte) ou "action" (nom d\'outil). Réponds-en un valide.'
+        content: 'Invalid JSON object: it needs an "answer" (text) or "action" (tool name) key. Reply with a valid one.'
       });
     }
 
-    return { answer: "Je n'ai pas pu mener le pipeline à terme dans le nombre d'étapes permis.", error: true };
+    return { answer: "I could not complete the pipeline within the allowed number of steps.", error: true };
   }
 
   return { ask, get history() { return history; } };

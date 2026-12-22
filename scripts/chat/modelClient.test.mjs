@@ -220,7 +220,7 @@ await test("un 200 à contenu VIDE est retenté, puis remonte une erreur claire"
       (error) => {
         ok(error instanceof ModelClientError, "c'est un ModelClientError");
         eq(error.code, "empty-response");
-        ok(/contenu vide/.test(error.message), `message lisible: ${error.message}`);
+        ok(/empty content/.test(error.message), `message lisible: ${error.message}`);
       }
     );
     ok(ep.requests.length > 1, `le 200 vide a bien été retenté (${ep.requests.length} requêtes)`);

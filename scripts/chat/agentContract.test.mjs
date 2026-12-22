@@ -76,7 +76,7 @@ await test("le prompt serveur et le contrat listent les mêmes actions", () => {
     ok(contractDesc.includes(name), `la description du contrat oublie l'action ${name}`);
     ok(serverPrompts.includes(name), `le prompt serveur oublie l'action ${name}`);
   }
-  ok(serverPrompts.includes("FORMAT DE RÉPONSE"), "le prompt serveur garde son format JSON");
+  ok(serverPrompts.includes("RESPONSE FORMAT"), "le prompt serveur garde son format JSON");
 });
 
 await test("validateAction feuilles identiques (action inconnue, type inconnu, args manquants)", () => {
@@ -93,7 +93,7 @@ await test("validateAction feuilles identiques (action inconnue, type inconnu, a
 });
 
 await test("summarizeAction et extractJson se comportent comme le serveur", () => {
-  ok(/Câbler/.test(summarizeAction("connect", { from: "A", to: "B" })));
+  ok(/Wire/.test(summarizeAction("connect", { from: "A", to: "B" })));
   const obj = extractJson("pouet\n```json\n{\"action\":\"getState\",\"args\":{}}\n```\nfin");
   ok(obj && obj.action === "getState", "extrait l'objet malgré code fences");
   eq(extractJson("pas de json"), null);
@@ -105,9 +105,9 @@ await test("compactContext garde le system et les messages récents, résume les
     { role: "system", content: "SYS" },
     { role: "user", content: "question initiale" },
     { role: "assistant", content: '{"action":"getState","args":{}}' },
-    { role: "user", content: "Action « Lire l'état du flow (nœuds et liens) » exécutée avec succès. Résultat: {\"ok\":true}" },
+    { role: "user", content: 'Action "Read the flow state (nodes and links)" executed successfully. Result: {"ok":true}' },
     { role: "assistant", content: '{"action":"createNode","args":{"type":"peakPicking","title":"Peak"}}' },
-    { role: "user", content: "Action « Créer un nœud » exécutée avec succès. Résultat: {\"ok\":true}" }
+    { role: "user", content: 'Action "Create a node" executed successfully. Result: {"ok":true}' }
   ];
   const out = compactContext(messages, { keepRecent: 2, maxOlderChars: 2000 });
   eq(out[0].content, "SYS", "le system prompt est préservé");
@@ -116,8 +116,8 @@ await test("compactContext garde le system et les messages récents, résume les
      et messages[5] (feedback). Avec keepRecent=2 ils sont les messages[1] et
      [2] du résultat (après le system en [0]). */
   ok(String(out[out.length - 3].content).includes('{"action":"createNode"'), "le JSON d'action récent est conservé en entier");
-  ok(String(out[out.length - 2].content).includes("Créer un nœud") && String(out[out.length - 2].content).includes("Résultat"), "le feedback récent est conservé en entier");
-  ok(out[out.length - 1].role === "user" && out[out.length - 1].content.startsWith("Voici un résumé"), "le résumé est un message user en fin");
+  ok(String(out[out.length - 2].content).includes("Create a node") && String(out[out.length - 2].content).includes("Result"), "le feedback récent est conservé en entier");
+  ok(out[out.length - 1].role === "user" && out[out.length - 1].content.startsWith("Here is a history summary"), "le résumé est un message user en fin");
   ok(out[out.length - 1].content.includes("getState"), "le résumé mentionne l'action ancienne résumée");
 });
 
@@ -127,9 +127,9 @@ await test("compactContext résume aussi les feedbacks texte (JSON de résultat 
     { role: "system", content: "SYS" },
     { role: "user", content: "build" },
     { role: "assistant", content: '{"action":"getState","args":{}}' },
-    { role: "user", content: `Action « Lire l'état du flow » exécutée avec succès. Résultat: {"nodes":["a","b","c"],"blob":"${big}"}` },
+    { role: "user", content: `Action "Read the flow state" executed successfully. Result: {"nodes":["a","b","c"],"blob":"${big}"}` },
     { role: "assistant", content: '{"action":"createNode","args":{}}' },
-    { role: "user", content: "Action « Créer un nœud » exécutée avec succès. Résultat: {\"ok\":true}" }
+    { role: "user", content: 'Action "Create a node" executed successfully. Result: {"ok":true}' }
   ];
   const out = compactContext(messages, { keepRecent: 1 });
   const totalChars = JSON.stringify(out).length;

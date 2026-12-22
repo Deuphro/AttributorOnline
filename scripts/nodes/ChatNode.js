@@ -191,7 +191,7 @@ export class ChatNode extends Node{
         this.byokModelField=CE("input",{
             type:"text",
             value:this.parameters.byok?.model??"",
-            placeholder:"model (ex. gpt-4o-mini)",
+            placeholder:"model (e.g. gpt-4o-mini)",
             title:"Model name, as the endpoint knows it"
         },[])
         this.byokModelField.addEventListener("change",()=>{
@@ -217,7 +217,7 @@ export class ChatNode extends Node{
             else{ this.enableByok() }
         })
         const byokHint=CE("div",{className:"byok-hint"},[
-            "Tes messages passent par le serveur, qui relaie vers ton endpoint (n'importe quel /v1). Ta clé n'est jamais stockée ni journalisée."
+            "Your messages go through the server, which relays them to your endpoint (any /v1). Your key is never stored or logged."
         ])
         this.byokPanel.append(
             this.byokEndpointField,this.byokModelField,this.byokKeyField,
@@ -261,7 +261,7 @@ export class ChatNode extends Node{
        the previous one instead of stacking; `endThinking` folds it away. The
        OrbiSpinner is the app's own orbitrap-style animation (App.js uses the
        very same class for its long computations). */
-    beginThinking(label="AItributor réfléchit…"){
+    beginThinking(label="AItributor is thinking…"){
         if(this._thinkingLine){
             this._thinkingLine.remove()
         }
@@ -341,10 +341,10 @@ export class ChatNode extends Node{
         const label=CE("div",{className:"agent-proposal-summary"},[
             summary||`${action} ${JSON.stringify(args)}`
         ])
-        const run=CE("button",{type:"button",className:"agent-run"},["▶ Exécuter"])
-        run.title="Exécuter cette action sur le flow"
-        const refuse=CE("button",{type:"button",className:"agent-refuse"},["✕ Refuser"])
-        refuse.title="Ne pas exécuter et le dire à l'assistant"
+        const run=CE("button",{type:"button",className:"agent-run"},["▶ Run"])
+        run.title="Run this action on the flow"
+        const refuse=CE("button",{type:"button",className:"agent-refuse"},["✕ Reject"])
+        refuse.title="Do not run it and tell the assistant"
         this.agentProposals.set(id_,{action,args})
         run.addEventListener("click",()=>{
             run.disabled=true
@@ -354,7 +354,7 @@ export class ChatNode extends Node{
         refuse.addEventListener("click",()=>{
             this.agentProposals.delete(id_)
             this.transmit({type:"agent_command",id:id_,approved:false,result:null})
-            this.append("Action refusée.","system")
+            this.append("Action rejected.","system")
             card.remove()
         })
         card.append(label,refuse,run)
@@ -368,7 +368,7 @@ export class ChatNode extends Node{
         let result
         try{
             if(!bridge||typeof bridge[action]!=="function"){
-                result={ok:false,error:`L'action « ${action} » n'est pas disponible dans ce navigateur`}
+                result={ok:false,error:`Action "${action}" is not available in this browser`}
             }else{
                 result=await bridge[action](args)
             }
@@ -380,9 +380,9 @@ export class ChatNode extends Node{
         }
         this.agentProposals.delete(id)
         if(result?.ok===false){
-            this.append(`Échec de l'action: ${result.error}`,"system")
+            this.append(`Action failed: ${result.error}`,"system")
         }else{
-            this.append("Action exécutée.","system")
+            this.append("Action executed.","system")
         }
         this.transmit({type:"agent_command",id,approved:true,result:result??{ok:true}})
     }
@@ -429,15 +429,15 @@ export class ChatNode extends Node{
         const model=this.byokModelField.value.trim()
         const key=this.byokKeyField.value.trim()
         if(!endpoint){
-            this.append("Renseigne d'abord l'URL de l'endpoint (ex. https://api.openai.com/v1).","system")
+            this.append("Enter the endpoint URL first (e.g. https://api.openai.com/v1).","system")
             return
         }
         if(!model){
-            this.append("Renseigne d'abord le nom du modèle (ex. gpt-4o-mini).","system")
+            this.append("Enter the model name first (e.g. gpt-4o-mini).","system")
             return
         }
         if(!this.storedByokKey()&&!key){
-            this.append("Renseigne ta clé API (sk-…).","system")
+            this.append("Enter your API key (sk-…).","system")
             return
         }
         if(key){
@@ -446,13 +446,13 @@ export class ChatNode extends Node{
         }
         this.parameters.byok.enabled=true
         this.refreshByokPanel()
-        this.append("BYOK activé : les messages passent par le relais serveur vers ton endpoint.","system")
+        this.append("BYOK enabled: messages go through the server relay to your endpoint.","system")
     }
     disableByok(){
         this.parameters.byok.enabled=false
         this._byokRuntime=null
         this.refreshByokPanel()
-        this.append("BYOK désactivé : retour au chat de la salle.","system")
+        this.append("BYOK disabled: back to the room chat.","system")
     }
     /* Build the runtime lazily and cache it: one ModelClient + one history
        per ChatNode. The shared modules are the same .mjs that the server bot
@@ -484,14 +484,14 @@ export class ChatNode extends Node{
     }
     async sendByok(text){
         this.inputField.value=""
-        const nick=this.parameters.nick.trim()||"Vous"
+        const nick=this.parameters.nick.trim()||"You"
         this.append(`${nick} : ${text}`)
         this.beginThinking()
         try{
             const runtime=await this.byokRuntime()
             const result=await runtime.ask(text,{onPropose:(p)=>this.promptByokProposal(p)})
             if(!result?.answer){
-                this.append("Aucune réponse du modèle.","system")
+                this.append("No response from the model.","system")
                 return
             }
             if(result.error){
@@ -500,7 +500,7 @@ export class ChatNode extends Node{
                 this.append(`AItributor : ${result.answer}`)
             }
         }catch(error){
-            this.append(`Erreur: ${error?.message??error}`,"system")
+            this.append(`Error: ${error?.message??error}`,"system")
         }finally{
             this.endThinking()
         }
@@ -513,10 +513,10 @@ export class ChatNode extends Node{
             const label=CE("div",{className:"agent-proposal-summary"},[
                 summary||`${action} ${JSON.stringify(args)}`
             ])
-            const run=CE("button",{type:"button",className:"agent-run"},["▶ Exécuter"])
-            run.title="Exécuter cette action sur le flow"
-            const refuse=CE("button",{type:"button",className:"agent-refuse"},["✕ Refuser"])
-            refuse.title="Ne pas exécuter et le dire à l'assistant"
+            const run=CE("button",{type:"button",className:"agent-run"},["▶ Run"])
+            run.title="Run this action on the flow"
+            const refuse=CE("button",{type:"button",className:"agent-refuse"},["✕ Reject"])
+            refuse.title="Do not run it and tell the assistant"
             run.addEventListener("click",()=>{
                 run.disabled=true
                 refuse.disabled=true
@@ -525,7 +525,7 @@ export class ChatNode extends Node{
             })
             refuse.addEventListener("click",()=>{
                 card.remove()
-                this.append("Action refusée.","system")
+                this.append("Action rejected.","system")
                 resolve(false)
             })
             card.append(label,refuse,run)
@@ -728,7 +728,7 @@ export class ChatNode extends Node{
                user learns that their nick was taken or the room is full. */
             this.append(data.text,"system")
             this.endThinking()
-            if(this.pendingJoinOnCreated&&/existe déjà/.test(data.text)){
+            if(this.pendingJoinOnCreated&&/already exists/.test(data.text)){
                 const room=this.pendingJoinOnCreated
                 this.pendingJoinOnCreated=null
                 this.transmit({type:"join_room",room,name:this.parameters.nick.trim()})

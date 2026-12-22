@@ -89,17 +89,17 @@ const TOOLS = {
       );
     },
     summarize(args) {
-      return `Créer un nœud « ${NODE_TYPES[args.type]} »${args.title ? ` intitulé « ${args.title} »` : ""}`;
+      return `Create a node "${NODE_TYPES[args.type]}"${args.title ? ` titled "${args.title}"` : ""}`;
     }
   },
   connect: {
     description:
-      "Relie deux nœuds existants: de la sortie `out` du nœud `from` vers l'entrée `in` du nœud `to` (défauts: out=0, in=0). Utilise les TITRES exacts renvoyés par getState, et vérifie que les ports `out`/`in` existent. Un câble identique déjà présent est refusé.",
+      "Links two existing nodes: from the `out` output of node `from` to the `in` input of node `to` (defaults: out=0, in=0). Use the EXACT titles returned by getState, and check that the `out`/`in` ports exist. An identical cable that is already present is refused.",
     args: {
-      from: "string — titre exact du nœud source",
-      to: "string — titre exact du nœud cible",
-      out: "number? — index de sortie (défaut 0)",
-      in: "number? — index d'entrée (défaut 0)"
+      from: "string — exact title of the source node",
+      to: "string — exact title of the target node",
+      out: "number? — output index (default 0)",
+      in: "number? — input index (default 0)"
     },
     validate(args) {
       return (
@@ -111,28 +111,28 @@ const TOOLS = {
       );
     },
     summarize(args) {
-      return `Câbler « ${args.from} » → « ${args.to} » (sortie ${args.out ?? 0}, entrée ${args.in ?? 0})`;
+      return `Wire "${args.from}" → "${args.to}" (output ${args.out ?? 0}, input ${args.in ?? 0})`;
     }
   },
   resolve: {
     description:
-      "Lance le calcul d'un nœud par son titre exact. Attend la fin de la résolution puis propage aux nœuds aval.",
-    args: { node: "string — titre exact du nœud à résoudre" },
+      "Runs the computation of a node by its exact title. Waits for resolution to finish, then propagates to downstream nodes.",
+    args: { node: "string — exact title of the node to resolve" },
     validate(args) {
       return checkString(args.node, { min: 1 }) || null;
     },
     summarize(args) {
-      return `Résoudre le nœud « ${args.node} »`;
+      return `Resolve node "${args.node}"`;
     }
   },
   arrange: {
-    description: "Réorganise les nœuds du flow et cadre la vue pour tout montrer.",
+    description: "Rearranges the flow nodes and fits the view to show everything.",
     args: {},
     validate() {
       return null;
     },
     summarize() {
-      return "Réorganiser et cadrer la vue du flow";
+      return "Rearrange and fit the flow view";
     }
   }
 };
@@ -140,7 +140,7 @@ const TOOLS = {
 function validateAction(action, args) {
   const tool = TOOLS[action];
   if (!tool) {
-    return { ok: false, error: `action inconnue: "${String(action)}"` };
+    return { ok: false, error: `unknown action: "${String(action)}"` };
   }
   if (!args || typeof args !== "object" || Array.isArray(args)) {
     return { ok: false, error: "args must be an object" };

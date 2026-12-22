@@ -113,7 +113,7 @@ await test("connect refuses an unknown node with a clear message", async () => {
     f.nodeSet.add(mockNode("Trimmer"))
     const result = await bridge.connect({ from: "Trimmer", to: "Introuvable" })
     eq(result.ok, false)
-    ok(/Aucun nœud nommé/.test(result.error), result.error)
+    ok(/No node named/.test(result.error), result.error)
 })
 
 await test("connect refuses ambiguous titles instead of wiring the first node", async () => {
@@ -122,7 +122,7 @@ await test("connect refuses ambiguous titles instead of wiring the first node", 
     f.nodeSet.add(mockNode("Trimmer"))
     const result = await bridge.connect({ from: "Trimmer", to: "Peak Picking" })
     eq(result.ok, false)
-    ok(/nœuds correspondent/.test(result.error), result.error)
+    ok(/nodes match/.test(result.error), result.error)
 })
 
 /* --- createNode: no silent duplicates ------------------------------------- */
@@ -132,7 +132,7 @@ await test("createNode refuses a duplicate title (case-insensitive)", async () =
     f.nodeSet.add(mockNode("Peak Picking", { inputs: 1, outputs: 0 }))
     const result = await bridge.createNode({ type: "peakPicking", title: "peak picking" })
     eq(result.ok, false)
-    ok(/existe déjà/.test(result.error), result.error)
+    ok(/already exists/.test(result.error), result.error)
 })
 
 /* --- getState: the port shape the model needs ----------------------------- */
@@ -171,7 +171,7 @@ await test("connect explains a missing output port", async () => {
     f.nodeSet.add(mockNode("Trimmer", { inputs: 1, outputs: 1 }))
     const result = await bridge.connect({ from: "Plot", to: "Trimmer", out: 0, in: 0 })
     eq(result.ok, false)
-    ok(/n'a pas de sortie d'index 0/.test(result.error), result.error)
+    ok(/has no output at index 0/.test(result.error), result.error)
 })
 
 await test("connect explains a missing input port", async () => {
@@ -180,7 +180,7 @@ await test("connect explains a missing input port", async () => {
     const result = await bridge.connect({ from: "Trimmer", to: "Trimmer", out: 0, in: 1 })
     // self-cable is reported as such before the port check
     eq(result.ok, false)
-    ok(/lui-même/.test(result.error), result.error)
+    ok(/itself/.test(result.error), result.error)
 })
 
 await test("connect refuses an existing identical cable explicitly", async () => {
@@ -192,7 +192,7 @@ await test("connect refuses an existing identical cable explicitly", async () =>
     f.linkNodes({ source: src, sourceIndex: 0, target: dst, targetIndex: 0, record: false, relayout: false })
     const result = await bridge.connect({ from: "Trimmer", to: "Peak Picking", out: 0, in: 0 })
     eq(result.ok, false)
-    ok(/existe déjà/.test(result.error), result.error)
+    ok(/already exists/.test(result.error), result.error)
 })
 
 await test("connect refuses a loop explicitly", async () => {
@@ -204,7 +204,7 @@ await test("connect refuses a loop explicitly", async () => {
     f.linkNodes({ source: a, sourceIndex: 0, target: b, targetIndex: 0, record: false, relayout: false })
     const result = await bridge.connect({ from: "B", to: "A", out: 0, in: 0 })
     eq(result.ok, false)
-    ok(/boucle/.test(result.error), result.error)
+    ok(/loop/.test(result.error), result.error)
 })
 
 await test("connect succeeds and reports the exact ports used", async () => {
@@ -215,8 +215,8 @@ await test("connect succeeds and reports the exact ports used", async () => {
     f.nodeSet.add(dst)
     const result = await bridge.connect({ from: "Trimmer", to: "Peak Picking", out: 1, in: 2 })
     eq(result.ok, true, JSON.stringify(result))
-    ok(/sortie 1/.test(result.result), result.result)
-    ok(/entrée 2/.test(result.result), result.result)
+    ok(/output 1/.test(result.result), result.result)
+    ok(/input 2/.test(result.result), result.result)
 })
 
 console.log(`\n${passed} passed, ${failures.length} failed`)

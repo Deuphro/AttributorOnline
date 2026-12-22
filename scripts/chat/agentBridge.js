@@ -35,11 +35,11 @@ const TOOL_TITLES = {
 async function requireFlow() {
   const app = globalThis.Attributor;
   if (!app || !app.channel) {
-    throw new Error("Attributor n'est pas prêt");
+    throw new Error("Attributor is not ready");
   }
   const flow = app.channel.get("mainFlow");
   if (!flow) {
-    throw new Error("mainFlow introuvable");
+    throw new Error("mainFlow not found");
   }
   return flow;
 }
@@ -61,18 +61,18 @@ function normalizeTitle(text) {
 function findNode(flow, title) {
   const wanted = normalizeTitle(title);
   if (!wanted) {
-    throw new Error("Impossible de trouver un nœud sans titre.");
+    throw new Error("Cannot find a node with an empty title.");
   }
   const matches = [...flow.nodeSet].filter(
     (node) => normalizeTitle(node.title) === wanted
   );
   if (matches.length === 0) {
-    throw new Error(`Aucun nœud nommé « ${String(title ?? "").trim()} » dans le flow`);
+    throw new Error(`No node named "${String(title ?? "").trim()}" in the flow`);
   }
   if (matches.length > 1) {
     throw new Error(
-      `${matches.length} nœuds correspondent à « ${String(title ?? "").trim()} » — titre identique, je ne peux pas choisir à ta place. ` +
-      `Relis l'état avec getState, puis renomme les doublons dans l'app pour des titres uniques avant de proposer un câblage.`
+      `${matches.length} nodes match "${String(title ?? "").trim()}" — duplicate title, I cannot choose for you. ` +
+      `Reload the state with getState, then rename the duplicates in the app to unique titles before proposing a connection.`
     );
   }
   return matches[0];
@@ -140,7 +140,7 @@ const AgentBridge = {
   async createNode({ type, title, x, y } = {}) {
     const flow = await requireFlow();
     if (!TOOL_TITLES[type]) {
-      return { ok: false, error: `type inconnu: "${String(type)}"` };
+      return { ok: false, error: `unknown type: "${String(type)}"` };
     }
     /* Default title: the menu name. A node created with an empty title would
        be impossible to reach afterwards through findNode(title). */
@@ -155,8 +155,8 @@ const AgentBridge = {
     if (duplicate) {
       return {
         ok: false,
-        error: `Un nœud nommé « ${shown} » existe déjà dans le flow — ne le recrée pas. ` +
-          `Propose connect avec ce titre, ou utilise un titre distinct (ex. « ${shown} 2 ») si un second exemplaire est vraiment nécessaire.`
+        error: `A node named "${shown}" already exists in the flow — do not create it again. ` +
+          `Propose connect with that title, or use a distinct title (e.g. "${shown} 2") if a second copy is truly necessary.`
       };
     }
     const before = new Set(flow.nodeSet);
@@ -177,7 +177,7 @@ const AgentBridge = {
       }
     }
     if (!created) {
-      return { ok: false, error: `le nœud "${TOOL_TITLES[type]}" n'a pas été créé` };
+      return { ok: false, error: `node "${TOOL_TITLES[type]}" was not created` };
     }
     if (Number.isFinite(x) && Number.isFinite(y)) {
       try {
@@ -224,20 +224,20 @@ const AgentBridge = {
        instead of a blind repeat. */
     if (!flow.canLink({ source, sourceIndex, target, targetIndex })) {
       if (source === target) {
-        return { ok: false, error: `Impossible de câbler « ${source.title} » vers lui-même.` };
+        return { ok: false, error: `Cannot connect "${source.title}" to itself.` };
       }
       if (!Number.isInteger(sourceIndex) || sourceIndex < 0 || sourceIndex >= source.outputs.length) {
         return {
           ok: false,
-          error: `« ${source.title} » n'a pas de sortie d'index ${sourceIndex}. ` +
-            `Ses sorties: ${Array.from({ length: source.outputs.length }, (_, i) => i).join(", ") || "aucune"}. Propose un connect valide.`
+          error: `"${source.title}" has no output at index ${sourceIndex}. ` +
+            `Its outputs: ${Array.from({ length: source.outputs.length }, (_, i) => i).join(", ") || "none"}. Propose a valid connect.`
         };
       }
       if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= target.inputs.length) {
         return {
           ok: false,
-          error: `« ${target.title} » n'a pas d'entrée d'index ${targetIndex}. ` +
-            `Ses entrées: ${Array.from({ length: target.inputs.length }, (_, i) => i).join(", ") || "aucune"}. Propose un connect valide.`
+          error: `"${target.title}" has no input at index ${targetIndex}. ` +
+            `Its inputs: ${Array.from({ length: target.inputs.length }, (_, i) => i).join(", ") || "none"}. Propose a valid connect.`
         };
       }
       const alreadyThere = flow.linkList.some((link) =>
@@ -249,26 +249,26 @@ const AgentBridge = {
       if (alreadyThere) {
         return {
           ok: false,
-          error: `Le câble « ${source.title} » → « ${target.title} » (sortie ${sourceIndex}, entrée ${targetIndex}) existe déjà. Passe au câble suivant ou termine.`
+          error: `The link "${source.title}" → "${target.title}" (output ${sourceIndex}, input ${targetIndex}) already exists. Move on to the next link or finish.`
         };
       }
       if (flow.reaches(target, source)) {
         return {
           ok: false,
-          error: `Impossible: « ${source.title} » est déjà en aval de « ${target.title} ». Ce câble créerait une boucle. Câble dans le sens du pipeline.`
+          error: `Impossible: "${source.title}" is already downstream of "${target.title}". This link would create a loop. Wire in the pipeline direction.`
         };
       }
       return {
         ok: false,
-        error: `Câble « ${source.title} » → « ${target.title} » refusé sans raison connue: relis l'état avec getState.`
+        error: `Link "${source.title}" → "${target.title}" refused without a known reason: reload the state with getState.`
       };
     }
     const link = flow.linkNodes({ source, sourceIndex, target, targetIndex, record: false, relayout: true });
     if (!link) {
-      return { ok: false, error: `Câble « ${source.title} » → « ${target.title} » refusé: relis l'état avec getState.` };
+      return { ok: false, error: `Link "${source.title}" → "${target.title}" refused: reload the state with getState.` };
     }
-    const details = `${sourceIndex ? `, sortie ${sourceIndex}` : ""}${targetIndex ? `, entrée ${targetIndex}` : ""}`;
-    return { ok: true, result: `« ${source.title} » → « ${target.title} »${details}` };
+    const details = `${sourceIndex ? `, output ${sourceIndex}` : ""}${targetIndex ? `, input ${targetIndex}` : ""}`;
+    return { ok: true, result: `"${source.title}" → "${target.title}"${details}` };
   },
 
   /* Résout le nœud demandé puis propage à tout l'aval (le chemin officiel
@@ -305,7 +305,7 @@ const AgentBridge = {
     } catch {
       /* fitField est optionnel selon l'état du champ */
     }
-    return { ok: true, result: "vue réorganisée et cadrée" };
+    return { ok: true, result: "view rearranged and fitted" };
   }
 };
 

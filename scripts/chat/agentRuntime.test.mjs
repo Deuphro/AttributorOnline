@@ -52,7 +52,7 @@ function fakeBridge() {
     connect: async (args) => {
       calls.push(["connect", args]);
       if (args.to === "X") {
-        return { ok: false, error: 'Aucun nœud nommé « X » dans le flow' };
+        return { ok: false, error: 'No node named "X" in the flow' };
       }
       return { ok: true, result: "câblé" };
     }
@@ -131,7 +131,7 @@ await test("JSON absurde → l'agent insiste puis répond ; pas de JSON à la fi
     maxTurns: 2
   });
   const stuckOut = await stuck.ask("bonjour");
-  ok(/n'ai pas pu mener/.test(stuckOut.answer), "plafond atteint ⇒ message d'abandon");
+  ok(/could not complete/.test(stuckOut.answer), "plafond atteint ⇒ message d'abandon");
 });
 
 await test("une exception du modèle est rendue à l'utilisateur sans boucle infinie", async () => {
@@ -143,7 +143,7 @@ await test("une exception du modèle est rendue à l'utilisateur sans boucle inf
   };
   const runtime = createAgentRuntime({ client: broken, bridge });
   const out = await runtime.ask("test");
-  ok(/Erreur d'appel au modèle/.test(out.answer), "l'erreur remonte au chat");
+  ok(/Model call error/.test(out.answer), "l'erreur remonte au chat");
   ok(out.error === true, "le drapeau error est posé");
 });
 
@@ -156,11 +156,11 @@ await test("la boucle compacte réellement l'historique envoyé quand il grandit
   const client = {
     chat: async ({ messages }) => {
       sent.push(messages);
-      if (messages.some((m) => m.role === "user" && /Voici un résumé de l'historique/.test(m.content))) {
+      if (messages.some((m) => m.role === "user" && /Here is a history summary/.test(m.content))) {
         sawCompaction = true;
       }
       const last = messages[messages.length - 1];
-      const hasResume = last?.role === "user" && /Voici un résumé/.test(last.content);
+      const hasResume = last?.role === "user" && /Here is a history summary/.test(last.content);
       return {
         content: hasResume
           ? '{"action":"getState","args":{}}'

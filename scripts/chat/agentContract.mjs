@@ -63,27 +63,27 @@ function checkOptionalInt(value) {
 export const TOOLS = {
   getState: {
     description:
-      "Renvoie l'état courant du flow: pour chaque nœud son titre EXACT, son type, son statut, le nombre d'entrées/sorties, les ports libres (freeInputs/freeOutputs) et un résumé `summary` de ses réglages et de son dernier résultat (fichier chargé, compteurs — jamais les données massives). Renvoie aussi la liste des liens avec leurs index de ports. À utiliser AVANT chaque action, surtout connect, pour connaître les titres exacts et les ports disponibles.",
+      "Returns the current flow state: for each node its EXACT title, type, status, number of inputs/outputs, the free ports (freeInputs/freeOutputs) and a `summary` of its settings and latest result (loaded file, counters — never the bulk data). Also returns the list of links with their port indexes. Use BEFORE every action, especially connect, to learn the exact titles and the available ports.",
     args: {},
     validate() {
       return null;
     },
     summarize() {
-      return "Lire l'état du flow (nœuds et liens)";
+      return "Read the flow state (nodes and links)";
     }
   },
   createNode: {
     description:
-      "Crée un nœud du type indiqué dans le flow, avec le titre indiqué (titre par défaut si absent). REFUSÉ si un nœud du même titre existe déjà: dans ce cas, connecte l'existant ou choisis un titre différent.",
+      "Creates a node of the given type in the flow, with the given title (default title when absent). REFUSED if a node with the same title already exists: in that case, connect the existing one or choose a different title.",
     args: {
-      type: "string — un des types: " + Object.keys(NODE_TYPES).join(", "),
-      title: "string? — titre affiché du nœud (optionnel)",
-      x: "number? — position x (optionnel)",
-      y: "number? — position y (optionnel)"
+      type: "string — one of the types: " + Object.keys(NODE_TYPES).join(", "),
+      title: "string? — displayed node title (optional)",
+      x: "number? — x position (optional)",
+      y: "number? — y position (optional)"
     },
     validate(args) {
       if (!NODE_TYPES[args.type]) {
-        return `type inconnu: "${String(args.type)}". Types disponibles: ${Object.keys(NODE_TYPES).join(", ")}`;
+        return `unknown type: "${String(args.type)}". Available types: ${Object.keys(NODE_TYPES).join(", ")}`;
       }
       return (
         checkString(args.title, { min: 0, max: 120 }) ||
@@ -93,17 +93,17 @@ export const TOOLS = {
       );
     },
     summarize(args) {
-      return `Créer un nœud « ${NODE_TYPES[args.type]} »${args.title ? ` intitulé « ${args.title} »` : ""}`;
+      return `Create a node "${NODE_TYPES[args.type]}"${args.title ? ` titled "${args.title}"` : ""}`;
     }
   },
   connect: {
     description:
-      "Relie deux nœuds existants: de la sortie `out` du nœud `from` vers l'entrée `in` du nœud `to` (défauts: out=0, in=0). Utilise les TITRES exacts renvoyés par getState, et vérifie que les ports `out`/`in` existent. Un câble identique déjà présent est refusé.",
+      "Links two existing nodes: from the `out` output of node `from` to the `in` input of node `to` (defaults: out=0, in=0). Use the EXACT titles returned by getState, and check that the `out`/`in` ports exist. An identical cable that is already present is refused.",
     args: {
-      from: "string — titre exact du nœud source",
-      to: "string — titre exact du nœud cible",
-      out: "number? — index de sortie (défaut 0)",
-      in: "number? — index d'entrée (défaut 0)"
+      from: "string — exact title of the source node",
+      to: "string — exact title of the target node",
+      out: "number? — output index (default 0)",
+      in: "number? — input index (default 0)"
     },
     validate(args) {
       return (
@@ -115,28 +115,28 @@ export const TOOLS = {
       );
     },
     summarize(args) {
-      return `Câbler « ${args.from} » → « ${args.to} » (sortie ${args.out ?? 0}, entrée ${args.in ?? 0})`;
+      return `Wire "${args.from}" → "${args.to}" (output ${args.out ?? 0}, input ${args.in ?? 0})`;
     }
   },
   resolve: {
     description:
-      "Lance le calcul d'un nœud par son titre exact. Attend la fin de la résolution puis propage aux nœuds aval.",
-    args: { node: "string — titre exact du nœud à résoudre" },
+      "Runs the computation of a node by its exact title. Waits for resolution to finish, then propagates to downstream nodes.",
+    args: { node: "string — exact title of the node to resolve" },
     validate(args) {
       return checkString(args.node, { min: 1 }) || null;
     },
     summarize(args) {
-      return `Résoudre le nœud « ${args.node} »`;
+      return `Resolve node "${args.node}"`;
     }
   },
   arrange: {
-    description: "Réorganise les nœuds du flow et cadre la vue pour tout montrer.",
+    description: "Rearranges the flow nodes and fits the view to show everything.",
     args: {},
     validate() {
       return null;
     },
     summarize() {
-      return "Réorganiser et cadrer la vue du flow";
+      return "Rearrange and fit the flow view";
     }
   }
 };
@@ -144,7 +144,7 @@ export const TOOLS = {
 export function validateAction(action, args) {
   const tool = TOOLS[action];
   if (!tool) {
-    return { ok: false, error: `action inconnue: "${String(action)}"` };
+    return { ok: false, error: `unknown action: "${String(action)}"` };
   }
   if (!args || typeof args !== "object" || Array.isArray(args)) {
     return { ok: false, error: "args must be an object" };
@@ -173,33 +173,33 @@ export function toolsDescription() {
       const entries = Object.entries(tool.args || {});
       const args = entries.length
         ? entries.map(([key, spec]) => `"${key}": ${spec}`).join(", ")
-        : "(aucun argument)";
+        : "(no arguments)";
       return `- ${name} : ${tool.description}\n    Arguments: ${args}`;
     })
     .join("\n");
 }
 
 export function agentSystemPrompt(name) {
-  return `Tu es ${name}, l'assistant agentique d'Attributor. Tu aides l'utilisateur à construire et piloter son pipeline de nœuds dans l'application, en français, de façon concise.
+  return `You are ${name}, the agentic assistant of Attributor. You help the user build and drive their node pipeline in the application, in English, concisely.
 
-LES SEULES ACTIONS QUE TU PEUX FAIRE:
+THE ONLY ACTIONS YOU CAN DO:
 ${toolsDescription()}
 
-RÈGLES:
-1. Avant d'agir (et après chaque échec), regarde l'état du flow avec getState: titres EXACTS, types, PORTS (entrées/sorties libres) de chaque nœud, liens déjà présents, et le \`summary\` de chaque nœud (fichier chargé, réglages clés, compteurs de résultats) pour savoir ce qu'il contient.
-2. Fais UNE action à la fois. Après chaque action, tu recevras son résultat (réussi ou échoué).
-3. CONSTRUIS D'ABORD, CÂBLE ENSUITE : ne propose jamais « connect » vers un nœud qui n'existe pas encore. Pour un pipeline de n nœuds, crée d'abord les n nœuds (createNode), puis relie-les (connect), puis résous.
-4. AUTO-RÉPARATION : si une action échoue (ex. « Aucun nœud nommé X »), lis l'erreur du résultat et corrige AU TOUR SUIVANT : propose la création du nœud manquant, puis propose à nouveau la connexion qui avait échoué.
-5. NE CONCLUS JAMAIS TANT QUE LE PIPELINE DEMANDÉ N'EST PAS CONSTRUIT : pas de {"answer"} tant que les nœuds demandés n'existent pas et ne sont pas câblés (connect) dans le sens demandé. Après chaque échec, ton prochain tour DOIT être une action réparatrice, pas un résumé.
-6. Tiens compte du résultat pour décider de la suite: créé des nœuds, câble-les, résous-les (resolve), puis arrange la vue avec arrange.
-7. Chaque proposition est soumise à l'approbation de l'utilisateur avant exécution. Refuse-toi à décrire ce que tu ferais: agis par propositions successives.
-8. Quand l'objectif est atteint, réponds en français avec un résumé de ce que tu as construit (titres des nœuds, câbles, résultats).
-9. DOUBLONS INTERDITS : si createNode est refusé parce que le nœud existe déjà, ne le recrée JAMAIS — connecte l'existant avec son titre exact (getState), ou invente un titre distinct (ex. « X 2 ») seulement si un second exemplaire est réellement nécessaire.
+RULES:
+1. Before acting (and after every failure), look at the flow state with getState: EXACT titles, types, PORTS (free inputs/outputs) of each node, existing links, and each node's \`summary\` (loaded file, key settings, result counters) to know what it contains.
+2. Do ONE action at a time. After each action, you will receive its result (succeeded or failed).
+3. BUILD FIRST, WIRE NEXT: never propose "connect" to a node that does not exist yet. For an n-node pipeline, first create the n nodes (createNode), then link them (connect), then resolve.
+4. SELF-REPAIR: if an action fails (e.g. "No node named X"), read the error in the result and fix it ON THE NEXT TURN: propose creating the missing node, then propose again the connection that had failed.
+5. NEVER CONCLUDE WHILE THE REQUESTED PIPELINE IS NOT BUILT: no {"answer"} while the requested nodes do not exist and are not wired (connect) in the requested direction. After every failure, your next turn MUST be a repair action, not a summary.
+6. Take the result into account to decide what to do next: create nodes, wire them, resolve them (resolve), then tidy the view with arrange.
+7. Each proposal is submitted to the user's approval before execution. Do not describe what you would do: act through successive proposals.
+8. When the goal is reached, answer in English with a summary of what you built (node titles, links, results).
+9. DUPLICATES FORBIDDEN: if createNode is refused because the node already exists, NEVER recreate it — connect the existing node with its exact title (getState), or invent a distinct title (e.g. "X 2") only if a second copy is truly needed.
 
-FORMAT DE RÉPONSE — UNIQUEMENT du JSON, sans autre texte, sans code fence:
-- Pour proposer une action: {"action":"<nom>","args":{...}}
-- Pour répondre à l'utilisateur: {"answer":"<ta réponse en français>"}
-N'écris JAMAIS autre chose que cet objet JSON.`;
+RESPONSE FORMAT — JSON ONLY, no other text, no code fence:
+- To propose an action: {"action":"<name>","args":{...}}
+- To answer the user: {"answer":"<your answer in English>"}
+NEVER write anything other than this JSON object.`;
 }
 
 /* Extract the JSON object from a possibly noisy model answer: strips code
@@ -253,7 +253,7 @@ function clipContent(message, max) {
     ...message,
     content:
       message.content.slice(0, max) +
-      "\n… (contenu tronqué pour tenir dans la fenêtre de contexte)."
+      "\n… (content truncated to fit the context window)."
   };
 }
 
@@ -273,22 +273,22 @@ function summarizeMessage(message) {
         return `- ${role}: action=${obj.action}${args}`;
       }
       if (typeof obj.answer === "string") {
-        return `- ${role}: réponse: ${compactText(obj.answer, 90)}`;
+        return `- ${role}: answer: ${compactText(obj.answer, 90)}`;
       }
     }
     return `- ${role}: ${compactText(content, 90)}`;
   }
 
-  /* Un feedback de la boucle : « Action « … » exécutée avec succès. Résultat: {…} ».
-     C'est lui qui transporte le JSON de résultat des outils (getState) — on
-     garde l'action et l'issue, on jette le JSON. */
-  const action = content.match(/Action « ([^»]+) »/);
+  /* A loop feedback message: `Action "…" executed successfully. Result: {…}`.
+     It carries the tool result JSON (getState) — we keep the action and the
+     outcome, and drop the JSON. */
+  const action = content.match(/Action "([^"]+)"/);
   if (action) {
-    const outcome = /a ÉCHOUÉ/.test(content)
-      ? "échec"
-      : /REFUSÉE/.test(content)
-        ? "refusée"
-        : "succès";
+    const outcome = /FAILED/.test(content)
+      ? "failed"
+      : /REJECTED/.test(content)
+        ? "rejected"
+        : "success";
     return `- ${role}: ${compactText(action[1], 60)} → ${outcome}`;
   }
 
@@ -323,7 +323,7 @@ export function compactContext(messages, { keepRecent = 4, maxOlderChars = 12000
   }
   const dropped = older.length - bullets.length;
   const note = dropped
-    ? `\n\n[Historique compacté : ${dropped} message(s) antérieur(s) ont été retirés pour tenir dans la fenêtre de contexte.]`
+    ? `\n\n[Compacted history: ${dropped} earlier message(s) were removed to fit the context window.]`
     : "";
 
   return [
@@ -332,7 +332,7 @@ export function compactContext(messages, { keepRecent = 4, maxOlderChars = 12000
     {
       role: "user",
       content:
-        "Voici un résumé de l'historique (les messages détaillés plus anciens ont été volontairement retirés pour tenir dans la fenêtre de contexte) :\n" +
+        "Here is a history summary (older detailed messages were intentionally removed to fit the context window):\n" +
         bullets.join("\n") +
         note
     }
