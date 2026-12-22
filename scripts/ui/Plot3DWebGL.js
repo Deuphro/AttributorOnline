@@ -762,6 +762,33 @@ export class Plot3DWebGL{
         this._signature=null
         this.requestFrame()
     }
+    /* DIM AT HOT-HEIGHT. `multipliers` is {traceId: factor} applied straight
+       onto the MOUNTED materials — deliberately OUTSIDE traceSignature(), so
+       nothing is rebuilt or re-uploaded: the next frame simply shows the new
+       transparency. A trace with no entry (or factor 1) returns to its nominal
+       opacity (options.opacity). The rank cubes use this to push every OTHER
+       slice under the hovered/pinned group: the focus stays, the neighbours
+       step back. */
+    setTraceOpacities(multipliers={}){
+        for(const object of this._traces){
+            const id=object?.userData?.traceId
+            if(!id) continue
+            const trace=this.traces.find(trace=>trace?.id===id)
+            if(!trace) continue
+            const nominal=Number.isFinite(trace.options?.opacity)?trace.options.opacity:1
+            const opacity=Math.max(0,Math.min(1,nominal*(multipliers[id]??1)))
+            for(const child of [object,...(object.children??[])]){
+                const materials=Array.isArray(child.material)?child.material:[child.material]
+                for(const material of materials){
+                    if(!material) continue
+                    material.opacity=opacity
+                    if(opacity<1) material.transparent=true
+                }
+            }
+        }
+        this.requestFrame()
+        return this
+    }
     get visibleTraces(){
         return this.traces.filter(trace=>trace&&!trace.options?.hidden)
     }

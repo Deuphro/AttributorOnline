@@ -8,7 +8,7 @@ import {Formula,Stoichiometry,FormulaCollection} from "../chemistry.js"
 import {CE,stylize} from "../util.js"
 import {traceColor} from "./formulaCollectionHelpers.js"
 import {VirtualSortTable} from "./VirtualSortTable.js"
-import {rankGroupOrder,groupIndex,groupRepeatIndices} from "../stoich/cascade.js"
+import {rankGroupOrder,groupIndex,groupRepeatIndices,rankDisplayOrder} from "../stoich/cascade.js"
 import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent} from "../stoich/cascadeTraces.js"
 import {rankTableRows,QUALITY_METRICS,GROUP_COLUMNS} from "../stoich/rankTable.js"
 import {SOCKET} from "../socketTypes.js"
@@ -21,6 +21,13 @@ const AXIS_VIEW_ANGLES={
     Y:{theta:0,phi:0.02},
     Z:{theta:0,phi:Math.PI/2}
 }
+
+/* Facteur d'opacité des AUTRES groupes d'un cube de rang quand la table en
+   focus un (hover de rangée) ou que des épingles le verrouillent : on
+   multiplie l'opacité nominale de chaque trace non ciblée par ce facteur —
+   appliqué À CHAUD sur les matériaux montés (Plot3DWebGL.setTraceOpacities),
+   donc aucun rebuild, et le relief reste discernable sous le dim. */
+const RANK_DIM_OPACITY=0.25
 
 /* One hue per quotient class, walked by the golden angle so neighbouring class
    numbers are never neighbouring colours. The classes are not ordered in any
@@ -614,14 +621,55 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         return entry
     }
 
+    /* L'ordre des tranches d'un rang CÔTÉ NOEUD : le tri que l'utilisateur a
+       posé sur la table (parameters.rankSort, persistant) ou, sans tri,
+       l'ordre de richesse historique (rankGroupOrder). LES DEUX VUES PRENNENT
+       LE MÊME ORDRE : la table le re-stampe au rebuild grâce au seed `sort`
+       de VirtualSortTable, et les cubes passent ce même tableau d'indices à
+       buildCascadeTraces/buildRankStackTraces — ainsi un clic sur un titre de
+       colonne REMONTE la liste des groupes jusqu'aux cubes. */
+    rankSortOrder(rank){
+        const level=this.rankLevel(rank)
+        if(!level) return []
+        const sort=this.parameters.rankSort?.[rank]
+        if(!sort?.key) return rankGroupOrder(level)
+        /* les lignes de la table et les tranches partagent les MÊMES valeurs
+           de colonne : on passe les fits et la métrique courante à l'ordre,
+           pour qu'un tri sur Model/Parameters/métrique ne retombe pas sur des
+           colonnes vides côté cube */
+        const fitByGroupKey=new Map(this.fitResults.map(result=>[result.groupKey,result]))
+        return rankDisplayOrder(level,{
+            sortKey:sort.key,
+            descending:!!sort.descending,
+            fitByGroupKey,
+            qualityMetric:(this.qualityFilterConfig?.().metric)??"rmse"
+        })
+    }
+
+    /* Clic sur un en-tête de la table de rang : on mémorise le tri (persistant)
+       et on re-construit les cubes pour que leur z suive la liste. La table
+       elle-même a déjà appliqué le tri à ses rangées; on ne touche qu'aux
+       traces et aux surlignages. */
+    setRankSort(rank,key,descending=false){
+        if(!rank||!key) return
+        const sorts=this.parameters.rankSort??(this.parameters.rankSort={})
+        if(sorts[rank]?.key===key&&!!sorts[rank]?.descending===!!descending) return
+        sorts[rank]={key,descending:!!descending}
+        this.refreshRankCubes()
+        this.refreshRankCubeHighlights(null)
+        this.origin?.saveSessionSoon?.()
+    }
+
     refreshRankCube(entry){
         if(!entry.plot) return
-        const level=this.rankLevel(entry.rank)
+        const rank=entry.rank
+        const level=this.rankLevel(rank)
+        const order=this.rankSortOrder(rank)
         const fitByGroupKey=new Map(this.fitResults.map(result=>[result.groupKey,result]))
         const traces=level
-            ?entry.rank===1
-                ?buildCascadeTraces(level,{rank:1,fitForGroup:group=>fitByGroupKey.get(group.key)??null})
-                :buildRankStackTraces(level,{rank:entry.rank})
+            ?rank===1
+                ?buildCascadeTraces(level,{rank:1,order,fitForGroup:group=>fitByGroupKey.get(group.key)??null})
+                :buildRankStackTraces(level,{rank,order})
             :[]
         /* Le rang 1 vit dans un PAVÉ, pas dans le cube : x et z sont des axes
            d'entiers (repeat index et numéro de groupe), connus du modèle —
@@ -629,19 +677,62 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
            nombre de tranches, pour que chaque tranche ait la même épaisseur
            que chaque colonne. Les rangs supérieurs (surfaces empilées) gardent
            le cube. Posé AVANT setTraces : computeBounds en a besoin. */
-        entry.plot.boxExtent=entry.rank===1&&level
+        entry.plot.boxExtent=rank===1&&level
             ?cascadeBoxExtent(level)
             :{x:1,y:1,z:1}
         entry.plot.setTraces(traces)
-        entry.plot.axisLabels=entry.rank===1
+        entry.plot.axisLabels=rank===1
             ?{x:"repeat index",y:"intensity",z:"group number"}
             :{x:"x",y:"y",z:"group"}
+        /* un setTraces recrée les matériaux : ré-applique le dim du focus
+           (hover/coche) sur les traces fraîchement montées */
+        this.applyRankCubeDim()
     }
 
     /* Refresh every rank cube that exists — the model or the fits changed, so
        the cascade polylines and the stacked surfaces must follow. */
     refreshRankCubes(){
         for(const entry of this.rankCubes??[]) this.refreshRankCube(entry)
+    }
+
+    /* FOCUS PAR DIM DANS LES CUBES. Quand la table pointe un groupe (hover de
+       rangée) ou que des épingles le verrouillent, TOUTES LES AUTRES tranches
+       du cube reculent d'un cran d'opacité — l'attention porte sur les mêmes
+       cibles que le surlignage (rankHighlightTargets), donc le hover de rangée
+       se combine aux épingles et le hover d'un rang ne touche que ce rang.
+       Le multiplicateur s'applique à chaud sur les matériaux montés
+       (setTraceOpacities), hors du fingerprint 3D : pas de rebuild au hover.
+       Sans focus — ou quand TOUT le rang est ciblé — chaque trace revient à
+       son opacité nominale. */
+    applyRankCubeDim(){
+        for(const entry of this.rankCubes??[]){
+            if(!entry.plot) continue
+            const rank=entry.rank
+            const level=this.rankLevel(rank)
+            if(!level?.groups?.length){
+                entry.plot.setTraceOpacities({})
+                continue
+            }
+            const hoverForRank=(this.hoveredSeriesLevel?.rank??-1)===rank
+                ?this.hoveredSeriesGroup:null
+            const targets=this.rankHighlightTargets(level,rank,hoverForRank)
+            if(!targets.length||targets.length>=level.groups.length){
+                entry.plot.setTraceOpacities({})
+                continue
+            }
+            const order=this.rankSortOrder(rank)
+            const active=new Set(targets.map(group=>group.key))
+            const multipliers={}
+            for(const group of level.groups){
+                if(active.has(group.key)) continue
+                const z=groupIndex(level.groups.indexOf(group),order)
+                const ids=rank===1
+                    ?[`cascade/rank${rank}/g${z}`,`cascade/rank${rank}/g${z}/fit`]
+                    :[`stack/rank${rank}/g${z}`]
+                for(const id of ids) multipliers[id]=RANK_DIM_OPACITY
+            }
+            entry.plot.setTraceOpacities(multipliers)
+        }
     }
 
     rankLevel(rank){
@@ -1816,9 +1907,11 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             if(!level?.groups?.length) continue
             const columns=[...GROUP_COLUMNS]
             if(hasFits&&rank===1){
-                columns.push({key:"model",label:"Model",align:"left"})
-                columns.push({key:"parameters",label:"Parameters",align:"left"})
-                columns.push({key:metricDef.key,label:metricDef.label,align:"right"})
+                /* toutes les colonnes sont CENTRÉES, comme les métadonnées de
+                   groupe : la table se lit rangée par rangée */ 
+                columns.push({key:"model",label:"Model",align:"center"})
+                columns.push({key:"parameters",label:"Parameters",align:"center"})
+                columns.push({key:metricDef.key,label:metricDef.label,align:"center"})
             }
             const details=CE("details",{className:"sat-rank"},[])
             details.open=rank===1
@@ -1846,10 +1939,25 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             const body=CE("div",{className:"sat-rank-body"},[])
             details.appendChild(body)
             const rows=rankTableRows(level,{fitByGroupKey,qualityMetric:metricDef.key})
+            /* LE TRI STOCKÉ DU RANG. Le rebuild de cette table tomberait sinon
+               sur le tri par défaut (groupNumber) pour retrouver l'ordre dans
+               lequel elle apparaît — on re-stampe le tri mémorisé pour que la
+               liste ET les cubes suivent l'utilisateur. Si la colonne triée
+               n'existe plus (métrique changée), on efface l'entrée : la table
+               retombe sur son tri par défaut et les cubes sur rankGroupOrder,
+               les deux vues restant d'accord. */
+            const storedSort=this.parameters.rankSort?.[rank]
+            const storedSortValid=!!storedSort?.key
+                &&columns.some(column=>column.key===storedSort.key)
+            if(!storedSortValid&&this.parameters.rankSort){
+                delete this.parameters.rankSort[rank]
+            }
             const table=new VirtualSortTable({
                 columns,
                 rows,
                 metric:metricDef.key,
+                sort:storedSortValid?storedSort:null,
+                onSort:(key,descending)=>this.setRankSort(rank,key,descending),
                 onHover:row=>{
                     if(!row?.group) return
                     this.hoveredSeriesGroup=row.group
@@ -2813,9 +2921,11 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
 
     /* A group in the coordinate system of a rank cube: x=repeat index,
        y=intensity, z=tranche (the order position of the group). The fit
-       polyline, when the group has one, rides the same z. */
+       polyline, when the group has one, rides the same z. The tranche comes
+       from the SAME order the traces use (rankSortOrder), so a re-sorted
+       table re-z's the highlight at the same time the cube re-z's. */
     rankCubeHighlight(level,group,rank,color){
-        const order=rankGroupOrder(level)
+        const order=this.rankSortOrder(rank)
         const z=groupIndex(level.groups.indexOf(group),order)
         const xs=groupRepeatIndices(level,group)
         const points=(group.formulas??[]).map((formula,index)=>({
@@ -2907,6 +3017,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             }
             this.plot?.setHighlight(pinnedPoints,lines,planes)
             this.refreshRankCubeHighlights(null)
+            this.applyRankCubeDim()
             return
         }
         let group=this.hoveredSeriesGroup??null
@@ -2932,6 +3043,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             :{lines:[],planes:[]}
         this.plot?.setHighlight(points,[...pinnedLines,...geometry.lines],[...pinnedPlanes,...geometry.planes])
         this.refreshRankCubeHighlights(hovered?group:null)
+        /* le dim suit le même signal que le surlignage : hover de rangée et
+           épingles → les autres tranches des cubes reculent */
+        this.applyRankCubeDim()
     }
 
     waveFor(points,axes,labels,constants=[0,0,0]){
@@ -3200,7 +3314,10 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             },
             pca:{...this.parameters.pca},
             fit:{...this.parameters.fit},
-            pinnedGroups
+            pinnedGroups,
+            /* tri de rang par rang {rank -> {key, descending}} : l'ordre des
+               tranches des cubes vit dans la session comme les caméras */
+            rankSort:{...this.parameters.rankSort}
         }
     }
 
@@ -3250,6 +3367,17 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                         }
                     }
                 }
+            }
+        }
+        if(state.rankSort&&typeof state.rankSort==="object"){
+            this.parameters.rankSort={}
+            for(const [rank,sort] of Object.entries(state.rankSort)){
+                if(!sort||typeof sort!=="object"||Array.isArray(sort)) continue
+                const index=Number(rank)
+                if(!Number.isInteger(index)||index<1) continue
+                const key=typeof sort.key==="string"?sort.key:""
+                if(!key) continue
+                this.parameters.rankSort[index]={key,descending:!!sort.descending}
             }
         }
         this._viewApplied=false

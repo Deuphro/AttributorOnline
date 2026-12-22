@@ -38,15 +38,19 @@ export const MODEL_LABELS={
     schulz_zimm:"Schulz–Zimm"
 }
 
-/* Les colonnes « métadonnées de groupe », communes à tous les rangs. */
+/* Les colonnes « métadonnées de groupe », communes à tous les rangs. Le contenu
+   des cellules est CENTRÉ (comme les en-têtes) : la table est un outil de
+   lecture par rang, pas un tableau de nombres à comparer colonne par colonne —
+   l'alignement à droite exhortait l'œil à comparer des colonnes que la
+   virtualisation rend inutile de comparer. */
 export const GROUP_COLUMNS=[{
-    key:"groupNumber",label:"Group",align:"right"
+    key:"groupNumber",label:"Group",align:"center"
 },{
-    key:"formulaCount",label:"Formulas",align:"right"
+    key:"formulaCount",label:"Formulas",align:"center"
 },{
-    key:"intensity",label:"Intensity",align:"right"
+    key:"intensity",label:"Intensity",align:"center"
 },{
-    key:"targetCount",label:"Targets",align:"right"
+    key:"targetCount",label:"Targets",align:"center"
 }]
 
 /* ------------------------------------------------------------------
@@ -91,7 +95,9 @@ export function rankTableRows(level,{fitByGroupKey=null,qualityMetric="rmse"}={}
 
 /* Les valeurs de tri par colonne, alignées sur le type (nombre d'abord,
    puis chaîne — les deux types ne se comparent pas entre eux sans tri
-   numérique→null). */
+   numérique→null). La ligne ne garde de la métrique de qualité que la valeur
+   de la métrique COURANTE (`quality`) et son nom (`qualityMetric`) : une
+   colonne de métrique ne trie donc que si elle EST cette métrique choisie. */
 function columnValue(row,key){
     switch(key){
         case "groupNumber": return row.groupNumber
@@ -102,6 +108,7 @@ function columnValue(row,key){
         case "parameters": return JSON.stringify(row.parameters??{})
         default: {
             /* colonne de qualité (rmse/r²/…) ou inconnue */
+            if(key===row.qualityMetric) return row.quality
             const value=row[key]
             return typeof value==="number"?value:null
         }

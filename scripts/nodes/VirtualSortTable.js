@@ -17,7 +17,7 @@ import {sortRankRows} from "../stoich/rankTable.js"
    ===================================================================== */
 export class VirtualSortTable{
     static ROW_HEIGHT=30
-    constructor({columns=[],rows=[],metric=null,onSort=null,onHover=null,onLeave=null,onTogglePin=null,isPinned=null}={}){
+    constructor({columns=[],rows=[],metric=null,onSort=null,onHover=null,onLeave=null,onTogglePin=null,isPinned=null,sort=null}={}){
         this.base=[]                 // rows as produced by rankTableRows
         this.columns=[]              // the CURRENT column set (=== header)
         this.sortKey=columns[0]?.key??null
@@ -58,6 +58,13 @@ export class VirtualSortTable{
         this.element=CE("div",{className:"sat-table"},[this.header,this.grid])
         this.setColumns(columns)
         this.setRows(rows)
+        /* RE-STAMPED SORT. The node rebuilds this table at every state change
+           (fit, metric choice, …) and hands back the sort it stored, so the
+           rows reappear in the SAME order the user left them — and the cubes
+           read the same sort from the node. A stored key that is no longer a
+           column (a metric column that the filter swapped away) is simply
+           ignored and the default sort stands. */
+        if(sort?.key) this.setSort(sort.key,sort.descending)
     }
     /* --- setup ----------------------------------------------------- */
     setColumns(columns){
@@ -126,6 +133,17 @@ export class VirtualSortTable{
             if(indicator) indicator.textContent=active?(this.descending?"↓":"↑"):"↕"
         }
     }
+    /* re-seed the active sort from OUTSIDE (the node's stored sort). Only a
+       key that is still a column is honoured; the default sort then stands.
+       The same path the header click uses, so the indicator follows. */
+    setSort(key,descending=false){
+        if(!key||!this.columns.some(column=>column.key===key)) return
+        this.sortKey=key
+        this.descending=!!descending
+        this.refreshHeaderIndicators()
+        this.applySort()
+    }
+
     /* the shared cell grid: numeric columns stay narrow, quality columns
        breathe — the same template is read by the header and every row. A pin
        column prepends a fixed 2em slot for the row checkboxes. */
@@ -215,7 +233,7 @@ export class VirtualSortTable{
                 element.appendChild(cell)
             }
             cell.textContent=this.cellText(row,column)
-            cell.style.textAlign=column.align==="right"?"right":"left"
+            cell.style.textAlign=column.align==="center"?"center":column.align==="right"?"right":"left"
         }
         /* drop cells whose columns no longer exist (a fresh header may have
            removed a fit column and the pooled row must not keep it) */

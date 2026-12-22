@@ -304,13 +304,21 @@ test("every DOM listener is named, so dispose() can remove it",()=>{
     /* An arrow function built at each addEventListener is a NEW function, so
        the removeEventListener would target an address that was never
        registered — a teardown that silently does nothing. */
-    for(const [listener,name] of [["_onDblClick","dblclick"],["_onMove","mousemove"],["_onLeave","mouseleave"]]){
+    for(const [listener,name] of [["_onDblClick","dblclick"]]){
         ok(new RegExp(`this\\.${listener}=`).test(source),`${listener} must be assigned to a field`)
         ok(new RegExp(`addEventListener\\("${name}",\\s*this\\.${listener}\\b`).test(source),
             `${name} must be added with its named listener`)
         ok(new RegExp(`removeEventListener\\("${name}",\\s*this\\.${listener}\\b`).test(source),
             `${name} must be removed with the same named listener`)
     }
+    /* pointer and wheel gestures live in OrbitPanControls, not in the plot:
+       its `_bound` table of NAMED listeners is what dispose() walks, so the
+       contracts stays the same (named listeners are removable) even though
+       the plot's own body only registers the double-click. */
+    const controls=source.slice(source.indexOf("class OrbitPanControls"))
+    ok(/this\._bound=\{/.test(controls),"OrbitPanControls must table its named listeners")
+    ok(/removeEventListener\(type,listener\)/.test(controls),
+        "and dispose() must walk that table to remove them")
 })
 
 /* Everything past the plot class declaration. */
@@ -328,7 +336,7 @@ test("dispose() cancels every frame it scheduled",()=>{
     ok(body.indexOf("cancelAnimationFrame",loopAt)>loopAt,
         "the cancel must happen INSIDE the loop over the pending frames")
     const loop=body.slice(loopAt)
-    for(const frame of ["_frame","_resizeFrame","_pickFrame"]){
+    for(const frame of ["_frame","_resizeFrame","_overlayFrame"]){
         ok(loop.includes(frame),`dispose() must cancel ${frame}`)
         ok(body.includes(`${frame}=null`),`dispose() must reset ${frame} to null, or a second dispose() re-cancels it`)
     }
@@ -619,6 +627,51 @@ test("buildSurface sizes its colour buffer to the ramp, not to three",()=>{
     const gl=readFileSync(join(here,"plot3d-gl.js"),"utf8")
     ok(/transparent:opacity<1\|\|vertexAlpha/.test(gl),
         "surfaceMaterial must flag a vertex-alpha mesh transparent")
+})
+
+/* Les cubes de rang DIMMENT leurs autres tranches à chaud (hover de rangée,
+   coche d'épingle) : setTraceOpacities multiplie l'opacité NOMINALE de chaque
+   trace ciblée par un facteur, directement sur les matériaux montés, hors du
+   fingerprint — le corps est exécuté tel qu'extrait du fichier, sur de simples
+   sacs d'opacité. */
+/* le corps extrait n'a PAS la signature (methodBodyOf l'enlève) : on fournit
+   `multipliers` comme paramètre explicite, sinon le corps lit une variable
+   libre et le test meurt sur « multipliers is not defined » avant le `this`. */
+const makeDim=new Function("multipliers",methodBodyOf(source,"setTraceOpacities",PLOT_AT))
+const dimPlot=idList=>({
+    _traces:idList.map(id=>({userData:{traceId:id},material:{opacity:id==="curtain"?0.45:1,transparent:false},children:[]})),
+    traces:idList.map(id=>({
+        id,
+        options:id==="curtain"?{opacity:0.45}:id==="stems"?{opacity:0.95}:{color:"#ffffff"}
+    })),
+    requestFrame(){ this.frames=(this.frames??0)+1 }
+})
+
+test("setTraceOpacities dims ONLY the targeted traces, at nominal × factor",()=>{
+    const plot=dimPlot(["stems","carpet","curtain","ghost"])
+    makeDim.call(plot,{carpet:0.25,curtain:0.25})
+    const materialOf=id=>plot._traces.find(object=>object.userData.traceId===id).material
+    ok(Math.abs(materialOf("stems").opacity-0.95)<1e-12,
+        "an untargeted trace keeps its nominal opacity, got "+materialOf("stems").opacity)
+    ok(Math.abs(materialOf("carpet").opacity-0.25)<1e-12,
+        "nominal 1 × 0.25 → 0.25, got "+materialOf("carpet").opacity)
+    ok(Math.abs(materialOf("curtain").opacity-0.45*0.25)<1e-12,
+        "nominal 0.45 × 0.25 → 0.1125, got "+materialOf("curtain").opacity)
+    ok(materialOf("curtain").transparent===true,"a trace dimmed under 1 must blend")
+    ok(Math.abs(materialOf("ghost").opacity-1)<1e-12,
+        "a trace with no options.opacity reads nominal 1, got "+materialOf("ghost").opacity)
+    ok(plot.frames>=1,"a frame is requested so the dim actually shows")
+})
+
+test("setTraceOpacities({}) resets every trace to its nominal opacity",()=>{
+    const plot=dimPlot(["stems","carpet"])
+    makeDim.call(plot,{carpet:0.25,stems:0.25})
+    makeDim.call(plot,{})
+    const materialOf=id=>plot._traces.find(object=>object.userData.traceId===id).material
+    ok(Math.abs(materialOf("stems").opacity-0.95)<1e-12,
+        "stems return to their nominal 0.95, got "+materialOf("stems").opacity)
+    ok(Math.abs(materialOf("carpet").opacity-1)<1e-12,
+        "an unset-opacity trace returns to nominal 1, got "+materialOf("carpet").opacity)
 })
 
 console.log(`\n${passed} passed, ${failures.length} failed`)

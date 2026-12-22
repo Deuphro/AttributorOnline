@@ -10,6 +10,7 @@
    On expose ici la partie PURE — ce qui se teste dans un test node sans DOM.
    (Le module scripts/stoich/cascadeTraces.js construit les traces 3D.)
    ===================================================================== */
+import {rankTableRows,sortRankRows} from "./rankTable.js"
 
 /* Ordre dans lequel les groupes d'un niveau de rang sont affichés, de la
    tranche z=1 vers les plus hautes. Les plus gros d'abord, la clé du résidu
@@ -36,6 +37,26 @@ export function rankGroupOrder(level){
 export function groupIndex(levelGroupIndex,order){
     const position=order.indexOf(levelGroupIndex)
     return position>=0?position+1:levelGroupIndex+1
+}
+
+/* L'ORDRE D'AFFICHAGE DÉCOULANT D'UN TRI DE TABLE. Le wz de chaque groupe
+   dans le cube (sa tranche) doit coincider avec la position de sa ligne dans
+   la liste de rang: quand on trie une colonne de table, le z du groupe change
+   dans le cube AUSSI. Pour eviter que les deux vues ne derivent, le tri de le
+   rang et l'ordre des tranches partagent le MEME critere: cette fonction
+   passe par les lignes de rankTable (rankTableRows + sortRankRows) et
+   renvoie les INDEX des groupes dans level.groups, dans l'ordre ou leurs
+   lignes apparaissent.
+
+   `sortKey=null` → tri par défaut sur la richesse, identique a rankGroupOrder
+   mais via les memes lignes que la table (garde le groupNumber comme dernier
+   mot, ce qui rend l'ordre EQUIVALENT mais pas forcement le meme objet). */
+export function rankDisplayOrder(level,{sortKey=null,descending=false,fitByGroupKey=null,qualityMetric="rmse"}={}){
+    if(!level?.groups) return []
+    const rows=sortKey
+        ?sortRankRows(rankTableRows(level,{fitByGroupKey,qualityMetric}),sortKey,descending)
+        :rankTableRows(level,{fitByGroupKey,qualityMetric})
+    return rows.map(row=>row.index)
 }
 
 /* Le repeat index d'une formule dans son groupe : la coordonnée sur le

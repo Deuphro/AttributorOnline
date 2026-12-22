@@ -1531,10 +1531,12 @@ body.menu-open .flow.workspace .child{
     align-items:stretch;
 }
 .sat-head-cell{
-    display:grid;
-    grid-template-columns:minmax(0,1fr) auto;
+    /* flex centré: le libellé ET l'indicateur de tri flottent au centre de la
+       face cliquable, comme les valeurs des cellules qu'il coiffe */
+    display:flex;
     align-items:center;
-    gap:2px;
+    justify-content:center;
+    gap:4px;
     padding:0 4px;
     height:24px;
     background:transparent;
@@ -1601,9 +1603,10 @@ body.menu-open .flow.workspace .child{
     text-overflow:ellipsis;
     white-space:nowrap;
     min-width:0;
+    text-align:center;
 }
 .sat-cell.num{
-    text-align:right;
+    text-align:center;
     color:var(--text-muted);
     font-variant-numeric:tabular-nums;
 }

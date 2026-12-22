@@ -12,7 +12,7 @@
    vraies — c'est ce que Plot3DWebGL projettera.
    ===================================================================== */
 import {Wave,Segment3DTrace,SurfaceTrace} from "../formats.js"
-import {rankGroupOrder,groupIndex,groupRepeatIndices} from "./cascade.js"
+import {rankGroupOrder,groupIndex,groupRepeatIndices,rankDisplayOrder} from "./cascade.js"
 import {rankTableRows,sortRankRows,QUALITY_METRICS} from "./rankTable.js"
 import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent} from "./cascadeTraces.js"
 
@@ -63,6 +63,31 @@ test("groupIndex donne la tranche 1-based d'un groupe",()=>{
     ok(groupIndex(0,order)===1,"the richest group is tranche 1")
     ok(groupIndex(1,order)===3,"the smallest group is the last tranche")
     ok(groupIndex(2,order)===2,"the middle group is tranche 2")
+})
+test("rankDisplayOrder suit la table: sans tri, l'ordre des lignes",()=>{
+    /* rankTableRows produit les lignes dans l'ordre de level.groups: le z du
+       cube doit alors coïncider avec la liste (groupNumber). */
+    const order=rankDisplayOrder(level)
+    ok(order.join(",")==="0,1,2",`expected the row order [0,1,2], got [${order}]`)
+})
+test("rankDisplayOrder applique le tri de colonne choisi",()=>{
+    /* tri par nombre de formules croissant → g1 (1), g3 (2), g2 (3): les
+       tranches du cube prennent cette nouvelle position, comme la table. */
+    const order=rankDisplayOrder(level,{sortKey:"formulaCount",descending:false})
+    ok(order.join(",")==="1,2,0",`ascending formulaCount → [1,2,0], got [${order}]`)
+    const desc=rankDisplayOrder(level,{sortKey:"formulaCount",descending:true})
+    ok(desc.join(",")==="0,2,1",`descending formulaCount → [0,2,1], got [${desc}]`)
+})
+test("rankDisplayOrder trie sur une colonne de fit avec les vraies valeurs",()=>{
+    /* tri « rmse » : deux groupes fittés s'ordonnent par leur métrique, le
+       groupe sans fit retombe en fin de tableau — le z du cube suit exactement
+       cette liste (même tri que la table, même colonne de valeurs). */
+    const fits=new Map([
+        ["g2",{model:"wesslau",error:null,parameters:{},rmse:1}],
+        ["g3",{model:"wesslau",error:null,parameters:{},rmse:3}]
+    ])
+    const order=rankDisplayOrder(level,{sortKey:"rmse",fitByGroupKey:fits})
+    ok(order.join(",")==="0,2,1",`best rmse first, unfitted last, got [${order}]`)
 })
 test("groupRepeatIndices relit le générateur du rang",()=>{
     /* générateur [0,1,0], représentant [0,0,0] → coords 1,2,3 → indices 1,2,3 */
@@ -118,6 +143,31 @@ test("les tiges portent le gradient alpha sans échelle globale (normalisation l
         ok(stem.options.ramp===true,
             `stem ${stem.id} must carry a local ramp flag, got ${JSON.stringify(stem.options.ramp)}`)
     }
+})
+test("buildCascadeTraces suit un ordre de tranches explicite (tri de table)",()=>{
+    /* L'utilisateur a trié la table par nombre de formules croissant →
+       rankDisplayOrder = [1,2,0] (g1, g3, g2). Le cube doit re-z les groupes
+       dans CET ordre, pas celui de la richesse. */
+    const order=rankDisplayOrder(level,{sortKey:"formulaCount",descending:false})
+    const traces=buildCascadeTraces(level,{rank:1,order})
+    const stems=traces.filter(trace=>trace instanceof Segment3DTrace&&!trace.id.endsWith("/fit"))
+    ok(stems.length===3,`order does not drop groups, got ${stems.length}`)
+    /* tranche 1 = g1 (1 formule, intensité 5) → 2 sommets */
+    const [t1,t2,t3]=stems
+    ok(t1.id==="cascade/rank1/g1"&&t1.wave.dims[0]===2,
+        `sorted slice 1 is the lightest group, got ${t1.id} dims ${t1.wave.dims[0]}`)
+    const t1ys=Array.from(t1.wave.core.slice(t1.wave.dims[0],t1.wave.dims[0]*2))
+    ok(t1ys.join(",")==="0,5",`slice 1 carries g1's intensity, got [${t1ys}]`)
+    /* tranche 2 = g3 (2 formules), tranche 3 = g2 (3 formules) */
+    ok(t2.id==="cascade/rank1/g2"&&t2.wave.dims[0]===4,"middle slice is the two-formula group")
+    ok(t3.id==="cascade/rank1/g3"&&t3.wave.dims[0]===6,"last slice is the richest group")
+    /* chaque tranche portée dans la colonne z de ses sommets */
+    ok(Array.from(t1.wave.core.slice(t1.wave.dims[0]*2,t1.wave.dims[0]*3)).every(z=>z===1),
+        "slice 1 rides z=1")
+    ok(Array.from(t2.wave.core.slice(t2.wave.dims[0]*2,t2.wave.dims[0]*3)).every(z=>z===2),
+        "slice 2 rides z=2")
+    ok(Array.from(t3.wave.core.slice(t3.wave.dims[0]*2,t3.wave.dims[0]*3)).every(z=>z===3),
+        "slice 3 rides z=3")
 })
 test("buildCascadeTraces trace le rideau du fit, densifié 10×, jusqu'au sol",()=>{
     const fitForGroup=group=>group.formulas.length>1?{

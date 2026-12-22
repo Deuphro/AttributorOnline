@@ -118,16 +118,16 @@ function sampleFit(fit,density=FIT_DENSITY){
     return {x,y}
 }
 
-export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null}={}){
+export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null,order=null}={}){
     if(!level?.groups) return []
     const traces=[]
-    const order=rankGroupOrder(level)
+    const ordered=order??rankGroupOrder(level)
     const groups=level.groups
     /* On itere DANS l'ordre d'affichage: order[p]=index du groupe qui porte
        la tranche p+1, pour que les groupes les plus riches (premiers de
        order) tombent en bas du cube de cascade et restent lisibles. */
-    for(let p=0;p<order.length;p++){
-        const group=groups[order[p]]
+    for(let p=0;p<ordered.length;p++){
+        const group=groups[ordered[p]]
         const z=p+1
         const formulas=group.formulas??[]
         const nx=formulas.length
@@ -204,10 +204,10 @@ export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null}={}){
    dimensions libres par classe, donc chaque groupe devient un tapis au lieu
    d'une courbe.
    --------------------------------------------------------------------- */
-export function buildRankStackTraces(level,{rank=1}={}){
+export function buildRankStackTraces(level,{rank=1,order=null}={}){
     if(!level?.groups) return []
     const traces=[]
-    const order=rankGroupOrder(level)
+    const ordered=order??rankGroupOrder(level)
     const groups=level.groups
     /* une echelle de hauteur COMMUNE a toutes les tranches: c'est elle qui
        rend les intensites comparables entre groupes - chaque tapis normalise
@@ -222,8 +222,8 @@ export function buildRankStackTraces(level,{rank=1}={}){
     }
     const height=0.28
     const zStep=0.6
-    for(let p=0;p<order.length;p++){
-        const group=groups[order[p]]
+    for(let p=0;p<ordered.length;p++){
+        const group=groups[ordered[p]]
         const z=p+1
         const formulas=group.formulas??[]
         if(!formulas.length) continue
