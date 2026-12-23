@@ -84,6 +84,11 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.hoveredSeriesGroup=null
         this.hoveredSeriesLevel=null
         this.hoveredRankFolder=null
+        /* Picking à la souris dans le nuage 3D et les cubes : les candidats en
+           coordonnées de DONNÉES (reconstruits à chaque refresh), et les
+           disposables des listeners pointermove attachés aux plots. */
+        this.cloudPickCandidates=[]
+        this._plotHoverDisposables=[]
         this.fitPlot=null
         this.parameterPlot=null
 
@@ -111,6 +116,25 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         if(anchors[1]){
             anchors[1].innerHTML="<title>Formula collection (optional, one)</title>"
         }
+        /* SYNCHRO HOVER / ÉPINGLE entre noeuds, routée par le Channel global
+           (events.broadcast → globalThis, events.listen → handleXxx). On publie
+           les groupes que l'utilisateur survole ou épingle dans les tables /
+           cubes, et on reçoit ceux que les autres noeuds survolent (liste de
+           formules, spectre, …) — l'identité commune est la formulaKey. */
+        this.events.broadcast.hoverSync=this.createHoverSyncEvent.bind(this)
+        this.events.broadcast.pinSync=this.createPinSyncEvent.bind(this)
+        this.events.listen.hoverSync=this.handleHoverSync.bind(this)
+        this.events.listen.pinSync=this.handlePinSync.bind(this)
+        /* Le groupe (rang + niveau + groupe) actuellement survolé AILLEURS : il
+           se combine aux épingles locales dans refreshPlotHighlight, et un hover
+           local le remplace sans conflit. */
+        this._remoteHover=null
+        /* Le groupe survolé DANS LE NUAGE (source de hover locale pour le nuage,
+           distincte de la série des tables) : alimente refreshPlotHighlight au
+           même titre que la série, et publie un hoverSync quand colorBy
+           identifie un groupe. */
+        this._cloudHover=null
+        this._cloudHoverKey=null
     }
 
     async table(){
@@ -136,6 +160,409 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     setStatus(status){
         this.status=status
         dispatchEvent(this.events.broadcast.nodeStatusChanged.call(this,status))
+    }
+
+    /* --- synchro hover / épingle entre noeuds -------------------------- */
+
+    createHoverSyncEvent(info){
+        return new CustomEvent("hoverSync",{detail:{msg:info,emitter:this}})
+    }
+
+    createPinSyncEvent(info){
+        return new CustomEvent("pinSync",{detail:{msg:info,emitter:this}})
+    }
+
+    /* Le Channel route chaque événement vers TOUS les noeuds abonnés, y
+       compris l'émetteur lui-même — le garde `emitter===this` empêche de se
+       ré-appliquer sa propre annonce. */
+    handleHoverSync(e){
+        if(e.detail.emitter===this) return
+        this.applyHoverSync(e.detail.msg)
+    }
+
+    handlePinSync(e){
+        if(e.detail.emitter===this) return
+        this.applyPinSync(e.detail.msg)
+    }
+
+    /* L'identité publiée d'un groupe : ses formulaKeys (ce que
+       matchingTracePoints sait retrouver dans les noeuds spectraux), plus le
+       rang et la clé de groupe pour les retours entre noeuds stoechio. */
+    syncPayloadForGroup(level,group,rank){
+        return {
+            rank,
+            groupKey:group?.key??null,
+            formulaKeys:(group?.formulas??[])
+                .map(formula=>formula?.key)
+                .filter(Boolean),
+            formulaNotation:String(group?.formulas?.[0]?.formula??group?.formulas?.[0]?.notation??"")||undefined
+        }
+    }
+
+    /* Le payload du hover d'un groupe de fit RANG 1 (param-map, cartes de
+       modèle) : on retrouve le groupe par sa clé — null si introuvable. */
+    fitGroupPayload(groupKey){
+        const level=this.rankOneLevel()
+        const group=level?.groups?.find(candidate=>candidate.key===groupKey)
+        return group?this.syncPayloadForGroup(level,group,1):null
+    }
+
+    /* Les messages de synchro d'un ensemble de points de formules. La grammaire
+       est celle que le reste de l'app sait résoudre (plotPointSync):
+       `formulaKey`/`formulaKeys` pour les collections, et l'identité du pic
+       source (`sourceWaveId`, `sourceWaveTitle`, `sourcePointIndex`/
+       `sourcePointIndices`) pour les graphes spectraux. Un groupe peut couvrir
+       plusieurs sources : on émet un message par source, jamais un message qui
+       mélange deux identités de vague. */
+    syncMessagesForPoints(points,meta={}){
+        const buckets=new Map()
+        const bucketFor=(sourceWaveId,sourceWaveTitle)=>{
+            const key=sourceWaveId?`id:${sourceWaveId}`
+                :sourceWaveTitle?`title:${sourceWaveTitle}`:""
+            let bucket=buckets.get(key)
+            if(!bucket){
+                bucket={
+                    sourceWaveId:sourceWaveId||undefined,
+                    sourceWaveTitle:sourceWaveTitle||undefined,
+                    formulaKeys:new Set(),
+                    pointIndices:new Set(),
+                    notation:undefined
+                }
+                buckets.set(key,bucket)
+            }
+            return bucket
+        }
+        for(const point of points??[]){
+            const formulaKey=typeof point?.key==="string"
+                ?point.key
+                :typeof point?.formula?.key==="string"?point.formula.key:null
+            const notation=typeof point?.notation==="string"&&point.notation.length
+                ?point.notation
+                :point?.formula?String(point.formula):undefined
+            const targets=Array.isArray(point?.targets)?point.targets:[]
+            let placed=false
+            for(const target of targets){
+                const sourceWaveId=typeof target?.sourceWaveId==="string"&&target.sourceWaveId.length
+                    ?target.sourceWaveId:null
+                const sourceWaveTitle=typeof target?.sourceWaveTitle==="string"&&target.sourceWaveTitle.length
+                    ?target.sourceWaveTitle
+                    :(typeof target?.sourceName==="string"&&target.sourceName.length?target.sourceName:null)
+                const pointIndex=Number.isInteger(target?.index)?target.index:null
+                if(!sourceWaveId&&!sourceWaveTitle&&pointIndex===null) continue
+                placed=true
+                const bucket=bucketFor(sourceWaveId,sourceWaveTitle)
+                if(typeof formulaKey==="string"&&formulaKey.length) bucket.formulaKeys.add(formulaKey)
+                if(pointIndex!==null) bucket.pointIndices.add(pointIndex)
+                if(bucket.notation===undefined&&notation) bucket.notation=notation
+            }
+            if(!placed){
+                const bucket=bucketFor(null,null)
+                if(typeof formulaKey==="string"&&formulaKey.length) bucket.formulaKeys.add(formulaKey)
+                if(bucket.notation===undefined&&notation) bucket.notation=notation
+            }
+        }
+        const messages=[]
+        for(const bucket of buckets.values()){
+            const formulaKeys=[...bucket.formulaKeys]
+            const pointIndices=[...bucket.pointIndices]
+            if(!formulaKeys.length&&!pointIndices.length) continue
+            const notation=bucket.notation??meta.notation
+            messages.push({
+                ...(meta.rank!=null?{rank:meta.rank}:{}),
+                ...(meta.groupKey!=null?{groupKey:meta.groupKey}:{}),
+                formulaKeys,
+                ...(formulaKeys.length?{formulaKey:formulaKeys[0]}:{}),
+                ...(notation?{formulaNotation:notation}:{}),
+                ...(bucket.sourceWaveId?{sourceWaveId:bucket.sourceWaveId}:{}),
+                ...(bucket.sourceWaveTitle?{sourceWaveTitle:bucket.sourceWaveTitle}:{}),
+                ...(pointIndices.length?{sourcePointIndex:pointIndices[0]}:{}),
+                ...(pointIndices.length>1?{sourcePointIndices:pointIndices}:{})
+            })
+        }
+        if(!messages.length&&meta.fallback){
+            messages.push(meta.fallback)
+        }
+        return messages
+    }
+
+    syncMessagesForGroup(level,group,rank){
+        const fallback=this.syncPayloadForGroup(level,group,rank)
+        return this.syncMessagesForPoints(group?.formulas??[],{
+            rank,
+            groupKey:group?.key??null,
+            notation:fallback.formulaNotation,
+            fallback
+        })
+    }
+
+    publishHover(info){
+        dispatchEvent(this.events.broadcast.hoverSync(info))
+    }
+
+    publishPin(info){
+        dispatchEvent(this.events.broadcast.pinSync(info))
+    }
+
+    publishGroupHover(level,group,rank){
+        if(!group) return
+        for(const info of this.syncMessagesForGroup(level,group,rank)) this.publishHover(info)
+    }
+
+    publishGroupPin(level,group,rank,added){
+        if(!group) return
+        for(const info of this.syncMessagesForGroup(level,group,rank)){
+            this.publishPin({...info,added:!!added})
+        }
+    }
+
+    publishFitGroupHover(groupKey){
+        if(groupKey==null) return
+        const level=this.rankOneLevel()
+        const group=level?.groups?.find(candidate=>candidate.key===groupKey)
+        if(group) this.publishGroupHover(level,group,1)
+    }
+
+    /* Le survol d'un dossier de rang couvre tous ses groupes (et les mêmes
+       formules répétées d'un niveau à l'autre) : un seul message par source,
+       regroupant leurs clés et leurs indices de pics. */
+    publishFolderHover(rankFolder){
+        if(!rankFolder) return
+        const points=[]
+        const seen=new Set()
+        for(const level of rankFolder.levels??[]){
+            for(const group of level.groups??[]){
+                for(const point of group.formulas??[]){
+                    if(seen.has(point)) continue
+                    seen.add(point)
+                    points.push(point)
+                }
+            }
+        }
+        for(const info of this.syncMessagesForPoints(points,{rank:rankFolder.rank})){
+            this.publishHover(info)
+        }
+    }
+
+    /* Réception d'un hover externe : la formulaKey du message est retrouvée
+       dans un groupe d'un niveau ; ce groupe devient la cible « distante » du
+       surlignage (nuage + cubes + dim), exactement comme un hover local. Un
+       message null (le noeud a quitté son point) efface la cible distante. */
+    applyHoverSync(info){
+        if(!info){
+            if(this._remoteHover){
+                this._remoteHover=null
+                this.refreshPlotHighlight()
+            }
+            return
+        }
+        const match=this.groupsForSyncMsg(info)[0]
+        if(!match){
+            /* un point non rattaché remplace le hover distant précédent */
+            if(this._remoteHover){
+                this._remoteHover=null
+                this.refreshPlotHighlight()
+            }
+            return
+        }
+        this._remoteHover={level:match.level,rank:match.rank,group:match.group}
+        this.refreshPlotHighlight()
+    }
+
+    /* Réception d'une épingle externe : le(s) groupe(s) porteurs des formules
+       du message sont épinglés/détachés dans leur rang. On repasse par le
+       mutant interne avec `sync:false` : l'état est appliqué et rafraîchi sans
+       ré-émettre, sinon le message ferait l'aller-retour en boucle. */
+    applyPinSync(info){
+        for(const match of this.groupsForSyncMsg(info)){
+            this._toggleGroupPinned(match.rank,match.group.key,!!info.added,{sync:false})
+        }
+    }
+
+    /* Retrouve les groupes porteurs des formules d'un message de synchro. La
+       formulaKey est l'identité que le reste de l'app trace (listes de
+       formules, XY, peak picking) ; on retombe sur la notation si les clés ne
+       correspondent pas, puis sur l'identité du pic source
+       (`sourceWaveId`/`sourceWaveTitle` + indice) pour les spectres sans
+       formule. Un message peut nommer plusieurs formules (un groupe entier) —
+       chaque groupe porteur est renvoyé, une seule fois. */
+    groupsForSyncMsg(info){
+        const keys=new Set()
+        if(typeof info?.formulaKey==="string") keys.add(info.formulaKey)
+        if(typeof info?.key==="string") keys.add(info.key)
+        for(const key of Array.isArray(info?.formulaKeys)?info.formulaKeys:[]){
+            if(typeof key==="string") keys.add(key)
+        }
+        const notations=new Set()
+        for(const name of ["formulaNotation","notation","formula","formulaText"]){
+            if(typeof info?.[name]==="string") notations.add(info[name])
+        }
+        const pointIndices=new Set()
+        if(Number.isInteger(info?.sourcePointIndex)) pointIndices.add(info.sourcePointIndex)
+        if(Number.isInteger(info?.pointIndex)) pointIndices.add(info.pointIndex)
+        for(const index of Array.isArray(info?.sourcePointIndices)?info.sourcePointIndices:[]){
+            if(Number.isInteger(index)) pointIndices.add(index)
+        }
+        const sourceWaveId=typeof info?.sourceWaveId==="string"&&info.sourceWaveId.length
+            ?info.sourceWaveId:null
+        let sourceWaveTitle=null
+        for(const name of ["sourceWaveTitle","sourceName","sourceWave"]){
+            if(sourceWaveTitle===null&&typeof info?.[name]==="string"&&info[name].length){
+                sourceWaveTitle=info[name]
+            }
+        }
+        const targetMatches=target=>{
+            if(!pointIndices.size) return false
+            if(!Number.isInteger(target?.index)||!pointIndices.has(target.index)) return false
+            const targetWaveId=typeof target?.sourceWaveId==="string"&&target.sourceWaveId.length
+                ?target.sourceWaveId:null
+            if(sourceWaveId){
+                return targetWaveId===sourceWaveId
+            }
+            const targetWaveTitle=typeof target?.sourceWaveTitle==="string"&&target.sourceWaveTitle.length
+                ?target.sourceWaveTitle
+                :(typeof target?.sourceName==="string"&&target.sourceName.length
+                    ?target.sourceName:null)
+            if(sourceWaveTitle) return targetWaveTitle===sourceWaveTitle
+            return true
+        }
+        const matches=[]
+        for(const level of this.projectionLevels??[]){
+            if(!(level?.rank>=1)) continue
+            for(const group of level.groups??[]){
+                if(matches.some(match=>match.group===group)) continue
+                const hit=(group.formulas??[]).some(formula=>{
+                    const formulaKey=formula?.key
+                    if(formulaKey!=null&&keys.has(formulaKey)) return true
+                    const notation=String(formula?.notation??formula?.notated??formula?.formula??"")
+                    if(notation&&notations.has(notation)) return true
+                    return pointIndices.size
+                        &&(formula?.targets??[]).some(target=>targetMatches(target))
+                })
+                if(hit) matches.push({level,rank:level.rank,group})
+            }
+        }
+        return matches
+    }
+
+    /* La source de hover LOCALE qui gagne pour le surlignage : la série (tables)
+       prime, le nuage suit, et en l'absence des deux le groupe reçu d'un autre
+       noeud (synchro) prend le relais. Les épingles se combinent séparément. */
+    currentHover(){
+        if(this.hoveredSeriesGroup) return {group:this.hoveredSeriesGroup,level:this.hoveredSeriesLevel}
+        if(this._cloudHover?.group) return this._cloudHover
+        if(this._remoteHover?.group) return this._remoteHover
+        return null
+    }
+
+    /* Le groupe survolé d'UN rang donné : la source gagnante n'est celle du rang
+       que si son niveau l'annonce — sinon le dim/surlignage d'un cube d'un autre
+       rang reste sur les seules épingles. */
+    hoverGroupForRank(rank){
+        const hover=this.currentHover()
+        if(!hover?.group) return null
+        const hoverRank=hover.level?.rank??hover.rank
+        return hoverRank===rank?hover.group:null
+    }
+
+    /* Reconstruit les candidats de hover du nuage (coordonnées de données) à
+       chaque refreshPlot : un point par point du nuage, rattaché au groupe de la
+       source de couleur quand colorBy désigne un niveau. Un candidat périmé
+       (le groupe n'existe plus après recompute) ne doit pas survivre. */
+    buildCloudPickCandidates(){
+        const axes=AXIS_KEYS.map(key=>this.axisValue(key))
+        this.cloudPickCandidates=[]
+        if(!axes.some(index=>index>=0)) return
+        const colorLevel=this.colorLevel()
+        const indexByPoint=colorLevel?new Map():null
+        if(colorLevel){
+            colorLevel.groups.forEach((group,index)=>{
+                for(const point of group.formulas) indexByPoint.set(point,index)
+            })
+        }
+        for(const collection of this.collectionPoints){
+            for(const point of collection.points){
+                const x=axes[0]>=0?Number(point.values[axes[0]])||0:0
+                const y=axes[1]>=0?Number(point.values[axes[1]])||0:0
+                const z=axes[2]>=0?Number(point.values[axes[2]])||0:0
+                const groupIndex=colorLevel?indexByPoint.get(point):-1
+                const group=colorLevel&&groupIndex>=0?colorLevel.groups[groupIndex]:null
+                this.cloudPickCandidates.push({x,y,z,point,group,level:colorLevel,rank:colorLevel?.rank??null})
+            }
+        }
+        if(this._cloudHover?.group
+            &&!this.cloudPickCandidates.some(candidate=>candidate.group===this._cloudHover.group)){
+            this._cloudHover=null
+            this._cloudHoverKey=null
+        }
+    }
+
+    /* Fait du nuage une source de hover locale ET publie ce hover sur le
+       Channel : pointermove projeté sur les candidats en NDC (le plot connaît
+       sa caméra), rayon de PICK_RADIUS px, préférence aux points devant la
+       caméra. Le groupe trouvé devient _cloudHover (surlignage + cubes) et le
+       payload quitte le noeud. Lemme null (point sans groupe, par exemple un
+       nuage coloré par collection) publie malgré tout la formulaKey : un autre
+       noeud stoechio retrouve le groupe porteur, et un noeud spectral le point.
+       Retourne un dispose qui retire les listeners (nettoyé par suicide). */
+    attachPlotHoverSync(plot,candidatesGetter){
+        if(!plot?.container) return ()=>{}
+        const PICK_RADIUS=14
+        const target=event=>{
+            const rect=plot.container.getBoundingClientRect()
+            if(!(rect.width>0&&rect.height>0)) return
+            const px=event.clientX-rect.left
+            const py=event.clientY-rect.top
+            const world=plot.axisWorld()
+            let best=null
+            let bestDistance=Infinity
+            for(const candidate of candidatesGetter()??[]){
+                const projected=plot.project(
+                    world.x(candidate.x),world.y(candidate.y),world.z(candidate.z)
+                )
+                if(!projected||projected.behind) continue
+                const dx=projected.x-px
+                const dy=projected.y-py
+                const distance=dx*dx+dy*dy
+                if(distance<bestDistance){
+                    bestDistance=distance
+                    best=candidate
+                }
+            }
+            if(bestDistance>PICK_RADIUS*PICK_RADIUS) best=null
+            const hoverKey=best
+                ?`${best.group?.key??""}|${best.level?.index??""}|${best.point?.key??""}`
+                :null
+            const previousKey=this._cloudHoverKey
+            if(hoverKey===previousKey) return
+            this._cloudHoverKey=hoverKey
+            if(best?.group){
+                this._cloudHover={group:best.group,level:best.level,rank:best.rank}
+                this.publishGroupHover(best.level,best.group,best.rank)
+            }else if(best){
+                this._cloudHover=null
+                for(const info of this.syncMessagesForPoints([best.point],{})){
+                    this.publishHover(info)
+                }
+            }else if(previousKey!==null||this._cloudHover){
+                this._cloudHover=null
+                this.publishHover(null)
+            }
+            this.refreshPlotHighlight()
+        }
+        // sortie du plot : le hover nuage ne doit pas s'éterniser
+        const onLeave=()=>{
+            if(this._cloudHoverKey===null&&!this._cloudHover) return
+            this._cloudHover=null
+            this._cloudHoverKey=null
+            this.publishHover(null)
+            this.refreshPlotHighlight()
+        }
+        plot.container.addEventListener("pointermove",target,{passive:true})
+        plot.container.addEventListener("pointerleave",onLeave)
+        return ()=>{
+            plot.container?.removeEventListener("pointermove",target)
+            plot.container?.removeEventListener("pointerleave",onLeave)
+        }
     }
 
     registered(e){
@@ -396,6 +823,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             this.cubeToolbar?.sync?.()
             this.origin?.saveSessionSoon?.()
         })
+        /* Le nuage émet son hover : survoler un point éclaire son groupe partout
+           (nuage → cubes → tables) et le publie sur le Channel, comme les tables. */
+        this._plotHoverDisposables.push(this.attachPlotHoverSync(this.plot,()=>this.cloudPickCandidates??[]))
         this._viewApplied=false
     }
 
@@ -739,8 +1169,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 entry.plot.setTraceOpacities({})
                 continue
             }
-            const hoverForRank=(this.hoveredSeriesLevel?.rank??-1)===rank
-                ?this.hoveredSeriesGroup:null
+            const hoverForRank=this.hoverGroupForRank(rank)
             const targets=this.rankHighlightTargets(level,rank,hoverForRank)
             if(!targets.length||targets.length>=level.groups.length){
                 entry.plot.setTraceOpacities({})
@@ -970,12 +1399,26 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             records.push({
                 formula,
                 intensity:Number.isFinite(suppliedIntensity)?suppliedIntensity:targetIntensity,
-                targets:targets.map(target=>({
-                    mz:asFinite(target?.mz),
-                    intensity:asFinite(target?.intensity),
-                    errorPpm:asFinite(target?.errorPpm),
-                    index:target?.index
-                }))
+                targets:targets.map(target=>{
+                    const targetSource=target?.source&&typeof target.source==="object"?target.source:null
+                    const sourcePointIndex=Number.isInteger(target?.index)
+                        ?target.index
+                        :Number.isInteger(targetSource?.index)?targetSource.index:null
+                    const sourceWaveTitle=target?.sourceWaveTitle
+                        ??targetSource?.sourceWaveTitle
+                        ??targetSource?.sourceName
+                        ??targetSource?.title
+                        ??target?.sourceName
+                    const sourceWaveId=target?.sourceWaveId??targetSource?.sourceWaveId
+                    return {
+                        mz:asFinite(target?.mz),
+                        intensity:asFinite(target?.intensity),
+                        errorPpm:asFinite(target?.errorPpm),
+                        index:sourcePointIndex,
+                        ...(typeof sourceWaveId==="string"?{sourceWaveId}:{}),
+                        ...(typeof sourceWaveTitle==="string"?{sourceWaveTitle}:{})
+                    }
+                })
             })
         }
         this.inputCollections.push({
@@ -1097,6 +1540,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.hoveredSeriesLevel=null
         this.hoveredRankFolder=null
         this.hoveredFitGroupKey=null
+        this._remoteHover=null
+        this._cloudHover=null
+        this._cloudHoverKey=null
         const prefix=[]
         const prefixTexts=[]
         let parentGroups=null
@@ -1396,12 +1842,14 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             folderSummary.addEventListener("mouseenter",()=>{
                 folderSummary.style.background="rgba(174,242,46,0.16)"
                 this.hoveredRankFolder=rankFolder
+                this.publishFolderHover(rankFolder)
                 this.refreshPlotHighlight()
             })
             folderSummary.addEventListener("mouseleave",()=>{
                 folderSummary.style.background="rgba(255,255,255,0.09)"
                 if(this.hoveredRankFolder===rankFolder){
                     this.hoveredRankFolder=null
+                    this.publishHover(null)
                     this.refreshPlotHighlight()
                 }
             })
@@ -1480,12 +1928,14 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     details.addEventListener("mouseenter",()=>{
                         this.hoveredSeriesGroup=group
                         this.hoveredSeriesLevel=level
+                        this.publishGroupHover(level,group,level.rank)
                         this.refreshPlotHighlight()
                     })
                     details.addEventListener("mouseleave",()=>{
                         if(this.hoveredSeriesGroup===group){
                             this.hoveredSeriesGroup=null
                             this.hoveredSeriesLevel=null
+                            this.publishHover(null)
                             this.refreshPlotHighlight()
                         }
                     })
@@ -1988,11 +2438,14 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     if(!row?.group) return
                     this.hoveredSeriesGroup=row.group
                     this.hoveredSeriesLevel=level
+                    this.publishGroupHover(level,row.group,rank)
                     this.refreshPlotHighlight()
                 },
                 onLeave:()=>{
+                    if(!this.hoveredSeriesGroup) return
                     this.hoveredSeriesGroup=null
                     this.hoveredSeriesLevel=null
+                    this.publishHover(null)
                     this.refreshPlotHighlight()
                 },
                 /* LA COCHE DU VERROU D'UN GROUPE : épingler = il reste surligné
@@ -2226,10 +2679,12 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     if(!result) return
                     this.hoveredFitGroupKey=result.groupKey
                     this.fitViewStatus.textContent=`Previewing group ${result.groupIndex} · ${xLabel} ${this.formatIntensity(this.parameterValue(result,xName))} · ${yLabel} ${this.formatIntensity(this.parameterValue(result,yName))} · ${this.qualitySummary(result)}`
+                    this.publishFitGroupHover(result.groupKey)
                     this.refreshPlotHighlight()
                 },
                 onPointLeave:()=>{
                     this.hoveredFitGroupKey=null
+                    this.publishHover(null)
                     this.renderFitPlots()
                     this.refreshPlotHighlight()
                 },
@@ -2331,12 +2786,14 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             }
             card.addEventListener("mouseenter",()=>{
                 this.hoveredFitGroupKey=result.groupKey
+                this.publishFitGroupHover(result.groupKey)
                 this.refreshPlotHighlight()
                 card.style.background="rgba(255,255,255,0.04)"
             })
             card.addEventListener("mouseleave",()=>{
                 if(this.hoveredFitGroupKey===result.groupKey){
                     this.hoveredFitGroupKey=null
+                    this.publishHover(null)
                     this.refreshPlotHighlight()
                 }
                 card.style.background=""
@@ -2896,20 +3353,44 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     }
 
     setGroupPinned(rank,key,checked){
+        this._toggleGroupPinned(rank,key,checked,{sync:true})
+    }
+
+    /* Le mutant interne : `sync:true` (geste utilisateur) publie l'épingle sur
+       le Channel ; `sync:false` (réception d'un pinSync externe) applique l'état
+       sans ré-émettre, pour ne pas faire écho. */
+    _toggleGroupPinned(rank,key,checked,{sync=true}={}){
         if(key==null) return
         const list=this.pinnedKeys(rank).filter(candidate=>candidate!==key)
         if(checked) list.push(key)
         this.parameters.pinnedGroups[rank]=list
         this.stampPinInputs()
+        if(sync){
+            const level=this.rankLevel(rank)
+            const group=level?.groups?.find(candidate=>candidate.key===key)
+            if(group) this.publishGroupPin(level,group,rank,checked)
+        }
         this.refreshPlotHighlight()
     }
 
     /* Tout cocher / tout décocher dans la barre de titre du rang : l'état est
-       remplacé par toutes les clés du rang, ou vidé. */
+       remplacé par toutes les clés du rang, ou vidé. Chaque groupe coche est
+       publié — un autre noeud peut alors verrouiller les mêmes formules. */
     setAllPinned(rank,level,checked){
         const keys=(level?.groups??[]).map(group=>group.key)
+        const removed=this.pinnedKeys(rank).filter(key=>!checked||!keys.includes(key))
         this.parameters.pinnedGroups[rank]=checked?keys:[]
         this.stampPinInputs()
+        if(level){
+            if(checked){
+                for(const group of level.groups??[]) this.publishGroupPin(level,group,rank,true)
+            }else{
+                for(const key of removed){
+                    const group=level.groups?.find(candidate=>candidate.key===key)
+                    if(group) this.publishGroupPin(level,group,rank,false)
+                }
+            }
+        }
         this.refreshPlotHighlight()
     }
 
@@ -2931,12 +3412,13 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
 
     /* Le groupe survolé d'un rang se combine aux épingles d'un cube : la
        cible du surlignage est l'union, hover dédupliqué s'il est déjà épinglé. */
-    rankHighlightTargets(level,rank,hoveredGroup){
+    rankHighlightTargets(level,rank,hoveredGroup,hoverLevel=null){
         if(!level?.groups?.length) return []
         const targets=this.pinnedKeys(rank)
             .map(key=>level.groups.find(group=>group.key===key))
             .filter(Boolean)
-        const hoverBelongs=(this.hoveredSeriesLevel?.rank??rank)===rank
+        const hoverRank=hoverLevel?.rank??this.hoveredSeriesLevel?.rank??null
+        const hoverBelongs=(hoverRank===null||hoverRank===rank)
             &&level.groups.some(group=>group.key===hoveredGroup?.key)
         if(hoveredGroup?.key&&hoverBelongs
             &&!targets.some(group=>group.key===hoveredGroup.key)){
@@ -2980,12 +3462,12 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
        is brought forward IN ADDITION — the lock must survive the hover. The
        cubes are different projections of one cloud, so a selection must read
        identically in all of them. */
-    refreshRankCubeHighlights(group){
+    refreshRankCubeHighlights(group,hoverLevel=null){
         const colorFor=this.highlightColorLookup()
         for(const entry of this.rankCubes??[]){
             if(!entry.plot) continue
             const level=this.rankLevel(entry.rank)
-            const targets=this.rankHighlightTargets(level,entry.rank,group)
+            const targets=this.rankHighlightTargets(level,entry.rank,group,hoverLevel)
             if(!targets.length){
                 entry.plot.setHighlight([],[],[])
                 continue
@@ -3046,16 +3528,28 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             this.applyRankCubeDim()
             return
         }
-        let group=this.hoveredSeriesGroup??null
-        let level=this.hoveredSeriesLevel??null
-        const hovered=Boolean(this.hoveredSeriesGroup||this.hoveredFitGroupKey)
-        if(!group){
-            const key=this.hoveredFitGroupKey??this.selectedFitGroupKey
-            if(key){
-                const rankLevel=this.rankOneLevel()
-                group=rankLevel?.groups?.find(candidate=>candidate.key===key)??null
-                level=rankLevel
-            }
+        let group=this.hoveredSeriesGroup??this._cloudHover?.group??null
+        let level=this.hoveredSeriesLevel??this._cloudHover?.level??null
+        /* hovered = une cible de surlignage éphémère est active (série, nuage,
+           param-map ou groupe reçu d'un autre noeud) : les épingles, elles,
+           restent dessinées sans condition. */
+        const hovered=Boolean(this.hoveredSeriesGroup||this._cloudHover?.group
+            ||this.hoveredFitGroupKey||this._remoteHover?.group)
+        /* Le hover local de la param-map passe avant la synchro distante ;
+           le groupe reçu d'un autre noeud passe devant une simple sélection. */
+        if(!group&&this.hoveredFitGroupKey){
+            const rankLevel=this.rankOneLevel()
+            group=rankLevel?.groups?.find(candidate=>candidate.key===this.hoveredFitGroupKey)??null
+            level=rankLevel
+        }
+        if(!group&&this._remoteHover?.group){
+            group=this._remoteHover.group
+            level=this._remoteHover.level
+        }
+        if(!group&&this.selectedFitGroupKey){
+            const rankLevel=this.rankOneLevel()
+            group=rankLevel?.groups?.find(candidate=>candidate.key===this.selectedFitGroupKey)??null
+            level=rankLevel
         }
         const color=group?this.highlightColorFor(group,colorFor):null
         const points=[...pinnedPoints]
@@ -3068,7 +3562,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             ?this.rankHighlightGeometry(level,group,color)
             :{lines:[],planes:[]}
         this.plot?.setHighlight(points,[...pinnedLines,...geometry.lines],[...pinnedPlanes,...geometry.planes])
-        this.refreshRankCubeHighlights(hovered?group:null)
+        this.refreshRankCubeHighlights(hovered?group:null,level)
         /* le dim suit le même signal que le surlignage : hover de rangée et
            épingles → les autres tranches des cubes reculent */
         this.applyRankCubeDim()
@@ -3143,6 +3637,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         if(!axes.some(index=>index>=0)){
             this.plot.setTraces([])
             this.plot.clearHighlight()
+            this.cloudPickCandidates=[]
+            this._cloudHover=null
+            this._cloudHoverKey=null
             this.applyRestoredView()
             if(this.plotSummary){
                 this.plotSummary.textContent=`${this.pointTotal} formula${this.pointTotal===1?"":"s"} · no axis selected`
@@ -3243,6 +3740,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             }
             this.plotSummary.textContent=parts.join(" · ")
         }
+        this.buildCloudPickCandidates()
         this.refreshPlotHighlight()
     }
 
@@ -3412,6 +3910,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     }
 
     suicide(options={}){
+        for(const dispose of this._plotHoverDisposables??[]) dispose?.()
+        this._plotHoverDisposables=[]
         this.cubeToolbar?.dispose?.()
         this.cubeToolbar=null
         this.plot?.dispose?.()

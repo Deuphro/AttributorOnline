@@ -86,7 +86,12 @@ export function matchingTracePoints(traces, info){
             matches.push(...titleMatches)
         }
     }
-    if(typeof info.formulaKey==="string"){
+    const formulaKeys=new Set()
+    if(typeof info.formulaKey==="string"&&info.formulaKey.length) formulaKeys.add(info.formulaKey)
+    for(const key of Array.isArray(info.formulaKeys)?info.formulaKeys:[]){
+        if(typeof key==="string"&&key.length) formulaKeys.add(key)
+    }
+    if(formulaKeys.size){
         for(const trace of traces??[]){
             const metadata=trace.wave?.metadata??{}
             if(typeof info.sourceWaveId==="string"&&metadata.sourceWaveId!==info.sourceWaveId) continue
@@ -94,10 +99,10 @@ export function matchingTracePoints(traces, info){
                 const sourceTitle=sourceIdentity(trace.wave).name??trace.title
                 if(sourceTitle!==info.sourceWaveTitle) continue
             }
-            const formulaKeys=metadata.formulaKeys
-            if(!Array.isArray(formulaKeys)) continue
-            for(let pointIndex=0;pointIndex<formulaKeys.length;pointIndex++){
-                if(formulaKeys[pointIndex]===info.formulaKey
+            const traceFormulaKeys=metadata.formulaKeys
+            if(!Array.isArray(traceFormulaKeys)) continue
+            for(let pointIndex=0;pointIndex<traceFormulaKeys.length;pointIndex++){
+                if(formulaKeys.has(traceFormulaKeys[pointIndex])
                     &&!matches.some(match=>match.trace===trace&&match.pointIndex===pointIndex)){
                     matches.push({trace,pointIndex})
                 }

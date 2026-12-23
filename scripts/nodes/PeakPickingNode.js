@@ -5,7 +5,7 @@ import {computePool} from "../workerPool.js"
 import {CE,stylize} from "../util.js"
 import {CONVENTIONAL_Z,clampClassifierSlope,formatSlope,keepAllSlopeFromFlat,clipSegmentToRect,publishedPeakY,massThroughMask,scaleToggle,wavesFromInput} from "../utils/index.js"
 import {PAN_DBLCLICK_GUARD} from "../ui/Plot2D.js"
-import {matchingTracePoints,pointCoordinates,traceSourceInfo} from "../utils/plotPointSync.js"
+import {matchingTracePoints,pointCoordinates,syncGraphPin,traceSourceInfo} from "../utils/plotPointSync.js"
 import {SOCKET} from "../socketTypes.js"
 
 export class PeakPickingNode extends NodeWithAccordion{
@@ -110,7 +110,14 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
         this.applyHoverSync(e.detail.msg)
     }
     onGraphPinChange(info){
-        dispatchEvent(this.events.broadcast.pinSync(info))
+        if(!info) return
+        const trace=this.graph?.traces.find(t=>t.id===info.traceId)
+        if(!trace) return
+        dispatchEvent(this.events.broadcast.pinSync({
+            ...info,
+            traceTitle:info.traceTitle??trace.title,
+            ...traceSourceInfo(trace,info.tracePoint)
+        }))
     }
     onGraphHoverChange(info){
         const trace=this.graph?.traces.find(t=>t.id===info?.traceId)
@@ -141,15 +148,8 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
         this.graph.showPickHover?.({trace,tracePoint:pointIndex,x,y})
     }
     applyPinSync(info){
-if(!this.graph) return
-        const trace=this.graph.traces.find(t=>t.id===info.traceId)
-        if(!trace) return
-        if(info.added){
-            this.graph.addPickPin({trace, tracePoint:info.tracePoint, x:info.x, y:info.y, px:0, py:0})
-        }else{
-            const pin=this.graph.pickPins.find(p=>p.traceId===info.traceId && p.tracePoint===info.tracePoint)
-            if(pin) this.graph.removePickPin(pin)
-        }
+        if(!this.graph) return
+        syncGraphPin(this.graph,info)
     }
     handleMassCalcTraceSync(e){
         if(e.detail.emitter===this) return

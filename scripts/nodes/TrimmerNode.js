@@ -4,7 +4,7 @@ import {Wave} from "../formats.js"
 import {computePool} from "../workerPool.js"
 import {CE,stylize} from "../util.js"
 import {TRIM_METHODS,TRIM_LOW_COLOR,TRIM_HIGH_COLOR,CURSOR_COLORS,TRIM_CURSOR_STROKE,TRIM_CURSOR_FIELD_FONT,formatCursorValue,scaleToggle,binsOfHistogram,wavesFromInput} from "../utils/index.js"
-import {matchingTracePoints,pointCoordinates,traceSourceInfo} from "../utils/plotPointSync.js"
+import {matchingTracePoints,pointCoordinates,syncGraphPin,traceSourceInfo} from "../utils/plotPointSync.js"
 import {SOCKET} from "../socketTypes.js"
 export class TrimmerNode extends NodeWithAccordion{
     //60 bars is enough to read a distribution at panel size, and keeps the
@@ -80,7 +80,14 @@ export class TrimmerNode extends NodeWithAccordion{
         this.applyHoverSync(e.detail.msg)
     }
     onGraphPinChange(info){
-        dispatchEvent(this.events.broadcast.pinSync(info))
+        if(!info) return
+        const trace=this.graph?.traces.find(t=>t.id===info.traceId)
+        if(!trace) return
+        dispatchEvent(this.events.broadcast.pinSync({
+            ...info,
+            traceTitle:info.traceTitle??trace.title,
+            ...traceSourceInfo(trace,info.tracePoint)
+        }))
     }
     onGraphHoverChange(info){
         const trace=this.graph?.traces.find(t=>t.id===info?.traceId)
@@ -112,14 +119,7 @@ export class TrimmerNode extends NodeWithAccordion{
     }
     applyPinSync(info){
         if(!this.graph) return
-        const trace=this.graph.traces.find(t=>t.id===info.traceId)
-        if(!trace) return
-        if(info.added){
-            this.graph.addPickPin({trace, tracePoint:info.tracePoint, x:info.x, y:info.y, px:0, py:0})
-        }else{
-            const pin=this.graph.pickPins.find(p=>p.traceId===info.traceId && p.tracePoint===info.tracePoint)
-            if(pin) this.graph.removePickPin(pin)
-        }
+        syncGraphPin(this.graph,info)
     }
     handleMassCalcTraceSync(e){
         if(e.detail.emitter===this) return

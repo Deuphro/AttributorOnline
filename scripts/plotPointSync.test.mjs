@@ -82,6 +82,22 @@ test("FormulaCollection points match by formula key when graph modes differ",()=
     ])
 })
 
+test("multi-formula sync messages resolve only traces of the same source",()=>{
+    const first=trace("collection:first","Sample — first",{
+        sourceWave:"Sample",sourceWaveId:"wave-1",formulaKeys:["A","B"]
+    },["m/z","error (ppm)"],2)
+    const second=trace("collection:second","Sample — second",{
+        sourceWave:"Sample",sourceWaveId:"wave-2",formulaKeys:["A","B"]
+    },["m/z","error (ppm)"],2)
+
+    assert.deepEqual(matchingTracePoints([first,second],{
+        sourceWaveId:"wave-2",formulaKeys:["B"]
+    }),[{trace:second,pointIndex:1}])
+    assert.deepEqual(matchingTracePoints([first,second],{
+        sourceWaveId:"wave-1",formulaKeys:["A","B"]
+    }),[{trace:first,pointIndex:0},{trace:first,pointIndex:1}])
+})
+
 test("SimpleXYPlot and FormulaCollection pin each other by source peak",()=>{
     const rawTrace=trace("channel-1:0","Sample",{},["m/z","intensity"])
     const collectionTrace=trace("collection:error","Sample — error",{

@@ -37,7 +37,7 @@ const collectionContext={
 addCollection.call(collectionContext,"sample",[{
     formula:{key:"C6H12O6",notation:"C6H12O6"},
     targets:[
-        {mz:181.07,intensity:120,errorPpm:1.5,index:4},
+        {mz:181.07,intensity:120,errorPpm:1.5,index:4,sourceWaveId:"wave-a",sourceWaveTitle:"Sample A"},
         {mz:182.08,intensity:30,errorPpm:null,index:5}
     ]
 }],[],0,"input")
@@ -47,6 +47,10 @@ if(stored.intensity!==150){
 }
 if(stored.targets.length!==2||stored.targets[1].errorPpm===0){
     throw new Error("targets or their absent error metadata were not preserved")
+}
+if(stored.targets[0].sourceWaveId!=="wave-a"||stored.targets[0].sourceWaveTitle!=="Sample A"
+    ||stored.targets[0].index!==4){
+    throw new Error(`target source identity was not preserved: ${JSON.stringify(stored.targets[0])}`)
 }
 console.log("formula records preserve extracted target intensities and target metadata")
 
@@ -121,3 +125,182 @@ if(!/state\.rankViews&&typeof state\.rankViews==="object"/.test(source)){
     throw new Error("restoreState does not restore the per-rank cube views")
 }
 console.log("per-rank cube camera views are saved and restored with the session")
+
+/* --- SYNCHRO HOVER / ÉPINGLE ENTRE NŒUDS ---------------------------------
+   Le noeud publie les groupes survolés/épinglés sur le Channel (hoverSync /
+   pinSync) et reçoit ceux des autres noeuds, retrouvés par formulaKey. On
+   exécute les corps extraits du fichier sur un contexte mimant le noeud. */
+const syncContext={
+    /* les groupes du recompute validé plus haut (niveau CH2 puis O) */
+    projectionLevels:recomputeContext.projectionLevels,
+    _remoteHover:null,
+    _publishedHover:null,
+    _publishedPins:[],
+    parameters:{pinnedGroups:{}},
+    publishHover(info){ this._publishedHover=info },
+    publishPin(info){ this._publishedPins.push(info) },
+    refreshPlotHighlight(){ this._plotted=(this._plotted??0)+1 },
+    stampPinInputs(){},
+    rankLevel(rank){
+        return this.projectionLevels.find(level=>level.rank===rank)??null
+    },
+    pinnedKeys(rank){
+        return Array.isArray(this.parameters.pinnedGroups[rank])
+            ?this.parameters.pinnedGroups[rank]
+            :[]
+    }
+}
+syncContext.applyHoverSync=new Function(
+    `return function(info){${extractMethod("applyHoverSync")}}`
+).call(syncContext)
+syncContext.applyPinSync=new Function(
+    `return function(info){${extractMethod("applyPinSync")}}`
+).call(syncContext)
+syncContext.groupsForSyncMsg=new Function(
+    `return function(info){${extractMethod("groupsForSyncMsg")}}`
+)()
+syncContext.syncPayloadForGroup=new Function("String",
+    `return function(level,group,rank){${extractMethod("syncPayloadForGroup")}}`
+)(String)
+syncContext._toggleGroupPinned=new Function(
+    `return function(rank,key,checked,{sync=true}={}){${extractMethod("_toggleGroupPinned")}}`
+)()
+syncContext.rankOneLevel=new Function(
+    `return function(){${extractMethod("rankOneLevel")}}`
+)().bind(syncContext)
+for(const [name,params] of [
+    ["syncMessagesForPoints","points,meta={}"],
+    ["syncMessagesForGroup","level,group,rank"],
+    ["publishGroupHover","level,group,rank"],
+    ["publishGroupPin","level,group,rank,added"],
+    ["publishFolderHover","rankFolder"],
+    ["publishFitGroupHover","groupKey"],
+    ["setAllPinned","rank,level,checked"]
+]){
+    syncContext[name]=new Function(
+        `return function(${params}){${extractMethod(name)}}`
+    )().bind(syncContext)
+}
+
+if(typeof syncContext.groupsForSyncMsg!=="function"
+    ||typeof syncContext.applyHoverSync!=="function"
+    ||typeof syncContext.applyPinSync!=="function"){
+    throw new Error("the sync handlers must be extractable from the node source")
+}
+const syncLevel=syncContext.projectionLevels[0]
+const syncGroup=syncLevel.groups[0]
+const syncKey=syncGroup.formulas[0]?.key
+if(!syncKey){
+    throw new Error("the sync test needs a formula key on the first group")
+}
+/* ÉMISSION : le payload porte les formulaKeys du groupe + rang + groupKey. */
+const payload=syncContext.syncPayloadForGroup(syncLevel,syncGroup,1)
+if(payload.rank!==1||payload.groupKey!==syncGroup.key
+    ||!Array.isArray(payload.formulaKeys)||payload.formulaKeys[0]!==syncKey){
+    throw new Error(`the published group payload is malformed: ${JSON.stringify(payload)}`)
+}
+console.log("the sync payload carries the group identity (keys, rank, groupKey)")
+/* RÉCEPTION : un hover distante (par formulaKey) remonte jusqu'au groupe et
+   déclenche le rafraîchissement ; null l'efface. */
+syncContext.applyHoverSync({formulaKey:syncKey})
+if(syncContext._remoteHover?.group!==syncGroup
+    ||syncContext._remoteHover?.rank!==1
+    ||syncContext._plotted<1){
+    throw new Error("a formula-key hover received from another node must highlight its group")
+}
+syncContext.applyHoverSync(null)
+if(syncContext._remoteHover!==null){
+    throw new Error("an empty sync hover must clear the remote target")
+}
+console.log("a received hover resolves by formula key and clears on null")
+/* ÉPINGLE REÇUE : pinSync(added) épingles le groupe porteur SANS ré-émettre
+   (pas d'aller-retour en boucle sur le Channel). */
+const pinsBefore=(syncContext._publishedPins||[]).length
+syncContext.applyPinSync({formulaKeys:[syncKey],added:true})
+const rankPins=syncContext.pinnedKeys(1)
+if(!rankPins.includes(syncGroup.key)){
+    throw new Error(`a received pin must lock the carrying group, got ${JSON.stringify(rankPins)}`)
+}
+if(syncContext._publishedPins.length>pinsBefore){
+    throw new Error("a received pin must not be re-published (echo loop)")
+}
+console.log("a received pin locks its group without echoing back")
+
+/* ÉMISSION PAR SOURCE : un groupe qui couvre plusieurs sources doit produire
+   un message distinct par source, chacun portant ses clés de formules et ses
+   indices de pics sources — la grammaire que matchingTracePoints sait résoudre. */
+const sourceMessages=syncContext.syncMessagesForPoints([
+    {key:"A",targets:[
+        {index:2,sourceWaveId:"wave-1",sourceWaveTitle:"Sample A"},
+        {index:3,sourceWaveTitle:"Sample B"}
+    ]},
+    {key:"B",targets:[{index:4,sourceWaveId:"wave-1",sourceWaveTitle:"Sample A"}]}
+],{rank:2,groupKey:"group-1"})
+if(sourceMessages.length!==2){
+    throw new Error(`expected one sync message per source, got ${JSON.stringify(sourceMessages)}`)
+}
+const waveOneMessage=sourceMessages.find(message=>message.sourceWaveId==="wave-1")
+const waveTitleMessage=sourceMessages.find(message=>message.sourceWaveTitle==="Sample B")
+if(!waveOneMessage||waveOneMessage.sourceWaveTitle!=="Sample A"
+    ||waveOneMessage.formulaKeys.join(",")!=="A,B"
+    ||waveOneMessage.formulaKey!=="A"
+    ||waveOneMessage.sourcePointIndex!==2
+    ||waveOneMessage.sourcePointIndices.join(",")!=="2,4"
+    ||waveOneMessage.rank!==2||waveOneMessage.groupKey!=="group-1"){
+    throw new Error(`source-scoped message is malformed: ${JSON.stringify(waveOneMessage)}`)
+}
+if(!waveTitleMessage||waveTitleMessage.formulaKeys.join(",")!=="A"
+    ||waveTitleMessage.sourcePointIndex!==3||waveTitleMessage.sourceWaveId!==undefined){
+    throw new Error(`title-scoped message is malformed: ${JSON.stringify(waveTitleMessage)}`)
+}
+console.log("a multi-source group publishes one point-level message per source")
+
+/* RÉCEPTION PAR IDENTITÉ SOURCE : le pic source retrouve le groupe porteur même
+   sans formule dans le message (spectres bruts), et un id de vague inconnu ne
+   doit pas rabattre sur un simple indice homonyme. */
+const sourceMatchedFormula=syncGroup.formulas[0]
+sourceMatchedFormula.targets=[{index:7,sourceWaveId:"wave-1",sourceWaveTitle:"Sample A"}]
+const sourceMatches=syncContext.groupsForSyncMsg({
+    sourceWaveId:"wave-1",sourceWaveTitle:"Sample A",sourcePointIndex:7
+})
+if(!sourceMatches.some(match=>match.group===syncGroup&&match.rank===1)){
+    throw new Error(`a source peak identity must resolve back to its stoichiometry group: ${JSON.stringify(sourceMatches.map(match=>match.group.key))}`)
+}
+if(syncContext.groupsForSyncMsg({
+    sourceWaveId:"wave-other",sourceWaveTitle:"Sample A",sourcePointIndex:7
+}).length!==0){
+    throw new Error("a different source wave id must not match a point index only")
+}
+console.log("a received source peak resolves its group and rejects wrong wave ids")
+
+/* ÉPINGLE ÉMISE : la coche d'un groupe publie l'identité source du groupe, et
+   tout décocher republie le détachement (setAllPinned(false) ne laisse pas les
+   autres noeuds épinglés). */
+const pinsBeforeGroupEmit=syncContext._publishedPins.length
+syncContext.publishGroupPin(syncLevel,syncGroup,1,true)
+const publishedGroupPins=syncContext._publishedPins.slice(pinsBeforeGroupEmit)
+const groupPinMessage=publishedGroupPins.find(message=>message.sourceWaveId==="wave-1")
+if(publishedGroupPins.length<1
+    ||!groupPinMessage||groupPinMessage.added!==true
+    ||groupPinMessage.sourcePointIndex!==7
+    ||!groupPinMessage.formulaKeys.includes(syncKey)){
+    throw new Error(`group pin emission is malformed: ${JSON.stringify(publishedGroupPins)}`)
+}
+syncContext.parameters.pinnedGroups={}
+syncContext.setAllPinned(1,syncLevel,true)
+if(syncContext.pinnedKeys(1).length!==syncLevel.groups.length){
+    throw new Error("setAllPinned(true) must pin every group of the rank")
+}
+const pinsBeforeUnpin=syncContext._publishedPins.length
+syncContext.setAllPinned(1,syncLevel,false)
+if(syncContext.pinnedKeys(1).length!==0){
+    throw new Error("setAllPinned(false) must clear the rank pins")
+}
+const unpinnedMessages=syncContext._publishedPins.slice(pinsBeforeUnpin)
+if(!unpinnedMessages.length
+    ||unpinnedMessages.some(message=>message.added!==false)
+    ||new Set(unpinnedMessages.map(message=>message.groupKey)).size!==syncLevel.groups.length
+    ||unpinnedMessages.some(message=>!Array.isArray(message.formulaKeys)||!message.formulaKeys.length)){
+    throw new Error(`setAllPinned(false) must publish every unpin: ${JSON.stringify(unpinnedMessages)}`)
+}
+console.log("pins publish source-aware messages and clearing publishes detachments")
