@@ -98,6 +98,17 @@ test("multi-formula sync messages resolve only traces of the same source",()=>{
     }),[{trace:first,pointIndex:0},{trace:first,pointIndex:1}])
 })
 
+test("FKMD preserves formula keys so source-only sync messages still resolve",()=>{
+    assert.match(fkmdSource,/formulaKeys:wave\.metadata\.formulaKeys\.slice\(0,pointCount\)/)
+    const fkmdTrace=trace("fkmd:0","Sample → FKMD (F-KMD)",{
+        sourceName:"Sample",sourceWaveId:"wave-1",formulaKeys:["A","B"]
+    },["m/z","intensity"],2)
+
+    assert.deepEqual(matchingTracePoints([fkmdTrace],{
+        sourceWaveId:"wave-1",formulaKeys:["B"]
+    }),[{trace:fkmdTrace,pointIndex:1}])
+})
+
 test("SimpleXYPlot and FormulaCollection pin each other by source peak",()=>{
     const rawTrace=trace("channel-1:0","Sample",{},["m/z","intensity"])
     const collectionTrace=trace("collection:error","Sample — error",{

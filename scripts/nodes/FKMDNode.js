@@ -219,6 +219,8 @@ export class FKMDNode extends NodeWithAccordion{
                     sourceName:wave.metadata?.sourceName??wave.metadata?.sourceWave??wave.metadata?.title,
                     ...(Array.isArray(wave.metadata?.sourcePointIndices)
                         ?{sourcePointIndices:wave.metadata.sourcePointIndices.slice(0,pointCount)}:{}),
+                    ...(Array.isArray(wave.metadata?.formulaKeys)
+                        ?{formulaKeys:wave.metadata.formulaKeys.slice(0,pointCount)}:{}),
                     traceMode:"points"
                 },["x","y"]))
             }catch(err){
