@@ -575,6 +575,7 @@ export class Plot3DWebGL{
         /* Polygons (arrays of {x,y,z}) drawn as a faint white plane with a
            glowing outline, in the same data coordinates. */
         this.highlightPlanes=[]
+        this.hudLines=[]
         this.bounds=null
         /* THE WORLD IS A BOX, NOT A CUBE — per-axis half-extents. Left at
            {1,1,1} this is exactly the historical cube [-1,1]^3, so every
@@ -1292,6 +1293,19 @@ export class Plot3DWebGL{
         this.requestOverlay()
         return this
     }
+    /* Head-up lines drawn over the scene in the SVG overlay (formula of the
+       hovered or pinned group, etc.). Empty clears it. */
+    setHud(lines){
+        const next=(Array.isArray(lines)?lines:[lines])
+            .map(line=>String(line??"").trim())
+            .filter(Boolean)
+        const key=next.join("\n")
+        if(key===this._hudKey) return this
+        this._hudKey=key
+        this.hudLines=next
+        this.requestOverlay()
+        return this
+    }
     clearHighlight(){
         return this.setHighlight([],[],[])
     }
@@ -1390,6 +1404,46 @@ export class Plot3DWebGL{
         this.drawTicks(svg,bounds,width,height)
         this.drawAxisGuide(svg,width,height)
         this.drawHighlights(svg)
+        this.drawHud(svg,width,height)
+    }
+    drawHud(svg,width,height){
+        const lines=Array.isArray(this.hudLines)?this.hudLines:[]
+        if(!lines.length) return
+        const ns="http://www.w3.org/2000/svg"
+        const fontSize=11
+        const lineHeight=15
+        const padding=7
+        const charWidth=6.6
+        const maxTextWidth=Math.max(100,width-36)
+        const textWidth=Math.min(maxTextWidth,Math.max(...lines.map(line=>line.length))*charWidth)
+        const boxWidth=textWidth+padding*2
+        const boxHeight=padding*2+lines.length*lineHeight
+        const x=10
+        const y=10
+        const group=document.createElementNS(ns,"g")
+        group.setAttribute("class","gl3d-hud")
+        group.setAttribute("aria-label",lines.join("; "))
+        const background=document.createElementNS(ns,"rect")
+        background.setAttribute("x",x)
+        background.setAttribute("y",y)
+        background.setAttribute("width",boxWidth)
+        background.setAttribute("height",boxHeight)
+        background.setAttribute("rx","4")
+        background.setAttribute("fill","rgba(18,24,30,0.88)")
+        background.setAttribute("stroke","rgba(190,205,216,0.35)")
+        group.appendChild(background)
+        lines.forEach((line,index)=>{
+            const text=document.createElementNS(ns,"text")
+            text.setAttribute("x",x+padding)
+            text.setAttribute("y",y+padding+fontSize+(index*lineHeight))
+            text.setAttribute("fill","#e8f1f7")
+            text.setAttribute("font-size",String(fontSize))
+            text.setAttribute("font-family","ui-monospace, SFMono-Regular, Menlo, monospace")
+            text.setAttribute("style","white-space:pre")
+            text.textContent=line
+            group.appendChild(text)
+        })
+        svg.appendChild(group)
     }
     /* White halos and rays over the selection a caller asked to highlight. SVG
        in the overlay, projected with the same project() as the box and the

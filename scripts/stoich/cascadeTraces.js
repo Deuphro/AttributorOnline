@@ -118,7 +118,29 @@ function sampleFit(fit,density=FIT_DENSITY){
     return {x,y}
 }
 
-export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null,order=null}={}){
+/* A group's own maximum sets its normalisation scale. Formula peaks and the
+   sampled fit share that scale so the model keeps its height relative to the
+   measured stems; without a fit the formula peaks alone define the scale. */
+function sampledGroupScale(formulas,dense){
+    let max=0
+    for(const formula of formulas??[]){
+        const value=Math.abs(Number(formula?.intensity)||0)
+        if(value>max) max=value
+    }
+    if(dense){
+        for(const value of dense.y){
+            const magnitude=Math.abs(Number(value)||0)
+            if(magnitude>max) max=magnitude
+        }
+    }
+    return max>0?max:1
+}
+
+export function groupNormalizationScale(group,fit=null){
+    return sampledGroupScale(group?.formulas??[],sampleFit(fit))
+}
+
+export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null,order=null,normalize=false}={}){
     if(!level?.groups) return []
     const traces=[]
     const ordered=order??rankGroupOrder(level)
@@ -131,6 +153,9 @@ export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null,order=null
         const z=p+1
         const formulas=group.formulas??[]
         const nx=formulas.length
+        const fit=fitForGroup?.(group)??null
+        const dense=sampleFit(fit)
+        const scale=normalize?sampledGroupScale(formulas,dense):1
         if(nx>0){
             /* UNE TIGE PAR FORMULE au lieu d'un point: le segment part de la
                base (intensite 0) et monte a l'intensite de la formule, sur le
@@ -142,7 +167,7 @@ export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null,order=null
             const xs=groupRepeatIndices(level,group)
             for(let i=0;i<nx;i++){
                 const f=formulas[i]
-                const intensity=Number(f.intensity)||0
+                const intensity=(Number(f.intensity)||0)/scale
                 const k=xs?xs[i]:i
                 wave.core[wave.index(i*2,0,0)]=k
                 wave.core[wave.index(i*2,0,1)]=0
@@ -163,15 +188,13 @@ export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null,order=null
         // une grille [nx, ny]: ny=2, ligne 0 = la courbe, ligne 1 = le sol, et
         // la 3e colonne porte la TRANCHES en coordonnee brute (directZ) - la
         // nappe est donc verticale dans le cube, pas un tapis horizontal.
-        const fit=fitForGroup?.(group)
-        const dense=sampleFit(fit)
         if(dense){
             const nx=dense.x.length
             const wave=new Wave(nx,2,3)
             wave.labels=["repeat index","intensity",`group ${z}`]
             for(let i=0;i<nx;i++){
                 wave.core[wave.index(i,0,0)]=dense.x[i]
-                wave.core[wave.index(i,0,1)]=dense.y[i]
+                wave.core[wave.index(i,0,1)]=dense.y[i]/scale
                 wave.core[wave.index(i,0,2)]=z
                 wave.core[wave.index(i,1,0)]=dense.x[i]
                 wave.core[wave.index(i,1,1)]=0
@@ -204,7 +227,7 @@ export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null,order=null
    dimensions libres par classe, donc chaque groupe devient un tapis au lieu
    d'une courbe.
    --------------------------------------------------------------------- */
-export function buildRankStackTraces(level,{rank=1,order=null}={}){
+export function buildRankStackTraces(level,{rank=1,order=null,normalize=false}={}){
     if(!level?.groups) return []
     const traces=[]
     const ordered=order??rankGroupOrder(level)
@@ -227,6 +250,8 @@ export function buildRankStackTraces(level,{rank=1,order=null}={}){
         const z=p+1
         const formulas=group.formulas??[]
         if(!formulas.length) continue
+        const groupMax=sampledGroupScale(formulas,null)
+        const scale=normalize?groupMax:1
         /* une grille grossiere par groupe: la premiere dimension du free
            reste sous forme de ligne, la seconde est depliee en colonnes pour
            donner une surface lisible (un tapis par groupe, pas une pelote) */
@@ -237,14 +262,14 @@ export function buildRankStackTraces(level,{rank=1,order=null}={}){
         const xs=groupRepeatIndices(level,group)
         for(let iy=0;iy<ny;iy++){
             for(let ix=0;ix<nx;ix++){
-                const f=formulas[ix]
+                const intensity=(Number(formulas[ix].intensity)||0)/scale
                 wave.core[wave.index(ix,iy,0)]=xs?xs[ix]:ix
-                wave.core[wave.index(ix,iy,1)]=Number(f.intensity)||0
+                wave.core[wave.index(ix,iy,1)]=intensity
                 /* la colonne z porte la HAUTEUR (l'intensite): c'est la
                    colonne que buildSurface projette via surfaceHeightMap.
                    L'echelonnage en tranches se fait par zOffset, en unites de
                    hauteur post-mapping, pour que chaque tapis ait sa bande */
-                wave.core[wave.index(ix,iy,2)]=Number(f.intensity)||0
+                wave.core[wave.index(ix,iy,2)]=intensity
             }
         }
         traces.push(new SurfaceTrace({
@@ -254,7 +279,7 @@ export function buildRankStackTraces(level,{rank=1,order=null}={}){
             options:{
                 colormap:"coolwarm",
                 height,
-                heightRange:[0,globalMax],
+                heightRange:normalize?[0,1]:[0,globalMax],
                 zOffset:(z-1)*zStep,
                 opacity:0.8
             }

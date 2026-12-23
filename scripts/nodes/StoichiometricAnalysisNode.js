@@ -6,10 +6,11 @@ import {Plot2D} from "../ui/Plot2D.js"
 import {Wave,XYTrace,Scatter3DTrace,Segment3DTrace} from "../formats.js"
 import {Formula,Stoichiometry,FormulaCollection} from "../chemistry.js"
 import {CE,stylize} from "../util.js"
-import {traceColor} from "./formulaCollectionHelpers.js"
+import {traceColor,prettyNotation} from "./formulaCollectionHelpers.js"
 import {VirtualSortTable} from "./VirtualSortTable.js"
 import {rankGroupOrder,groupIndex,groupRepeatIndices,rankDisplayOrder} from "../stoich/cascade.js"
-import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent} from "../stoich/cascadeTraces.js"
+import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent,groupNormalizationScale} from "../stoich/cascadeTraces.js"
+import {generalGroupFormula} from "../stoich/groupFormula.js"
 import {rankTableRows,QUALITY_METRICS,GROUP_COLUMNS} from "../stoich/rankTable.js"
 import {SOCKET} from "../socketTypes.js"
 import {columnLatticeBasis,quotientRepresentative} from "../math/integerLattice.js"
@@ -834,7 +835,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
        alignment chip per axis (look along it = the 2D scatter views). Plain
        HTML above the SVG overlay (which eats no pointer events), repositioned
        against the guide's geometry when the container resizes. */
-    buildCubeToolbar(plot,{state,toggleOrtho,alignAxis}){
+    buildCubeToolbar(plot,{state,toggleOrtho,alignAxis,toggleNormalize}){
         const toolbar=CE("div",{className:"sa-cube-toolbar",role:"toolbar"},[])
         stylize(toolbar,{
             position:"absolute",
@@ -879,6 +880,16 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             toolbar.appendChild(button)
         }
         toolbar.insertBefore(orthoButton,toolbar.firstChild)
+        let normalizeButton=null
+        if(typeof toggleNormalize==="function"){
+            normalizeButton=CE("button",{
+                type:"button",
+                title:"Normalize each group and its fit to its own maximum"
+            },["Raw"])
+            stylize(normalizeButton,{fontSize:"0.72em",padding:"2px 5px",minWidth:"4.4em"})
+            normalizeButton.addEventListener("click",()=>toggleNormalize())
+            toolbar.appendChild(normalizeButton)
+        }
         const sync=()=>{
             const view=state?.()??{orthographic:false,axis:null}
             const orthographic=!!view.orthographic
@@ -888,6 +899,15 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 borderColor:orthographic?"rgba(172,255,47,0.8)":"",
                 boxShadow:orthographic?"0 0 0 1px rgba(172,255,47,0.35)":"none"
             })
+            if(normalizeButton){
+                const normalized=!!view.normalize
+                normalizeButton.textContent=normalized?"Norm.":"Raw"
+                normalizeButton.setAttribute("aria-pressed",String(normalized))
+                stylize(normalizeButton,{
+                    borderColor:normalized?"rgba(172,255,47,0.8)":"",
+                    boxShadow:normalized?"0 0 0 1px rgba(172,255,47,0.35)":"none"
+                })
+            }
             for(const [key,button] of Object.entries(axisButtons)){
                 const selected=key.toLowerCase()===view.axis
                 button.setAttribute("aria-pressed",String(selected))
@@ -940,16 +960,28 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             observer=null
             toolbar.remove()
         }
-        return {toolbar,orthoButton,axisButtons,sync,position,dispose}
+        return {toolbar,orthoButton,normalizeButton,axisButtons,sync,position,dispose}
     }
 
     rankCubeView(rank){
         const views=this.parameters.rankViews??(this.parameters.rankViews={})
         const view=views[rank]
         if(!view||typeof view!=="object"||Array.isArray(view)){
-            views[rank]={orthographic:false,axis:null}
+            views[rank]={orthographic:false,axis:null,normalize:false}
+        }else if(typeof view.normalize!=="boolean"){
+            view.normalize=false
         }
         return views[rank]
+    }
+
+    toggleRankNormalize(entry){
+        if(!entry?.plot) return
+        const view=this.rankCubeView(entry.rank)
+        view.normalize=view.normalize!==true
+        this.refreshRankCube(entry)
+        this.refreshPlotHighlight()
+        entry.toolbar?.sync?.()
+        this.origin?.saveSessionSoon?.()
     }
 
     toggleRankOrthographic(entry){
@@ -1058,11 +1090,13 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 const view=this.parameters.rankViews?.[entry.rank]
                 return {
                     orthographic:!!entry.plot._orthographic,
-                    axis:view?.axis??null
+                    axis:view?.axis??null,
+                    normalize:view?.normalize===true
                 }
             },
             toggleOrtho:()=>this.toggleRankOrthographic(entry),
-            alignAxis:axis=>this.alignRankAxis(entry,axis)
+            alignAxis:axis=>this.alignRankAxis(entry,axis),
+            toggleNormalize:()=>this.toggleRankNormalize(entry)
         })
         /* shift+double-click inside the rank cube toggles the lens on the
            plot's side; the node follows it so chips and session stay in sync */
@@ -1121,11 +1155,12 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const rank=entry.rank
         const level=this.rankLevel(rank)
         const order=this.rankSortOrder(rank)
+        const normalize=this.rankCubeView(rank).normalize===true
         const fitByGroupKey=new Map(this.fitResults.map(result=>[result.groupKey,result]))
         const traces=level
             ?rank===1
-                ?buildCascadeTraces(level,{rank:1,order,fitForGroup:group=>fitByGroupKey.get(group.key)??null})
-                :buildRankStackTraces(level,{rank,order})
+                ?buildCascadeTraces(level,{rank:1,order,normalize,fitForGroup:group=>fitByGroupKey.get(group.key)??null})
+                :buildRankStackTraces(level,{rank,order,normalize})
             :[]
         /* Le rang 1 vit dans un PAVÉ, pas dans le cube : x et z sont des axes
            d'entiers (repeat index et numéro de groupe), connus du modèle —
@@ -1138,8 +1173,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             :{x:1,y:1,z:1}
         entry.plot.setTraces(traces)
         entry.plot.axisLabels=rank===1
-            ?{x:"repeat index",y:"intensity",z:"group number"}
-            :{x:"x",y:"y",z:"group"}
+            ?{x:"repeat index",y:normalize?"intensity (norm.)":"intensity",z:"group number"}
+            :{x:"x",y:normalize?"intensity (norm.)":"y",z:"group"}
         /* un setTraces recrée les matériaux : ré-applique le dim du focus
            (hover/coche) sur les traces fraîchement montées */
         this.applyRankCubeDim()
@@ -3436,22 +3471,27 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const order=this.rankSortOrder(rank)
         const z=groupIndex(level.groups.indexOf(group),order)
         const xs=groupRepeatIndices(level,group)
+        const fit=rank===1
+            ?this.fitResults.find(result=>result.groupKey===group.key)??null
+            :null
+        const validFit=fit&&!fit.error&&fit.x?.length>1&&fit.yPred?.length===fit.x.length
+            ?fit
+            :null
+        const normalized=this.rankCubeView(rank).normalize===true
+        const scale=normalized?groupNormalizationScale(group,validFit):1
         const points=(group.formulas??[]).map((formula,index)=>({
             x:xs?xs[index]:index,
-            y:Number(formula.intensity)||0,
+            y:(Number(formula.intensity)||0)/scale,
             z,
             color
         }))
         const lines=[]
-        if(rank===1){
-            const fit=this.fitResults.find(result=>result.groupKey===group.key)
-            if(fit&&!fit.error&&fit.x?.length>1&&fit.yPred?.length===fit.x.length){
-                for(let i=0;i+1<fit.x.length;i++){
-                    lines.push({
-                        a:{x:fit.x[i],y:fit.yPred[i],z,color},
-                        b:{x:fit.x[i+1],y:fit.yPred[i+1],z,color}
-                    })
-                }
+        if(validFit){
+            for(let i=0;i+1<validFit.x.length;i++){
+                lines.push({
+                    a:{x:validFit.x[i],y:validFit.yPred[i]/scale,z,color},
+                    b:{x:validFit.x[i+1],y:validFit.yPred[i+1]/scale,z,color}
+                })
             }
         }
         return {points,lines,planes:[]}
@@ -3470,8 +3510,19 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             const targets=this.rankHighlightTargets(level,entry.rank,group,hoverLevel)
             if(!targets.length){
                 entry.plot.setHighlight([],[],[])
+                entry.plot.setHud([])
                 continue
             }
+            const ordered=group&&targets.includes(group)
+                ?[group,...targets.filter(target=>target!==group)]
+                :targets
+            const order=this.rankSortOrder(entry.rank)
+            entry.plot.setHud(ordered.map(target=>{
+                const formula=generalGroupFormula(level,target,{dimensions:this.stoichiometricDimensions})
+                if(!formula) return ""
+                const z=groupIndex(level.groups.indexOf(target),order)
+                return `G${z}: ${prettyNotation(formula)}`
+            }))
             const points=[]
             const lines=[]
             const planes=[]

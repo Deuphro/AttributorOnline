@@ -14,7 +14,9 @@
 import {Wave,Segment3DTrace,SurfaceTrace} from "../formats.js"
 import {rankGroupOrder,groupIndex,groupRepeatIndices,rankDisplayOrder} from "./cascade.js"
 import {rankTableRows,sortRankRows,QUALITY_METRICS} from "./rankTable.js"
-import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent} from "./cascadeTraces.js"
+import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent,groupNormalizationScale} from "./cascadeTraces.js"
+import {generalGroupFormula} from "./groupFormula.js"
+import {prettyNotation} from "../nodes/formulaCollectionHelpers.js"
 
 let passed=0
 const failures=[]
@@ -207,6 +209,63 @@ test("buildCascadeTraces trace le rideau du fit, densifié 10×, jusqu'au sol",(
         close(g1.wave.core[g1.wave.index(i,1,2)],1,1e-12,`floor row rides tranche 1 at x step ${i}`)
     }
     ok(g2.wave.core[g2.wave.index(0,0,2)]===2,"tranche 2 rides z=2")
+})
+test("buildCascadeTraces normalise chaque groupe et son fit sur son propre maximum",()=>{
+    const fitForGroup=group=>group.key==="g2"
+        ?{x:[1,2,3],yPred:[20,50,80]}
+        :group.key==="g1"?{x:[1,2],yPred:[5,10]}:null
+    const traces=buildCascadeTraces(level,{rank:1,normalize:true,fitForGroup})
+    const stems=traces.filter(trace=>trace instanceof Segment3DTrace&&!trace.id.endsWith("/fit"))
+    const curtains=traces.filter(trace=>trace instanceof SurfaceTrace&&trace.id.endsWith("/fit"))
+    ok(stems.length===3&&curtains.length===2,"all groups and fits remain present")
+    for(const stem of stems){
+        if(stem.id==="cascade/rank1/g3") continue
+        const nx=stem.wave.dims[0]
+        const ys=Array.from(stem.wave.core.slice(nx,nx*2))
+        const top=Math.max(...ys)
+        close(top,1,1e-9,`${stem.id} peaks at 1 after normalisation, got ${top}`)
+    }
+    let fitPeak=0
+    for(const curtain of curtains){
+        const nx=curtain.wave.dims[0]
+        let top=0
+        for(let i=0;i<nx;i++) top=Math.max(top,curtain.wave.core[curtain.wave.index(i,0,1)])
+        ok(top<=1+1e-9,`${curtain.id} stays within the normalised box, got ${top}`)
+        fitPeak=Math.max(fitPeak,top)
+        if(curtain.id==="cascade/rank1/g1/fit") close(top,80/90,1e-9,"g2 fit stays below its 90 formula peak")
+        if(curtain.id==="cascade/rank1/g3/fit") close(top,1,1e-9,"g1 fit defines its group maximum")
+    }
+    close(fitPeak,1,1e-9,"one fit reaches the normalised ceiling")
+    const g1=stems.find(trace=>trace.id==="cascade/rank1/g3")
+    const g1nx=g1.wave.dims[0]
+    const g1ys=Array.from(g1.wave.core.slice(g1nx,g1nx*2))
+    close(Math.max(...g1ys),0.5,1e-9,"g1 is scaled by its fit peak 10, so its stem tops at 0.5")
+    close(groupNormalizationScale(level.groups[0],fitForGroup(level.groups[0])),90,1e-9,
+        "the exported group scale includes both formulas and sampled fit")
+})
+test("buildRankStackTraces normalise chaque tapis a sa propre hauteur",()=>{
+    const traces=buildRankStackTraces(level,{rank:2,normalize:true})
+    const surfaces=traces.filter(trace=>trace instanceof SurfaceTrace)
+    ok(surfaces.length===3,"all rank-2 carpets remain present")
+    for(const surface of surfaces){
+        close(surface.options.heightRange[0],0,1e-12,"normalised range starts at 0")
+        close(surface.options.heightRange[1],1,1e-12,"normalised range ends at 1")
+        const nx=surface.wave.dims[0],ny=surface.wave.dims[1]
+        let top=0
+        for(let ix=0;ix<nx;ix++){
+            for(let iy=0;iy<ny;iy++) top=Math.max(top,surface.wave.core[surface.wave.index(ix,iy,1)])
+        }
+        close(top,1,1e-9,`${surface.id} carpet peaks at 1, got ${top}`)
+    }
+})
+test("generalGroupFormula compose representant et motifs cumulatifs",()=>{
+    const written=new Map([["N",{}],["H",{}],["C",{}]].map(([symbol])=>[{symbol},{}]))
+    const group={representative:[5,0,4],formulas:[{formula:{written}}]}
+    ok(generalGroupFormula({pattern:"CH2",patternTexts:["CH2"]},group,{dimensions:["H","C","N"]})==="N4H5(CH2)i",
+        "rank-one group reads as N4H5(CH2)i in the source formula's element order")
+    ok(generalGroupFormula({pattern:"O",patternTexts:["CH2","O"]},group,{dimensions:["H","C","N"]})==="N4H5(CH2)i(O)j",
+        "cumulative patterns get distinct free indices")
+    ok(prettyNotation("N4H5(CH2)i")==="N₄H₅(CH₂)i","the HUD renders counts as subscripts")
 })
 test("buildRankStackTraces produit un tapis par groupe pour les rangs supérieurs",()=>{
     const traces=buildRankStackTraces(level,{rank:2})
