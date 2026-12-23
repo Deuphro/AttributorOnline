@@ -753,11 +753,13 @@ export class SimpleXYPlotNode extends NodeWithRightAccordionGraph{
         }
         const matches=matchingTracePoints(this.graph.traces,info)
         if(!matches.length) return
-        const {trace,pointIndex}=matches[0]
-        const {x,y}=pointCoordinates(this.graph,trace,pointIndex,info.x,info.y)
-        this.graph.showPickHover?.({trace,tracePoint:pointIndex,x,y})
+        const points=matches.map(({trace,pointIndex})=>{
+            const {x,y}=pointCoordinates(this.graph,trace,pointIndex,info.x,info.y)
+            return {trace,tracePoint:pointIndex,x,y}
+        })
+        if(typeof this.graph.showPickHovers==="function") this.graph.showPickHovers(points)
+        else this.graph.showPickHover?.(points[0])
     }
-
 
     summarizeState(){
         /* A viewer is summarised by what it holds on screen: the trace count

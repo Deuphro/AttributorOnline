@@ -190,6 +190,18 @@ test("each axis is mapped onto its own side of a BOX, the cube by default",()=>{
         "ticks must be POSITIONED in world units but LABELLED with the data value")
 })
 
+test("the box edges are clipped at the near plane instead of exploding behind the camera",()=>{
+    const box=source.slice(source.indexOf("    drawBox(svg,bounds"),source.indexOf("    drawRules(svg"))
+    ok(/a\.behind&&b\.behind/.test(box),
+        "an edge behind the camera on both ends must be skipped")
+    ok(/a\.behind\|\|b\.behind/.test(box),
+        "an edge crossing the near plane must be clipped, not projected with a negative w")
+    ok(/matrixWorldInverse/.test(box)&&/projectionMatrix/.test(box),
+        "the clipped endpoint must be computed in camera space and projected through the same camera")
+    ok(/camera\.near/.test(box),
+        "the clipping plane must be the camera's own near plane")
+})
+
 test("scatter point size is in PIXELS, not world units",()=>{
     /* With sizeAttenuation on, Three computes
        `gl_PointSize = size * (canvasHeight/2) / -mvPosition.z`: `size` is then

@@ -22,6 +22,8 @@ methods.matchesCriteria=new Function("sourceIdentity",`return function(msg,trace
         matchingTracePoints,pointCoordinates)
 methods.applyPinSync=new Function("matchingTracePoints","pointCoordinates",`return function(info){${methodBody(plotSource,"applyPinSync")}}`)(
     matchingTracePoints,pointCoordinates)
+methods.applyHoverSync=new Function("matchingTracePoints","pointCoordinates",`return function(info){${methodBody(plotSource,"applyHoverSync")}}`)(
+    matchingTracePoints,pointCoordinates)
 methods.onGraphPinChange=new Function("traceSourceInfo","isMassXAxis",`return function(info){${methodBody(plotSource,"onGraphPinChange")}}`)(
     traceSourceInfo,isMassXAxis)
 
@@ -113,6 +115,40 @@ test("a synchronized pin uses the receiver trace coordinates, not the emitter co
     assert.deepEqual(receiver.graph.pickPins,[{
         traceId:"channel-2:0",tracePoint:0,x:51.25,y:-0.375
     }])
+})
+
+test("hover sync highlights every matched point of a source message",()=>{
+    const trace=makeTrace("fkmd:0","Sample -> FKMD (F-KMD)",{
+        sourceWaveId:"wave-1",
+        sourcePointIndices:[2,5]
+    })
+    trace.wave.pointValues=[{x:11,y:21},{x:12,y:22}]
+    const shown=[]
+    const receiver={
+        ...methods,
+        graph:{
+            traces:[trace],
+            readPickValue(target,pointIndex){
+                return target.wave.pointValues[pointIndex]
+            },
+            showPickHovers(points){
+                shown.push(...points)
+            }
+        }
+    }
+
+    receiver.applyHoverSync({
+        sourceWaveId:"wave-1",
+        sourceWaveTitle:"Sample",
+        sourcePointIndices:[2,5],
+        x:100,
+        y:200
+    })
+
+    assert.deepEqual(shown, [
+        {trace,tracePoint:0,x:11,y:21},
+        {trace,tracePoint:1,x:12,y:22}
+    ])
 })
 
 test("a selected pin does not spread to another trace with the same title",()=>{

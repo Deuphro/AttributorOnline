@@ -68,6 +68,7 @@ export class Plot2DWebGL extends Plot2D{
         this.pickOverlay=this.pickOverlay??null
         this.pickAnchor=this.pickAnchor??null
         this.pickHoverGroup=this.pickHoverGroup??null
+        this.pickHoverExtras=this.pickHoverExtras??[]
         this.pickHoverVisible=this.pickHoverVisible??false
         this.pickPins=this.pickPins??[]
         this.pickPinSerial=this.pickPinSerial??0
@@ -581,6 +582,12 @@ export class Plot2DWebGL extends Plot2D{
     //returns the D3 SELECTION: syncPickOverlay sizes it on every draw, and
     //the DOM node is kept apart in this.pickOverlay for the isConnected
     //test and for the removal in dispose()
+    createPickHoverGroup(){
+        const group=this.pickAnchor.append("g").attr("class","pick-hover").style("display","none")
+        group.append("circle").attr("class","pick-halo").attr("r",5.5)
+        group.append("circle").attr("class","pick-core").attr("r",2.6)
+        return group
+    }
     ensurePickOverlay(){
         if(this.pickOverlay&&this.pickOverlay.isConnected) return d3.select(this.pickOverlay)
         //last child of the container: above the axes, and above the canvas
@@ -590,15 +597,14 @@ export class Plot2DWebGL extends Plot2D{
             .attr("width",this.container.clientWidth)
             .attr("height",this.container.clientHeight)
         const anchor=overlay.append("g").attr("class","anchor")
+        this.pickAnchor=anchor
         /* the ONE hover node, reused for the whole life of the plot.
            `r` is written as an ATTRIBUTE as well as in the stylesheet: the
            CSS geometry property is what animates the pin, but a browser
            that does not know it would fall back to r=0 and draw nothing. */
-        const hover=anchor.append("g").attr("class","pick-hover").style("display","none")
-        hover.append("circle").attr("class","pick-halo").attr("r",5.5)
-        hover.append("circle").attr("class","pick-core").attr("r",2.6)
+        const hover=this.createPickHoverGroup()
+        this.pickHoverExtras=[]
         this.pickOverlay=overlay.node()
-        this.pickAnchor=anchor
         this.pickHoverGroup=hover
         return overlay
     }
@@ -740,6 +746,7 @@ export class Plot2DWebGL extends Plot2D{
             this.hidePickHover()
             return
         }
+        for(const extra of this.pickHoverExtras??[]) extra.style("display","none")
         hover.style("display",null).attr("transform",`translate(${px},${py})`)
         this.pickHoverVisible=true
         this.notifyHoverChange({...hit,px,py})
@@ -749,6 +756,7 @@ export class Plot2DWebGL extends Plot2D{
         if(!this.pickHoverVisible) return
         this.pickHoverVisible=false
         this.pickHoverGroup?.style("display","none")
+        for(const extra of this.pickHoverExtras??[]) extra.style("display","none")
         this.notifyHoverChange(null)
     }
 
@@ -767,20 +775,40 @@ export class Plot2DWebGL extends Plot2D{
         }
     }
 
-    showPickHover(info){
+    showPickHovers(infos){
         //survol programmé (depuis un autre graphe via hoverSync): il doit pointer
-        //sur la même donnée qu'un pin sur ce point, donc il emprunte le même
-        //chemin : coordonnées de données -> xScale/yScale -> pixels. `pickAt`
-        //attend des coordonnées pixels, on ne l'appelle donc pas avec {trace,tracePoint}.
+        //sur les mêmes données que les pins sur ces points, donc il emprunte le
+        //même chemin : coordonnées de données -> xScale/yScale -> pixels.
         if(!this.pickEnabled||!this.glLayer||!this.pickHoverGroup) return
-        const {trace,tracePoint,x,y}=info
-        if(!trace||!Number.isFinite(x)||!Number.isFinite(y)) return
+        const list=(Array.isArray(infos)?infos:[infos])
+            .filter(info=>info?.trace&&Number.isFinite(info.x)&&Number.isFinite(info.y))
+        if(!list.length) return
         const {xScale,yScale}=this.plotScales()
-        const px=xScale(x), py=yScale(y)
-        if(!Number.isFinite(px)||!Number.isFinite(py)) return
-        this.pickHoverGroup.style("display",null).attr("transform",`translate(${px},${py})`)
+        const groups=[this.pickHoverGroup,...(this.pickHoverExtras??[])]
+        let shown=0
+        for(let index=0;index<list.length;index++){
+            while(groups.length<=index){
+                const extra=this.createPickHoverGroup()
+                this.pickHoverExtras.push(extra)
+                groups.push(extra)
+            }
+            const {x,y}=list[index]
+            const px=xScale(x), py=yScale(y)
+            if(!Number.isFinite(px)||!Number.isFinite(py)){
+                groups[index].style("display","none")
+                continue
+            }
+            groups[index].style("display",null).attr("transform",`translate(${px},${py})`)
+            shown++
+        }
+        for(let index=list.length;index<groups.length;index++) groups[index].style("display","none")
+        if(!shown) return
         this.pickHoverVisible=true
         // Note: we don't call notifyHoverChange here to avoid feedback loops
+    }
+
+    showPickHover(info){
+        this.showPickHovers([info])
     }
 
     handlePickLeave(){
@@ -1002,6 +1030,7 @@ export class Plot2DWebGL extends Plot2D{
         this.pickHoverEvent=null
         this.clearPickPins()
         this.pickHoverGroup=null
+        this.pickHoverExtras=[]
         this.pickAnchor=null
         this.pickOverlay?.remove()
         this.pickOverlay=null

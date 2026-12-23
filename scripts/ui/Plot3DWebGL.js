@@ -1533,9 +1533,25 @@ export class Plot3DWebGL{
             [0,2],[1,3],[4,6],[5,7],
             [0,4],[1,5],[2,6],[3,7]
         ]
+        const camera=this.glCamera
+        const near=-camera.near
+        const viewOf=point=>new THREE.Vector3(point.x,point.y,point.z).applyMatrix4(camera.matrixWorldInverse)
+        const screenOf=view=>{
+            const projected=view.clone().applyMatrix4(camera.projectionMatrix)
+            return {x:(projected.x*0.5+0.5)*width,y:(-projected.y*0.5+0.5)*height}
+        }
         for(const [i,j] of edges){
-            const a=this.project(corners[i].x,corners[i].y,corners[i].z)
-            const b=this.project(corners[j].x,corners[j].y,corners[j].z)
+            let a=this.project(corners[i].x,corners[i].y,corners[i].z)
+            let b=this.project(corners[j].x,corners[j].y,corners[j].z)
+            if(a.behind&&b.behind) continue
+            if(a.behind||b.behind){
+                const from=viewOf(corners[i])
+                const to=viewOf(corners[j])
+                const t=(near-from.z)/(to.z-from.z)
+                const clipped=screenOf(from.clone().lerp(to,t))
+                if(a.behind) a=clipped
+                else b=clipped
+            }
             const line=document.createElementNS(ns,"line")
             //the two edges that make the floor are dimmer, so the box reads as
             //a volume and not as a cage
