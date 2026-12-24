@@ -13,7 +13,7 @@ import {evaluateDistribution} from "../distributionFitKernel.js"
 /* Couleur stable d'un groupe pour le cascade - un degrade dore par numero
    de tranche, du meme esprit que le groupColor existant du noeud, pour que
    les tranches voisines restent distinguables en perspective. */
-function cascadeGroupColor(group,z){
+export function cascadeGroupColor(group,z){
     if(group?.color) return group.color
     const golden=(z-1)*0.618033988749895
     const hue=(0.12+golden)%1

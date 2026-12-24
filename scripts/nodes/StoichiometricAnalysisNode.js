@@ -9,7 +9,7 @@ import {CE,stylize} from "../util.js"
 import {traceColor,prettyNotation} from "./formulaCollectionHelpers.js"
 import {VirtualSortTable} from "./VirtualSortTable.js"
 import {rankGroupOrder,groupIndex,groupRepeatIndices,rankDisplayOrder} from "../stoich/cascade.js"
-import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent,groupNormalizationScale} from "../stoich/cascadeTraces.js"
+import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent,cascadeGroupColor,groupNormalizationScale} from "../stoich/cascadeTraces.js"
 import {generalGroupFormula} from "../stoich/groupFormula.js"
 import {rankTableRows,QUALITY_METRICS,GROUP_COLUMNS} from "../stoich/rankTable.js"
 import {SOCKET} from "../socketTypes.js"
@@ -2139,6 +2139,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         return [
             {key:"rmse",label:"RMSE",better:"lower"},
             {key:"sse",label:"SSE",better:"lower"},
+            {key:"chi2",label:"χ²",better:"lower"},
             {key:"chi2Red",label:"χ²red",better:"lower"},
             {key:"pValue",label:"p-value",better:"higher"},
             {key:"r2",label:"R²",better:"higher"},
@@ -2643,13 +2644,40 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     }
 
     /* Fit-quality values usable as parameter-map axes. Stored at the top level
-       of a fit result (not under `parameters`). */
+       of a fit result (not under `parameters`). Every output of the fit — raw
+       statistics AND information criteria — is available so the map can plot
+       any one against any other. */
     qualityParameterNames(){
-        return ["r2","chi2Red"]
+        return ["chi2","chi2Red","pValue","r2","rmse","sse","aic","aicc","bic","iterations","dropped"]
     }
 
     parameterLabel(name){
-        return name==="r2"?"R²":name==="chi2Red"?"χ²red":name
+        const labels={r2:"R²",chi2:"χ²",chi2Red:"χ²red",pValue:"p-value",
+            rmse:"RMSE",sse:"SSE",aic:"AIC",aicc:"AICc",bic:"BIC",
+            iterations:"Iterations",dropped:"Dropped points"}
+        return labels[name]??name
+    }
+
+    /* La couleur d'un groupe dans les vues de fit = la couleur de sa tranche
+       dans le cube de cascade. L'ordre des groupes de `level.groups` n'est pas
+       l'ordre d'affichage des tranches : on retrouve z grâce à l'ordre PARTAGÉ
+       `rankGroupOrder`, la même clé qui bâtit les traces du cube. */
+    groupSliceMap(){
+        const level=this.rankOneLevel()
+        const slices=new Map()
+        if(level?.groups?.length){
+            const order=rankGroupOrder(level)
+            for(let p=0;p<order.length;p++){
+                const group=level.groups[order[p]]
+                if(group?.key) slices.set(group.key,{group,z:p+1})
+            }
+        }
+        return slices
+    }
+
+    groupSliceColor(result){
+        const entry=this.groupSliceMap().get(result?.groupKey)
+        return cascadeGroupColor(entry?.group??result,entry?.z??result?.groupIndex??1)
     }
 
     parameterValue(result,name){
@@ -2671,9 +2699,24 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
 
     parameterAxisSelect(axis){
         const select=CE("select",{},[])
-        const names=this.parameterNamesForModel(this.fitConfig(1).model)
-        names.forEach(name=>select.appendChild(CE("option",{value:name},[this.parameterLabel(name)])))
         const config=this.fitConfig(1)
+        const names=this.parameterNamesForModel(config.model)
+        const qualityNames=this.qualityParameterNames()
+        /* Des <optgroup> pour séparer ce qui décrit la COURBE (les paramètres
+           du modèle, qui changent avec le modèle choisi) de ce qui décrit son
+           QUALITÉ (les statistiques de sortie du fit, comparables d'un modèle à
+           l'autre). Le map peut tracer n'importe quel élément contre n'importe
+           quel autre: un paramètre vs un autre, une stat vs une stat, etc. */
+        const addGroup=(label,items)=>{
+            if(!items.length) return
+            const group=CE("optgroup",{label},[])
+            items.forEach(name=>group.appendChild(CE("option",{value:name},[this.parameterLabel(name)])))
+            select.appendChild(group)
+        }
+        addGroup("Curve parameters",names.filter(name=>!qualityNames.includes(name)))
+        addGroup("Goodness of fit",["chi2","chi2Red","pValue","r2","rmse","sse"])
+        addGroup("Information criteria",["aic","aicc","bic"])
+        addGroup("Runtime",["iterations","dropped"])
         const fallback=axis==="x"?(config.parameterX??names[0]):(config.parameterY??names[1]??names[0])
         select.value=names.includes(fallback)?fallback:names[0]
         select.addEventListener("change",()=>this.setParameterAxis(axis,select.value))
@@ -2816,14 +2859,38 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const parameterConfig=this.fitConfig(1)
         this.parameterPlot.parameters.axis.bottom.scale=parameterConfig.parameterXLog===true?"log":"linear"
         this.parameterPlot.parameters.axis.left.scale=parameterConfig.parameterYLog===true?"log":"linear"
-        const pointColor=result=>result.groupKey===selected?.groupKey?"#ffb454":"#64c7b5"
+        const sliceByKey=this.groupSliceMap()
+        const activeKey=this.hoveredFitGroupKey??selected?.groupKey??null
+        const pointColor=result=>(
+            result.groupKey===this.hoveredFitGroupKey||result.groupKey===selected?.groupKey)
+            ?"#ffb454"
+            /* La couleur d'un point = la couleur de la TRANCHE du groupe dans le
+               cube de cascade (même palette dorée, même ordre d'affichage). Le
+               point actif (survolé ou épinglé) passe en accent — le même langage
+               que le surlignage des cubes et des listes — pour qu'on voie au coup
+               d'œil quel groupe est sous le curseur. */
+            :cascadeGroupColor(sliceByKey.get(result.groupKey)?.group??result,sliceByKey.get(result.groupKey)?.z??result.groupIndex)
+        /* Les points sont petits (3 px) et fins, remplis de la couleur de leur
+           groupe et détourés d'un liseré sombre pour qu'ils restent un nuage
+           lisible même quand beaucoup de groupes coexistent. Le point actif
+           grossit et gagne un halo accent — la même grammaire que le reste du
+           nœud. */
         this.parameterPlot.setTraces(parameterPairs.length?[this.makeXYTrace(
             "fit-parameter-map",`${yLabel} vs ${xLabel}`,parameterPairs,[xLabel,yLabel],{
-                mode:"points",color:"#64c7b5",line:{size:1},marker:{shape:"circle",size:7},
+                mode:"points",color:"#ffb454",line:{size:1},marker:{shape:"circle",size:3},
+                pointColor:index=>pointColor(mapResults[index]),
+                pointSize:index=>mapResults[index]?.groupKey===activeKey?5:3,
+                pointStroke:index=>mapResults[index]?.groupKey===activeKey
+                    ?"rgba(255,180,84,0.7)":"rgba(8,12,18,0.55)",
                 onPointHover:({pointIndex})=>{
                     const result=mapResults[pointIndex]
                     if(!result) return
-                    this.hoveredFitGroupKey=result.groupKey
+                    if(this.hoveredFitGroupKey!==result.groupKey){
+                        /* redessine la map: le point survolé passe en accent et
+                           le précédent reprend la couleur de son groupe */
+                        this.hoveredFitGroupKey=result.groupKey
+                        this.renderFitPlots()
+                    }
                     this.fitViewStatus.textContent=`Previewing group ${result.groupIndex} · ${xLabel} ${this.formatIntensity(this.parameterValue(result,xName))} · ${yLabel} ${this.formatIntensity(this.parameterValue(result,yName))} · ${this.qualitySummary(result)}`
                     this.publishFitGroupHover(result.groupKey)
                     this.refreshPlotHighlight()
@@ -2842,6 +2909,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     const select=this.fitControls.querySelector(".sa-fit-group-select")
                     if(select) select.value=result.groupKey
                     this.fitViewStatus.textContent=`Selected group ${result.groupIndex}`
+                    this.renderFitPlots()
                     this.refreshPlotHighlight()
                 },
                 pointColor:index=>pointColor(mapResults[index])
@@ -2864,9 +2932,10 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         if(!this.fitPlot||!result||result.error) return
         const measured=Array.from(result.x,(x,index)=>[x,result.y[index]])
         const fitted=Array.from(result.x,(x,index)=>[x,result.yPred[index]])
+        const groupColor=this.groupSliceColor(result)
         this.fitPlot.setTraces([
             this.makeXYTrace(`fit-measured-${result.groupKey}`,`Group ${result.groupIndex} measured`,measured,
-                ["Repeat index k","Intensity"],{mode:"points",color:"#64c7b5",line:{size:1},marker:{shape:"circle",size:5}}),
+                ["Repeat index k","Intensity"],{mode:"points",color:groupColor,line:{size:1},marker:{shape:"circle",size:5}}),
             this.makeXYTrace(`fit-model-${result.groupKey}`,`${result.model} fit`,fitted,
                 ["Repeat index k","Intensity"],{mode:"lines-between-points",color:"#ffb454",line:{size:2}})
         ])

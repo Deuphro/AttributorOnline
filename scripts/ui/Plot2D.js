@@ -1136,7 +1136,25 @@ export class Plot2D{
                 return
             }
             const marker=trace.options.marker??{shape:"circle",size:4}
-            const pathD=owner.markerPath(marker.shape,marker.size)
+            const pathD=owner.markerPath(marker.shape,typeof marker.size==="number"?marker.size:4)
+            /* Trois fonctions par point, la continuation de pointColor: le
+               remplissage est déjà la couleur du point; pointSize et pointStroke
+               laissent le CALLEUR piloter le rayon et le liseré de chaque point
+               (le param map grossit le point survolé et le détoure d'un halo
+               accent, sans redécorer le tracé). */
+            const pointIndexOf=(pair,index)=>pointIndexByPair.get(pair)??index
+            const pointColorOf=(pair,index)=>trace.options.pointColor?.(pointIndexOf(pair,index),pair)??color
+            const pointSizeOf=(pair,index)=>{
+                const size=trace.options.pointSize
+                return typeof size==="function"?size(pointIndexOf(pair,index),pair):marker.size??4
+            }
+            const pointStrokeOf=(pair,index)=>{
+                const stroke=trace.options.pointStroke
+                if(typeof stroke==="function") return stroke(pointIndexOf(pair,index),pair)
+                return (marker.shape==="cross"||marker.shape==="plus")
+                    ?pointColorOf(pair,index)
+                    :"rgb(110, 122, 138)"
+            }
             const circles=group.selectAll("circle.point")
             const paths=group.selectAll("path.point")
             if(pathD){
@@ -1146,12 +1164,11 @@ export class Plot2D{
                     .append("path")
                     .attr("class","point")
                     .merge(markerSelection)
-                    .attr("d",pathD)
+                    .attr("d",(pair,index)=>owner.markerPath(marker.shape,pointSizeOf(pair,index)))
                     .attr("transform",pair=>`translate(${xScale(pair[0])},${yScale(pair[1])})`)
                     .attr("fill",(pair,index)=>(marker.shape==="cross"||marker.shape==="plus")
-                        ?"none":trace.options.pointColor?.(pointIndexByPair.get(pair)??index,pair)??color)
-                    .attr("stroke",(pair,index)=>(marker.shape==="cross"||marker.shape==="plus")
-                        ?(trace.options.pointColor?.(pointIndexByPair.get(pair)??index,pair)??color):"rgb(110, 122, 138)")
+                        ?"none":pointColorOf(pair,index))
+                    .attr("stroke",(pair,index)=>pointStrokeOf(pair,index))
                     .attr("stroke-width",Math.max(1,(trace.options.line?.size??1))))
                 markerSelection.exit().remove()
             }else{
@@ -1164,9 +1181,9 @@ export class Plot2D{
                     .merge(tracePointsSelection)
                     .attr("cx",pair=>xScale(pair[0]))
                     .attr("cy",pair=>yScale(pair[1]))
-                    .attr("r",marker.size??4)
-                    .attr("fill",(pair,index)=>trace.options.pointColor?.(pointIndexByPair.get(pair)??index,pair)??color)
-                    .attr("stroke","rgb(110, 122, 138)"))
+                    .attr("r",(pair,index)=>pointSizeOf(pair,index))
+                    .attr("fill",(pair,index)=>pointColorOf(pair,index))
+                    .attr("stroke",(pair,index)=>pointStrokeOf(pair,index)))
                 tracePointsSelection.exit().remove()
             }
         })
