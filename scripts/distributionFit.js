@@ -1,10 +1,13 @@
 import {computePool} from "./workerPool.js"
+import {lnGamma} from "./distributionFitKernel.js"
 
 const PARAMETER_NAMES={
     wesslau:["amplitude","alpha","mu"],
     flory_schulz:["amplitude","a"],
     schulz_zimm:["amplitude","z","Mn"]
 }
+
+const VARIANCE_MODES=["unit","poisson","neyman"]
 
 const asFloat64=(values,name)=>{
     if(!(values instanceof Float64Array)&&!Array.isArray(values)){
@@ -14,6 +17,10 @@ const asFloat64=(values,name)=>{
 }
 
 function fitSettings(model,x,y,options){
+    const variance=options.variance??"poisson"
+    if(!VARIANCE_MODES.includes(variance)){
+        throw new RangeError(`variance must be one of ${VARIANCE_MODES.join(", ")}`)
+    }
     const positiveX=x.filter(value=>value>0)
     const inferredM0=positiveX.length?positiveX.reduce((minimum,value)=>Math.min(minimum,value),Infinity)*0.9:1
     const m0=Number(options.m0??options.M0??(model==="wesslau"?inferredM0:1))
@@ -64,7 +71,7 @@ function fitSettings(model,x,y,options){
     if(model==="schulz_zimm"&&(lower[1]<=0||lower[2]<=0)){
         throw new RangeError("Schulz-Zimm bounds require z > 0 and Mn > 0")
     }
-    return {m0,massUnit,trials,parameterNames,initial:Array.from(initial,Number),lower,upper}
+    return {m0,massUnit,trials,parameterNames,initial:Array.from(initial,Number),lower,upper,variance}
 }
 
 export async function fitDistribution(xValues,yValues,{model,...options}={}){
@@ -99,7 +106,8 @@ export async function fitDistribution(xValues,yValues,{model,...options}={}){
     const kernelOptions={
         m0:settings.m0,massUnit:settings.massUnit,xIsIndex:options.xIsIndex===true,
         poissonLimit:options.poisson_limit??options.poissonLimit??true,
-        trials:settings.trials,massWeighted:options.distribution==="mass"||options.massWeighted===true
+        trials:settings.trials,massWeighted:options.distribution==="mass"||options.massWeighted===true,
+        variance:settings.variance
     }
     const raw=await computePool.run("distributionFit",{
         x,y,model,initial:settings.initial,lower:settings.lower,upper:settings.upper,
@@ -107,15 +115,26 @@ export async function fitDistribution(xValues,yValues,{model,...options}={}){
     })
     const predictions=Float64Array.from(raw.yPred,value=>value*yScale)
     const parameters=Array.from(raw.parameters,(value,index)=>index===0?value*yScale:value)
+    /* χ² is reported on the ORIGINAL intensity scale with the same variance
+       rule the weighted optimizer minimises (the positive yScale fold-change of
+       the normalisation cancels out of the argmin, only the χ² value scales):
+       σ² = ŷ (expected Poisson / Pearson), σ² = y (Neyman) or 1 (the legacy
+       unit-variance SSE/dof). */
+    const varianceMode=kernelOptions.variance
     let sse=0
+    let chi2=0
     const mean=yOriginal.reduce((sum,value)=>sum+value,0)/yOriginal.length
     let totalVariance=0
     for(let index=0;index<yOriginal.length;index++){
         const residual=predictions[index]-yOriginal[index]
         sse+=residual*residual
+        const variance=varianceMode==="neyman"?yOriginal[index]:varianceMode==="unit"?1:predictions[index]
+        chi2+=residual*residual/Math.max(Number.isFinite(variance)?variance:0,1e-12)
         totalVariance+=(yOriginal[index]-mean)**2
     }
     const dof=yOriginal.length-parameterCount
+    const chi2Red=dof>0?chi2/dof:null
+    const pValue=dof>0?chiSquareSurvival(dof,chi2):null
     const likelihoodSse=Math.max(sse/yOriginal.length,Number.MIN_VALUE)
     const aic=yOriginal.length*Math.log(likelihoodSse)+2*parameterCount
     const aicc=dof>1?aic+(2*parameterCount*(parameterCount+1))/(dof-1):Infinity
@@ -124,12 +143,64 @@ export async function fitDistribution(xValues,yValues,{model,...options}={}){
     return {
         model,parameters:parameterObject,parameterVector:Float64Array.from(parameters),
         x,y:yOriginal,yPred:predictions,sse,rmse:Math.sqrt(sse/yOriginal.length),
-        chi2Red:dof>0?sse/dof:null,
+        chi2,chi2Red,
+        pValue,
         r2:totalVariance>0?1-sse/totalVariance:null,
         aic,aicc,bic,
         converged:raw.converged,iterations:raw.iterations,dropped:xInput.length-valid.length,
         options:{...kernelOptions,normalizedY:yScale!==1}
     }
+}
+
+/* ------------------------------------------------------------------
+   Upper regularised incomplete gamma (Numerical Recipes gammq/gser/gcf):
+   p = Q(dof/2, χ²/2), the classic goodness-of-fit survival probability.
+   ------------------------------------------------------------------ */
+const GAMMA_EPSILON=3e-14
+const GAMMA_MAX_ITERATIONS=200
+
+function gammaSeries(a,x){ // P(a,x) by series, accurate for x < a+1
+    if(x<=0) return 0
+    let sum=1/a
+    let term=1/a
+    let ap=a
+    for(let i=0;i<GAMMA_MAX_ITERATIONS;i++){
+        ap+=1
+        term*=x/ap
+        sum+=term
+        if(Math.abs(term)<=Math.abs(sum)*GAMMA_EPSILON) break
+    }
+    return sum*Math.exp(-x+a*Math.log(x)-lnGamma(a))
+}
+
+function gammaContinuedFraction(a,x){ // Q(a,x) by Lentz, accurate for x >= a+1
+    const tiny=1e-300
+    let b=x+1-a
+    let c=1/tiny
+    let d=1/b
+    let h=d
+    for(let i=1;i<=GAMMA_MAX_ITERATIONS;i++){
+        const an=-i*(i-a)
+        b+=2
+        d=an*d+b
+        if(Math.abs(d)<tiny) d=tiny
+        c=b+an/c
+        if(Math.abs(c)<tiny) c=tiny
+        d=1/d
+        const delta=d*c
+        h*=delta
+        if(Math.abs(delta-1)<=GAMMA_EPSILON) break
+    }
+    return Math.exp(-x+a*Math.log(x)-lnGamma(a))*h
+}
+
+export function chiSquareSurvival(dof,chi2){
+    if(!Number.isFinite(dof)||dof<=0) return null
+    if(!Number.isFinite(chi2)) return null
+    if(chi2<=0) return 1
+    const a=dof/2
+    const x=chi2/2
+    return x<a+1?1-gammaSeries(a,x):gammaContinuedFraction(a,x)
 }
 
 export async function compareModels(x,y,models,options={}){

@@ -19,6 +19,7 @@ export const QUALITY_METRICS=[
     {key:"rmse",label:"RMSE",better:"lower"},
     {key:"sse",label:"SSE",better:"lower"},
     {key:"chi2Red",label:"χ²red",better:"lower"},
+    {key:"pValue",label:"p-value",better:"higher"},
     {key:"r2",label:"R²",better:"higher"},
     {key:"aic",label:"AIC",better:"lower"},
     {key:"aicc",label:"AICc",better:"lower"},

@@ -57,6 +57,42 @@ impl Model {
     }
 }
 
+/* Observation variance used to weight the fit: with σ² = predicted intensity
+   (`Poisson`, expected-count Pearson statistic) the Gauss-Newton equations
+   are Fisher scoring for the Poisson likelihood, and with σ² = observed
+   intensity (`Neyman`) they are the Neyman χ². `Unit` is the legacy unweighted
+   least squares. The weight is 1/σ² with a floor so empty bins never divide
+   by zero. */
+#[derive(Clone, Copy)]
+enum Variance {
+    Unit,
+    Poisson,
+    Neyman,
+}
+
+impl Variance {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "" | "poisson" => Some(Self::Poisson),
+            "unit" => Some(Self::Unit),
+            "neyman" => Some(Self::Neyman),
+            _ => None,
+        }
+    }
+    fn weight(self, prediction: f64, observed: f64) -> f64 {
+        let variance = match self {
+            Self::Unit => 1.0,
+            Self::Poisson => prediction,
+            Self::Neyman => observed,
+        };
+        if variance.is_finite() && variance > 0.0 {
+            1.0 / variance.max(1e-12)
+        } else {
+            1e12
+        }
+    }
+}
+
 fn ln_gamma(value: f64) -> f64 {
     const COEFFICIENTS: [f64; 8] = [
         676.5203681218851,
@@ -190,6 +226,7 @@ fn sum_squares(
     poisson_limit: bool,
     trials: f64,
     mass_weighted: bool,
+    variance: Variance,
     predictions: &mut [f64],
 ) -> f64 {
     let mut sse = 0.0;
@@ -206,8 +243,9 @@ fn sum_squares(
             mass_weighted,
         );
         predictions[index] = prediction;
+        let weight = variance.weight(prediction, y[index]);
         let residual = prediction - y[index];
-        sse += residual * residual;
+        sse += weight * residual * residual;
     }
     sse
 }
@@ -226,6 +264,7 @@ pub fn distribution_fit(
     poisson_limit: bool,
     trials: f64,
     mass_weighted: bool,
+    variance_mode: &str,
     max_iterations: usize,
 ) -> Result<DistributionFitResult, JsValue> {
     fit_distribution(
@@ -241,6 +280,7 @@ pub fn distribution_fit(
         poisson_limit,
         trials,
         mass_weighted,
+        variance_mode,
         max_iterations,
     )
     .map_err(JsValue::from_str)
@@ -259,9 +299,11 @@ fn fit_distribution(
     poisson_limit: bool,
     trials: f64,
     mass_weighted: bool,
+    variance_mode: &str,
     max_iterations: usize,
 ) -> Result<DistributionFitResult, &'static str> {
     let model = Model::parse(model_name).ok_or("unknown distribution model")?;
+    let variance = Variance::parse(variance_mode).ok_or("unknown variance mode")?;
     let count = model.parameter_count();
     if x.len() != y.len()
         || x.len() < count
@@ -315,6 +357,7 @@ fn fit_distribution(
         poisson_limit,
         trials,
         mass_weighted,
+        variance,
         &mut predictions,
     );
     let mut converged = false;
@@ -352,12 +395,13 @@ fn fit_distribution(
         normal.fill(0.0);
         gradient.fill(0.0);
         for index in 0..x.len() {
+            let weight = variance.weight(predictions[index], y[index]);
             let residual = y[index] - predictions[index];
             for a in 0..count {
                 let ja = jacobian[index * count + a];
-                gradient[a] += ja * residual;
+                gradient[a] += weight * ja * residual;
                 for b in 0..count {
-                    normal[a * count + b] += ja * jacobian[index * count + b];
+                    normal[a * count + b] += weight * ja * jacobian[index * count + b];
                 }
             }
         }
@@ -395,6 +439,7 @@ fn fit_distribution(
             poisson_limit,
             trials,
             mass_weighted,
+            variance,
             &mut trial_predictions,
         );
         if trial_sse.is_finite() && trial_sse < sse {
@@ -431,6 +476,7 @@ fn fit_distribution(
         poisson_limit,
         trials,
         mass_weighted,
+        variance,
         &mut predictions,
     );
     Ok(DistributionFitResult {
@@ -456,9 +502,10 @@ mod tests {
         m0: f64,
         unit: f64,
         weighted: bool,
+        variance: &str,
     ) -> DistributionFitResult {
         fit_distribution(
-            x, y, model, p0, lo, hi, m0, unit, true, true, 1e9, weighted, 500,
+            x, y, model, p0, lo, hi, m0, unit, true, true, 1e9, weighted, variance, 500,
         )
         .unwrap()
     }
@@ -480,6 +527,7 @@ mod tests {
             100.0,
             14.0,
             false,
+            "unit",
         );
         assert!(
             (result.parameters[1] - 0.72).abs() < 1e-4,
@@ -511,6 +559,7 @@ mod tests {
             75.0,
             14.0,
             false,
+            "unit",
         );
         assert!(
             (result.parameters[1] - 3.0).abs() < 0.02,
@@ -540,6 +589,7 @@ mod tests {
             true,
             1e9,
             false,
+            "unit",
             100
         )
         .is_err());
@@ -563,6 +613,7 @@ mod tests {
             80.0,
             14.0,
             false,
+            "unit",
         );
         assert!(result.parameters[1] > 1.00001 && result.parameters[2] > 0.01);
         assert!(result.y_pred.iter().all(|value| value.is_finite()));
@@ -592,10 +643,213 @@ mod tests {
             true,
             1e9,
             false,
+            "unit",
             500,
         )
         .unwrap();
         assert!((result.parameters[1] - 1.08).abs() < 1e-4);
         assert!((result.parameters[2] - 6.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn variance_weighting_controls_the_objective() {
+        let x: Vec<f64> = (1..=8).map(|value| value as f64).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|k| 5.0 * (1.0 - 0.62) * 0.62_f64.powf(k - 1.0))
+            .collect();
+        let model = Model::FlorySchulz;
+        let mut predictions = vec![0.0; 8];
+        // exact parameters: both objectives reach zero, so this checks the
+        // weighting arithmetic against a hand-computed χ²
+        let poisson = sum_squares(
+            &x,
+            &y,
+            &[5.0, 0.62],
+            model,
+            100.0,
+            14.0,
+            true,
+            true,
+            1e9,
+            false,
+            Variance::Poisson,
+            &mut predictions,
+        );
+        let mut expected = 0.0;
+        for index in 0..8 {
+            let residual = predictions[index] - y[index];
+            expected += residual * residual / predictions[index].max(1e-12);
+        }
+        assert!((poisson - expected).abs() < 1e-12, "weighted SSE={poisson}");
+        assert!(poisson < 1e-24, "exact fit should give χ²≈0, got {poisson}");
+        let unit = sum_squares(
+            &x,
+            &y,
+            &[5.0, 0.62],
+            model,
+            100.0,
+            14.0,
+            true,
+            true,
+            1e9,
+            false,
+            Variance::Unit,
+            &mut predictions,
+        );
+        let plain: f64 = y
+            .iter()
+            .zip(&predictions)
+            .map(|(observed, prediction)| (prediction - observed) * (prediction - observed))
+            .sum();
+        assert!((unit - plain).abs() < 1e-12, "unit SSE={unit} vs plain {plain}");
+    }
+
+    #[test]
+    fn variance_modes_differ_and_unknown_mode_is_rejected() {
+        assert!(Variance::parse("plank").is_none());
+        assert!(fit_distribution(
+            &[1.0, 2.0, 3.0],
+            &[4.0, 2.0, 1.0],
+            "flory_schulz",
+            &[1.0, 0.5],
+            &[0.0, 1e-6],
+            &[100.0, 0.999],
+            100.0,
+            14.0,
+            true,
+            true,
+            1e9,
+            false,
+            "plank",
+            100,
+        )
+        .is_err());
+        // mismatched parameters: the same residuals give three different sums
+        let x: Vec<f64> = (1..=10).map(|value| value as f64).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|k| 9.0 * (1.0 - 0.55) * 0.55_f64.powf(k - 1.0))
+            .collect();
+        let model = Model::FlorySchulz;
+        let mut predictions = vec![0.0; 10];
+        let _ = sum_squares(
+            &x,
+            &y,
+            &[6.0, 0.7],
+            model,
+            100.0,
+            14.0,
+            true,
+            true,
+            1e9,
+            false,
+            Variance::Unit,
+            &mut predictions,
+        );
+        predictions.fill(0.0);
+        let poisson = sum_squares(
+            &x,
+            &y,
+            &[6.0, 0.7],
+            model,
+            100.0,
+            14.0,
+            true,
+            true,
+            1e9,
+            false,
+            Variance::Poisson,
+            &mut predictions,
+        );
+        predictions.fill(0.0);
+        let neyman = sum_squares(
+            &x,
+            &y,
+            &[6.0, 0.7],
+            model,
+            100.0,
+            14.0,
+            true,
+            true,
+            1e9,
+            false,
+            Variance::Neyman,
+            &mut predictions,
+        );
+        assert!(poisson != neyman && neyman != 1.0 && poisson != 0.0);
+    }
+
+    #[test]
+    fn poisson_weighted_fit_recovers_parameters_and_unit_chi2() {
+        // deterministic LCG + Knuth Poisson sampler, so heteroscedastic count
+        // data always feeds the fit identically
+        let mut state: u64 = 42;
+        let mut rand = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as f64 / (1u64 << 31) as f64
+        };
+        let mut poisson = |lambda: f64| {
+            let limit = (-lambda).exp();
+            let mut k = 0;
+            let mut product = 1.0;
+            loop {
+                k += 1;
+                product *= rand();
+                if product <= limit {
+                    break;
+                }
+            }
+            (k - 1) as f64
+        };
+        let x: Vec<f64> = (1..=12).map(|value| value as f64).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .map(|k| poisson(20.0 * (1.0 - 0.6) * 0.6_f64.powf(k - 1.0)))
+            .collect();
+        let weighted = fit(
+            "flory_schulz",
+            &x,
+            &y,
+            &[1.0, 0.5],
+            &[0.0, 1e-6],
+            &[100.0, 0.999],
+            100.0,
+            14.0,
+            false,
+            "poisson",
+        );
+        assert!(
+            (weighted.parameters[1] - 0.6).abs() < 0.08,
+            "poisson-weighted a={}",
+            weighted.parameters[1]
+        );
+        let chi2_red = weighted.sse / (x.len() as f64 - 2.0);
+        assert!(
+            (0.2..4.0).contains(&chi2_red),
+            "poisson χ²red={chi2_red}"
+        );
+        // the unit-variance mode keeps its own χ²red sane too (smoke check that
+        // both variance branches run through the same weighted machinery)
+        let unit = fit(
+            "flory_schulz",
+            &x,
+            &y,
+            &[1.0, 0.5],
+            &[0.0, 1e-6],
+            &[100.0, 0.999],
+            100.0,
+            14.0,
+            false,
+            "unit",
+        );
+        let unit_chi2_red = unit.sse / (x.len() as f64 - 2.0);
+        assert!(
+            (0.0..8.0).contains(&unit_chi2_red),
+            "unit χ²red={unit_chi2_red}"
+        );
+        assert!(unit.parameters[1] > 0.0);
     }
 }

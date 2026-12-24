@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import {fitDistribution,compareModels} from "./distributionFit.js"
+import {fitDistribution,compareModels,chiSquareSurvival} from "./distributionFit.js"
 import {evaluateDistribution} from "./distributionFitKernel.js"
 
 const x=Float64Array.from({length:14},(_,index)=>index+1)
@@ -55,5 +55,89 @@ const measuredWesslauY=Float64Array.from(measuredMass,mass=>evaluateDistribution
 const measuredWesslau=await fitDistribution(measuredMass,measuredWesslauY,{model:"wesslau",m0:80})
 assert.ok(Math.abs(measuredWesslau.parameters.alpha-1.08)<1e-5)
 assert.ok(Math.abs(measuredWesslau.parameters.mu-6)<1e-4)
+
+/* ------------------------------------------------------------------
+   Variance modes: `unit` must reproduce the legacy unweighted SSE/dof,
+   and the χ² must be recomputed by hand from the reported yPred.
+   ------------------------------------------------------------------ */
+const unitFit=await fitDistribution(x,y,{model:"flory_schulz",variance:"unit"})
+const unitChi2Manual=y.reduce((sum,observed,index)=>{
+    const residual=yPredFor(unitFit,index)-observed
+    return sum+residual*residual
+},0)
+function yPredFor(result,index){
+    return result.yPred[index]
+}
+assert.ok(Math.abs(unitFit.chi2-unitChi2Manual)<1e-6,`unit chi2=${unitFit.chi2} vs manual ${unitChi2Manual}`)
+assert.equal(unitFit.options.variance,"unit")
+const unitChi2RedManual=unitFit.chi2/(unitFit.x.length-2)
+assert.ok(Math.abs(unitFit.chi2Red-unitChi2RedManual)<1e-9)
+
+const poissonFit=await fitDistribution(x,y,{model:"flory_schulz",variance:"poisson"})
+const poissonChi2Manual=y.reduce((sum,observed,index)=>{
+    const residual=poissonFit.yPred[index]-observed
+    return sum+residual*residual/Math.max(poissonFit.yPred[index],1e-12)
+},0)
+assert.ok(Math.abs(poissonFit.chi2-poissonChi2Manual)<1e-6,`poisson chi2=${poissonFit.chi2} vs manual ${poissonChi2Manual}`)
+assert.equal(poissonFit.options.variance,"poisson")
+assert.ok(poissonFit.pValue!==null&&Number.isFinite(poissonFit.pValue))
+
+const neymanFit=await fitDistribution(x,y,{model:"flory_schulz",variance:"neyman"})
+assert.equal(neymanFit.options.variance,"neyman")
+assert.ok(Number.isFinite(neymanFit.chi2)&&neymanFit.pValue!==null)
+
+await assert.rejects(
+    fitDistribution(x,y,{model:"flory_schulz",variance:"plank"}),
+    /variance must be one of/
+)
+
+/* ------------------------------------------------------------------
+   χ² survival Q(dof/2, χ²/2) against closed-form references:
+   dof=2 → p=exp(-χ²/2), dof=1, χ²=1 → erfc(1/√2), boundary values.
+   ------------------------------------------------------------------ */
+assert.ok(Math.abs(chiSquareSurvival(2,4)-Math.exp(-2))<1e-6,`dof=2 chi2=4 ${chiSquareSurvival(2,4)}`)
+assert.ok(Math.abs(chiSquareSurvival(1,1)-0.31731050786291415)<1e-5,`dof=1 chi2=1 ${chiSquareSurvival(1,1)}`)
+assert.equal(chiSquareSurvival(4,0),1)
+assert.ok(chiSquareSurvival(10,1e9)<1e-12)
+assert.equal(chiSquareSurvival(0,4),null)
+assert.equal(chiSquareSurvival(-2,4),null)
+assert.equal(chiSquareSurvival(4,NaN),null)
+// survival must be monotone decreasing in χ² for a fixed dof
+assert.ok(chiSquareSurvival(5,2)>chiSquareSurvival(5,8))
+
+/* ------------------------------------------------------------------
+   Heteroscedastic Poisson counts: the weighted fit must leave a reduced
+   χ² near 1 (over-dispersed unit fits give a χ²red far larger).
+   ------------------------------------------------------------------ */
+let state=42n
+const rand=()=>{
+    state=(state*6364136223846793005n+1442695040888963407n)&0xFFFFFFFFFFFFFFFFn
+    return Number(state>>33n)/Number(1n<<31n)
+}
+const poissonSample=lambda=>{
+    const limit=Math.exp(-lambda)
+    let k=0
+    let product=1
+    do{
+        k++
+        product*=rand()
+    }while(product>limit)
+    return k-1
+}
+const noisyX=Float64Array.from({length:12},(_,index)=>index+1)
+const noisyY=Float64Array.from(noisyX,k=>poissonSample(15*(1-0.62)*0.62**(k-1)))
+const weighted=await fitDistribution(noisyX,noisyY,{model:"flory_schulz",variance:"poisson"})
+assert.ok(Math.abs(weighted.parameters.a-0.62)<0.1,`poisson-weighted a=${weighted.parameters.a}`)
+assert.ok(weighted.chi2Red>0.2&&weighted.chi2Red<4,`poisson chi2Red=${weighted.chi2Red}`)
+assert.ok(weighted.pValue>0&&weighted.pValue<=1)
+// The Poisson fit minimises the Pearson statistic, so a unit fit of the same
+// data must sit at an EQUAL or WORSE Pearson χ² (with a small tolerance).
+const unweighted=await fitDistribution(noisyX,noisyY,{model:"flory_schulz",variance:"unit"})
+const unitPearson=noisyY.reduce((sum,observed,index)=>{
+    const residual=unweighted.yPred[index]-observed
+    return sum+residual*residual/Math.max(unweighted.yPred[index],1e-12)
+},0)/(noisyX.length-2)
+assert.ok(unitPearson>=weighted.chi2Red-0.5,
+    `unit Pearson ${unitPearson} below weighted ${weighted.chi2Red}`)
 
 console.log("distribution fitting recovers all models and compares them with AICc")

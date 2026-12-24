@@ -2090,7 +2090,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
 
     fitConfig(rank=1){
         const byRank=this.parameters.fit?.byRank??{}
-        return byRank[String(rank)]??{model:"flory_schulz",poisson_limit:true,N:1e9,distribution:"number"}
+        return byRank[String(rank)]??{model:"flory_schulz",poisson_limit:true,N:1e9,distribution:"number",variance:"poisson"}
     }
 
     saveFitConfig(rank,patch){
@@ -2140,6 +2140,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             {key:"rmse",label:"RMSE",better:"lower"},
             {key:"sse",label:"SSE",better:"lower"},
             {key:"chi2Red",label:"χ²red",better:"lower"},
+            {key:"pValue",label:"p-value",better:"higher"},
             {key:"r2",label:"R²",better:"higher"},
             {key:"aic",label:"AIC",better:"lower"},
             {key:"aicc",label:"AICc",better:"lower"},
@@ -2411,6 +2412,15 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             distribution.addEventListener("change",()=>this.saveFitConfig(rank,{distribution:distribution.value}))
             this.fitControls.appendChild(field("Flory form",distribution))
         }
+        const variance=CE("select",{title:"Observation variance used to weight the fit and report χ²"},[])
+        variance.append(
+            CE("option",{value:"poisson"},["Poisson (σ²=ŷ)"]),
+            CE("option",{value:"neyman"},["Neyman (σ²=y)"]),
+            CE("option",{value:"unit"},["Unit (unweighted)"])
+        )
+        variance.value=config.variance??"poisson"
+        variance.addEventListener("change",()=>this.saveFitConfig(rank,{variance:variance.value}))
+        this.fitControls.appendChild(field("Noise model",variance))
         const note=CE("div",{},[`X is the repeat index; mass unit is derived from ${level.pattern}.`])
         stylize(note,{opacity:"0.6",fontSize:"0.92em"})
         this.fitControls.appendChild(note)
@@ -2654,7 +2664,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     qualitySummary(result){
         const r2=this.parameterValue(result,"r2")
         const chi2=this.parameterValue(result,"chi2Red")
-        return `R² ${r2===null?"n/a":r2.toFixed(4)} · χ²red ${chi2===null?"n/a":this.formatIntensity(chi2)}`
+        const pValue=this.parameterValue(result,"pValue")
+        const pText=pValue===null?"n/a":(pValue<1e-4?pValue.toExponential(2):pValue.toFixed(4))
+        return `R² ${r2===null?"n/a":r2.toFixed(4)} · χ²red ${chi2===null?"n/a":this.formatIntensity(chi2)} · p ${pText}`
     }
 
     parameterAxisSelect(axis){
@@ -2751,7 +2763,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     model:config.model,m0:data.m0,massUnit:data.massUnit,
                     xIsIndex:true,
                     poisson_limit:config.poisson_limit,N:config.N,
-                    distribution:config.distribution
+                    distribution:config.distribution,
+                    variance:config.variance??"poisson"
                 })
                 return {groupKey:group.key,groupIndex:index+1,pattern:level.pattern,...data,...fitted}
             }catch(error){
@@ -2888,8 +2901,10 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             this.refreshPlotHighlight()
         })
         box.appendChild(select)
+        const pValue=this.parameterValue(result,"pValue")
+        const pText=pValue===null?"n/a":(pValue<1e-4?pValue.toExponential(2):pValue.toFixed(4))
         const metrics=CE("div",{},[
-            `RMSE ${this.formatIntensity(result.rmse)} · R² ${result.r2===null?"n/a":result.r2.toFixed(4)} · χ²red ${result.chi2Red===null?"n/a":this.formatIntensity(result.chi2Red)}`
+            `RMSE ${this.formatIntensity(result.rmse)} · R² ${result.r2===null?"n/a":result.r2.toFixed(4)} · χ²red ${result.chi2Red===null?"n/a":this.formatIntensity(result.chi2Red)} · p ${pText}`
         ])
         stylize(metrics,{fontSize:"0.76em",opacity:"0.75"})
         box.appendChild(metrics)
@@ -2913,8 +2928,10 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             }else{
                 const params=Object.entries(result.parameters).map(([name,value])=>`${name}=${this.formatIntensity(value)}`).join(" · ")
                 card.appendChild(CE("div",{},[`${result.model} · ${params}`]))
+                const pValue=this.parameterValue(result,"pValue")
+                const pText=pValue===null?"n/a":(pValue<1e-4?pValue.toExponential(2):pValue.toFixed(4))
                 card.appendChild(CE("div",{},[
-                    `n=${result.x.length} · RMSE ${this.formatIntensity(result.rmse)} · R² ${result.r2===null?"n/a":result.r2.toFixed(4)} · χ²red ${result.chi2Red===null?"n/a":this.formatIntensity(result.chi2Red)} · AICc ${Number.isFinite(result.aicc)?this.formatIntensity(result.aicc):"n/a"}`
+                    `n=${result.x.length} · RMSE ${this.formatIntensity(result.rmse)} · R² ${result.r2===null?"n/a":result.r2.toFixed(4)} · χ²red ${result.chi2Red===null?"n/a":this.formatIntensity(result.chi2Red)} · p ${pText} · AICc ${Number.isFinite(result.aicc)?this.formatIntensity(result.aicc):"n/a"}`
                 ]))
             }
             card.addEventListener("mouseenter",()=>{

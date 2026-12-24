@@ -588,7 +588,7 @@ async houghTransform({core,params}){
                 Float64Array.from(x),Float64Array.from(y),model,
                 Float64Array.from(initial),Float64Array.from(lower),Float64Array.from(upper),
                 options.m0,options.massUnit,options.xIsIndex===true,options.poissonLimit,options.trials,
-                options.massWeighted,maxIterations
+                options.massWeighted,options.variance??"poisson",maxIterations
             )
             try{
                 return {

@@ -1,4 +1,4 @@
-const lnGamma=value=>{
+export const lnGamma=value=>{
     const coefficients=[
         676.5203681218851,-1259.1392167224028,771.3234287776531,
         -176.6150291621406,12.507343278686905,-0.13857109526572012,
@@ -75,8 +75,20 @@ const solveLinear=(matrix,rhs,size)=>{
     return true
 }
 
+export const VARIANCE_MODES=["unit","poisson","neyman"]
+
+/* Observation variance for the weighted objective. The weight is 1/σ² with a
+   floor so empty bins never explode: this MUST stay the twin of the Rust
+   `Variance::weight` in distribution_fit.rs. */
+export function varianceWeight(mode,prediction,observed){
+    if(mode==="unit") return 1
+    const variance=mode==="neyman"?observed:prediction
+    return 1/Math.max(Number.isFinite(variance)?variance:0,1e-12)
+}
+
 export function fitDistributionKernelJS(payload){
     const {x,y,model,initial,lower,upper,options={}}=payload
+    const varianceMode=options.variance??"poisson"
     const count=initial.length
     const parameters=Array.from(initial,(value,index)=>Math.max(lower[index],Math.min(upper[index],value)))
     const trialParameters=Array.from(parameters)
@@ -92,7 +104,8 @@ export function fitDistributionKernelJS(payload){
         for(let index=0;index<x.length;index++){
             const prediction=evaluate(x[index],params)
             output[index]=prediction
-            total+=(prediction-y[index])**2
+            const residual=prediction-y[index]
+            total+=varianceWeight(varianceMode,prediction,y[index])*residual**2
         }
         return total
     }
@@ -119,11 +132,12 @@ export function fitDistributionKernelJS(payload){
         normal.fill(0)
         gradient.fill(0)
         for(let index=0;index<x.length;index++){
+            const weight=varianceWeight(varianceMode,predictions[index],y[index])
             const residual=y[index]-predictions[index]
             for(let a=0;a<count;a++){
                 const ja=jacobian[index*count+a]
-                gradient[a]+=ja*residual
-                for(let b=0;b<count;b++) normal[a*count+b]+=ja*jacobian[index*count+b]
+                gradient[a]+=weight*ja*residual
+                for(let b=0;b<count;b++) normal[a*count+b]+=weight*ja*jacobian[index*count+b]
             }
         }
         const gradientNorm=Math.max(...gradient.map(value=>Math.abs(value)))

@@ -1191,10 +1191,11 @@ export function crible_mixed_radix(item_masses, item_charges, log_probs, caps, m
  * @param {boolean} poisson_limit
  * @param {number} trials
  * @param {boolean} mass_weighted
+ * @param {string} variance_mode
  * @param {number} max_iterations
  * @returns {DistributionFitResult}
  */
-export function distribution_fit(x, y, model_name, initial, lower, upper, m0, mass_unit, x_is_index, poisson_limit, trials, mass_weighted, max_iterations) {
+export function distribution_fit(x, y, model_name, initial, lower, upper, m0, mass_unit, x_is_index, poisson_limit, trials, mass_weighted, variance_mode, max_iterations) {
     const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_malloc);
     const len0 = WASM_VECTOR_LEN;
     const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_malloc);
@@ -1207,7 +1208,9 @@ export function distribution_fit(x, y, model_name, initial, lower, upper, m0, ma
     const len4 = WASM_VECTOR_LEN;
     const ptr5 = passArrayF64ToWasm0(upper, wasm.__wbindgen_malloc);
     const len5 = WASM_VECTOR_LEN;
-    const ret = wasm.distribution_fit(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, m0, mass_unit, x_is_index, poisson_limit, trials, mass_weighted, max_iterations);
+    const ptr6 = passStringToWasm0(variance_mode, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len6 = WASM_VECTOR_LEN;
+    const ret = wasm.distribution_fit(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, m0, mass_unit, x_is_index, poisson_limit, trials, mass_weighted, ptr6, len6, max_iterations);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
