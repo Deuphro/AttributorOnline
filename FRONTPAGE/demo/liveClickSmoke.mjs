@@ -4,9 +4,9 @@
    Same host as liveSmoke.mjs, but NOT auto-only: it switches to "I try
    myself", lets auto-play run, and whenever the pilot raises a "waiting"
    message it asserts the PULSING HALO is really on the app's control, then
-   performs the visitor's gesture on the real DOM (click the highlighted menu
-   leaf / type in the F-KMD field). One step (Peak picking) is completed via
-   the "Do it for me" skip button instead — proving that path too.
+   performs    the visitor's gesture on the real DOM (including the two-part drag-to-create
+   flow step / type in the F-KMD field). One step is completed via the
+   "Do it for me" skip button instead — proving that path too.
 
    Run:  node FRONTPAGE/demo/liveClickSmoke.mjs
    ------------------------------------------------------------------------- */
@@ -85,10 +85,11 @@ try{
     await sleep(300)
     ok(await page.$eval("#btnModeClick",el=>el.getAttribute("aria-pressed")==="true"),
         "clicking “I try myself” toggles the mode button")
+    ok(await page.$eval("#btnAuto",el=>el.textContent.includes("Pause")),
+        "entering “I try myself” starts the tour without another Next-step click")
 
     const appFrame=()=>page.frames().find(f=>f.url().includes("index.html?live=1"))
-    log("enabling auto-play in click mode...")
-    await page.click("#btnAuto")
+    log("click tour started automatically...")
 
 
     const simulated=new Set()
@@ -97,13 +98,15 @@ try{
 
     while(Date.now()-started<360000){
         const state=await page.evaluate(()=>({
-            waiting:window.__liveMsgs.filter(m=>m.type==="waiting").map(m=>m.index),
+            waiting:window.__liveMsgs.filter(m=>m.type==="waiting")
+                .map(m=>({index:m.index,phase:m.phase??1})),
             terminal:window.__liveMsgs.filter(m=>
                 ["done","driverError","stepError","needReload"].includes(m.type)),
             steps:window.__liveMsgs.filter(m=>m.type==="step").length,
         }))
-        for(const idx of state.waiting){
-            if(simulated.has(idx)) continue
+        for(const {index:idx,phase} of state.waiting){
+            const key=`${idx}:${phase}`
+            if(simulated.has(key)) continue
             const flare=await appFrame().evaluate(()=>({
                 exists:Boolean(document.getElementById("liveDemoFlare")),
                 hasTarget:Boolean(window.__liveGestureTarget),
@@ -112,11 +115,56 @@ try{
             }))
             ok(flare.exists&&flare.hasTarget,
                 `step ${idx}: halo on a real target${flare.tag?` (“${flare.tag}”)`:""}`)
-            if(idx===2){
+            if(idx===1){
                 /* prove the skip path: the next-step button turns into “Do it for me” */
                 ok(await page.$eval("#btnStep",el=>el.textContent.includes("Do it for me")),
                     `step ${idx}: button proposes “Do it for me” while waiting`)
                 await page.click("#btnStep")
+            }else if(idx===2&&phase===1){
+                /* Drag the real source output into the canvas to open the compatible-node menu. */
+                const dropHint=await appFrame().evaluate(()=>{
+                    const target=document.getElementById("liveDemoDropTarget")
+                    return {
+                        text:target?.textContent?.trim(),
+                        visible:Boolean(target&&getComputedStyle(target).display!=="none"),
+                        instruction:document.querySelector("#liveDemoFlare .liveTag")?.textContent?.trim(),
+                    }
+                })
+                ok(dropHint.text==="DROP HERE"&&dropHint.visible
+                    &&dropHint.instruction?.includes("release on DROP HERE"),
+                "drag step shows a nearby source instruction and a visible drop target")
+                await appFrame().evaluate(()=>{
+                    const anchor=window.__liveGestureTarget
+                    if(!anchor) throw new Error("no highlighted source output")
+                    const flow=globalThis.Attributor.channel.get("mainFlow")
+                    const field=flow.field.node().getBoundingClientRect()
+                    const rect=anchor.getBoundingClientRect()
+                    const clientX=Math.min(field.right-24,field.left+field.width*.58)
+                    const clientY=Math.min(field.bottom-24,field.top+field.height*.35)
+                    anchor.dispatchEvent(new MouseEvent("mousedown",{
+                        bubbles:true,cancelable:true,button:0,buttons:1,
+                        clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2,
+                    }))
+                    document.dispatchEvent(new MouseEvent("mousemove",{
+                        bubbles:true,cancelable:true,button:0,buttons:1,clientX,clientY,
+                    }))
+                    document.dispatchEvent(new MouseEvent("mouseup",{
+                        bubbles:true,cancelable:true,button:0,buttons:0,clientX,clientY,
+                    }))
+                })
+            }else if(idx===2&&phase===2){
+                const highlighted=await appFrame().evaluate(()=>({
+                    isMenuItem:window.__liveGestureTarget?.classList.contains("node-menu-item")??false,
+                    classApplied:window.__liveGestureTarget?.classList.contains("liveDemoHighlighted")??false,
+                    outline:getComputedStyle(window.__liveGestureTarget).outlineWidth,
+                }))
+                ok(highlighted.isMenuItem&&highlighted.classApplied&&highlighted.outline==="3px",
+                    "Peak Picking menu item is highlighted above its popup")
+                await appFrame().evaluate(()=>{
+                    const item=window.__liveGestureTarget
+                    if(!item) throw new Error("no highlighted compatible-node menu item")
+                    item.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,view:window}))
+                })
             }else if(idx===4){
                 /* the F-KMD reference formula: real input + Enter, like a visitor */
                 await appFrame().evaluate(()=>{
@@ -136,7 +184,7 @@ try{
                     el.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,view:window}))
                 })
             }
-            simulated.add(idx)
+            simulated.add(key)
         }
         if(state.terminal.length){
             terminal=state.terminal[state.terminal.length-1]
@@ -148,12 +196,16 @@ try{
     ok(terminal?.type==="done",`terminal message is done (got ${terminal?.type??"none"})`)
     log("terminal:",JSON.stringify(terminal)?.slice(0,200))
     const msgs=await page.evaluate(()=>window.__liveMsgs)
-    const waiting=msgs.filter(m=>m.type==="waiting").map(m=>m.index)
+    const waiting=msgs.filter(m=>m.type==="waiting")
+        .map(m=>({index:m.index,phase:m.phase??1}))
     const doneSm=msgs.filter(m=>m.type==="gestureDone").map(m=>m.index)
     const stepCount=msgs.filter(m=>m.type==="step").length
     const errors=msgs.filter(m=>m.type==="driverError"||m.type==="stepError")
-    ok(new Set(waiting).size===INTERACTIVE_INDICES.size,
-        `4 gestures awaited exactly where expected (got ${JSON.stringify([...new Set(waiting)])})`)
+    ok(new Set(waiting.map(m=>m.index)).size===INTERACTIVE_INDICES.size,
+        `all interactive steps waited for the expected gestures (got ${JSON.stringify([...new Set(waiting.map(m=>m.index))])})`)
+    const peakPhases=waiting.filter(m=>m.index===2).map(m=>m.phase)
+    ok(peakPhases.length===2&&peakPhases[0]===1&&peakPhases[1]===2,
+        `Peak Picking used drag and menu-selection phases (${JSON.stringify(peakPhases)})`)
     ok(doneSm.length===4&&doneSm.every(i=>INTERACTIVE_INDICES.has(i)),
         `every awaited gesture had its real consequence (got ${JSON.stringify(doneSm)})`)
     ok(errors.length===0,`no driver/step errors (${errors.map(e=>e.message).join(" | ")||"none"})`)
@@ -167,6 +219,9 @@ try{
     const keysIn=b=>Object.keys(b).filter(k=>k.startsWith("attributor:"))
     ok(keysIn(after.local).length===0&&keysIn(after.sess).length===0,
         "no attributor:* key written by the demo")
+    const runtimeErrors=pageErrors.filter(e=>e.startsWith("pageerror:"))
+    ok(runtimeErrors.length===0,
+        `no browser runtime errors (${runtimeErrors.join(" | ")||"none"})`)
     log("Page/console errors observed:",pageErrors.filter(e=>!/favicon|WebGL|THREE/.test(e)).slice(0,8))
 }finally{
     await browser.close()

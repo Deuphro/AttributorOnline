@@ -18,13 +18,14 @@ const els={
     total:$("bTotal"),status:$("bStatus"),progFill:$("progFill"),progPct:$("progPct"),
     toc:$("toc"),stageTitle:$("stageTitle"),stageStatus:$("stageStatus"),
     overlay:$("overlay"),ovTitle:$("ovTitle"),ovText:$("ovText"),banner:$("banner"),
+    card:$("card"),
     stepChapter:$("stepChapter"),stepNum:$("stepNum"),stepTitle:$("stepTitle"),
     stepLead:$("stepLead"),stepLive:$("stepLive"),stepCallouts:$("stepCallouts"),
-    stepAnno:$("stepAnno"),btnStep:$("btnStep"),btnAuto:$("btnAuto"),
+    stepAnno:$("stepAnno"),btnPrev:$("btnPrev"),btnStep:$("btnStep"),btnAuto:$("btnAuto"),
     btnRestart:$("btnRestart"),selSpeed:$("selSpeed"),
     btnModeAuto:$("btnModeAuto"),btnModeClick:$("btnModeClick"),
 }
-const state={total:0,current:-1,steps:[],speedMs:750,mode:"auto"}
+const state={total:0,current:-1,steps:[],speedMs:750,mode:"auto",ready:false,navigationTarget:null}
 let pending=false
 let running=false
 let waitingForGesture=false
@@ -34,12 +35,27 @@ function send(cmd,patch={}){
 }
 function banner(text,kind){
     els.banner.textContent=text
-    els.banner.className=`banner visible${kind==="error"?" errb":""}`
+    els.banner.className=`banner${text?" visible":""}${kind==="error"?" errb":""}`
 }
 function setRunning(run){
     running=run
     els.btnAuto.textContent=run?"⏸ Pause":"▶ Auto-play"
     els.stageStatus.textContent=run?"playing":(state.current>=state.total-1?"finished":"paused")
+    refreshControls()
+}
+function refreshStepLabel(){
+    els.btnStep.textContent=waitingForGesture
+        ?"⚡ Do it for me"
+        :state.mode==="click"?"Start guided step":"Next step →"
+}
+function refreshControls(){
+    els.btnPrev.disabled=pending||state.current<=0
+    els.btnStep.disabled=!state.ready||(pending||running)&&!waitingForGesture
+        ||state.current>=state.total-1&&!waitingForGesture
+    els.btnAuto.disabled=!state.ready
+    els.btnModeAuto.disabled=!state.ready
+    els.btnModeClick.disabled=!state.ready
+    refreshStepLabel()
 }
 
 /* ----------------------------------------------------------- render pieces */
@@ -49,18 +65,32 @@ function renderToc({chapters,steps}){
         if(!groups.has(s.chapter)) groups.set(s.chapter,[])
         groups.get(s.chapter).push(s)
     }
+    const chapterDetails=Array.isArray(chapters)?chapters:chapters.map(title=>({title}))
     els.toc.replaceChildren()
     const head=document.createElement("div")
     head.className="toc-head";head.textContent="Chapters & steps"
     els.toc.appendChild(head)
-    for(const chapter of chapters){
-        const items=groups.get(chapter)??[]
+    const guide=document.createElement("p")
+    guide.className="toc-guide"
+    guide.textContent="Select a chapter or step to jump there. Earlier steps are replayed automatically."
+    els.toc.appendChild(guide)
+    for(const chapter of chapterDetails){
+        const items=groups.get(chapter.title)??[]
         const sec=document.createElement("section")
         sec.className="toc-chapter"
-        const title=document.createElement("div")
+        const title=document.createElement("button")
+        title.type="button"
         title.className="toc-chapter-title"
-        const num=chapters.indexOf(chapter)+1
-        title.innerHTML=`<span class="toc-chapter-num">${String(num).padStart(2,"0")}</span>${chapter}<small>${items.length}</small>`
+        const num=chapter.num??String(chapterDetails.indexOf(chapter)+1).padStart(2,"0")
+        const number=document.createElement("span")
+        number.className="toc-chapter-num";number.textContent=num
+        const label=document.createElement("span")
+        label.textContent=chapter.title
+        const count=document.createElement("small")
+        count.textContent=`0/${items.length}`
+        title.append(number,label,count)
+        if(chapter.sub) title.title=chapter.sub
+        title.addEventListener("click",()=>items[0]&&gotoStep(items[0].index))
         const ul=document.createElement("ul")
         for(const s of items){
             const a=document.createElement("a")
@@ -74,12 +104,19 @@ function renderToc({chapters,steps}){
         els.toc.appendChild(sec)
     }
     els.tocLinks=[...els.toc.querySelectorAll("a[data-index]")]
+    els.chapterButtons=[...els.toc.querySelectorAll(".toc-chapter-title")]
 }
 function refreshToc(){
     if(!els.tocLinks) return
     for(const el of els.tocLinks){
         const i=+el.dataset.index
         el.className=i<state.current?"done":(i===state.current||(i===state.current+1&&pending)?"active":"waiting")
+    }
+    for(const button of els.chapterButtons??[]){
+        const items=[...button.closest(".toc-chapter").querySelectorAll("a[data-index]")]
+        const completed=items.filter(item=>+item.dataset.index<state.current).length
+        button.querySelector("small").textContent=`${completed}/${items.length}`
+        button.classList.toggle("current",items.some(item=>+item.dataset.index===state.current))
     }
 }
 function renderStep(step){
@@ -101,6 +138,17 @@ function renderProgress(){
     const pct=state.total?Math.round(((state.current+1)/state.total)*100):0
     els.progFill.style.width=`${pct}%`
     els.progPct.textContent=`${state.current+1}/${state.total} · ${pct}%`
+    els.progFill.parentElement.setAttribute("aria-valuenow",String(pct))
+}
+function keepCurrentStepInView(){
+    const cardHeight=els.card.getBoundingClientRect().height
+    const bannerHeight=els.banner.classList.contains("visible")?els.banner.offsetHeight+10:0
+    const frameTop=frame.getBoundingClientRect().top
+    const desiredTop=cardHeight+bannerHeight+18
+    if(frameTop>window.innerHeight*.58||frameTop<desiredTop-12){
+        const top=Math.max(0,window.scrollY+frameTop-desiredTop)
+        window.scrollTo({top,behavior:"smooth"})
+    }
 }
 
 /* ----------------------------------------------------------- transport */
@@ -110,12 +158,30 @@ function stepOnce(){
     if(state.current>=state.total-1||pending) return
     pending=true
     refreshToc()
+    refreshControls()
     send("step")
 }
 function gotoStep(index){
-    if(index<0||index>=state.total||pending) return
+    if(index<0||index>=state.total||pending||index===state.current) return
+    if(running) setAuto(false)
+    if(index<state.current){
+        state.current=-1
+        state.ready=false
+        state.navigationTarget=index
+        pending=true
+        refreshToc()
+        renderProgress()
+        refreshControls()
+        els.overlay.classList.remove("hidden")
+        els.ovTitle.textContent="Restarting the guided demo"
+        els.ovText.textContent="Rebuilding the session from the beginning so every step remains valid."
+        frame.src=frame.getAttribute("src")
+        return
+    }
     pending=true
+    state.navigationTarget=index
     refreshToc()
+    refreshControls()
     send("stepTo",{index})
 }
 function setMode(mode){
@@ -123,12 +189,15 @@ function setMode(mode){
     els.btnModeAuto.setAttribute("aria-pressed",mode==="auto")
     els.btnModeClick.setAttribute("aria-pressed",mode==="click")
     send("setMode",{mode})
+    refreshControls()
+    if(mode==="click"&&state.ready&&!running) setAuto(true)
 }
 function setAuto(on){
     setRunning(on)
     send(on?"play":"pause")
 }
 els.btnStep.addEventListener("click",()=>stepOnce())
+els.btnPrev.addEventListener("click",()=>gotoStep(state.current-1))
 els.btnAuto.addEventListener("click",()=>setAuto(!running))
 els.btnRestart.addEventListener("click",()=>location.reload())
 els.btnModeAuto.addEventListener("click",()=>setMode("auto"))
@@ -144,15 +213,23 @@ window.addEventListener("message",event=>{
     if(!msg||typeof msg!=="object"||!msg.type) return
     switch(msg.type){
         case "ready":{
+            state.ready=true
             state.total=msg.total
             state.steps=msg.steps
-            renderToc({chapters:[...new Set(msg.steps.map(s=>s.chapter))],steps:msg.steps})
+            renderToc({chapters:msg.chapters??[...new Set(msg.steps.map(s=>s.chapter))],steps:msg.steps})
             els.total.textContent=`${msg.total} steps`
             els.status.textContent=msg.dirty?"replay":"fresh"
             els.overlay.classList.add("hidden")
             els.stageTitle.textContent=`${msg.flow?.title??"Attributor"} — ready`
             els.stageStatus.textContent="ready"
             send("speed",{delay:state.speedMs})
+            send("setMode",{mode:state.mode})
+            refreshControls()
+            if(state.navigationTarget!==null){
+                pending=true
+                refreshControls()
+                send("stepTo",{index:state.navigationTarget})
+            }
             refreshToc()
             renderProgress()
             break
@@ -160,37 +237,44 @@ window.addEventListener("message",event=>{
         case "stepStart":{
             pending=true
             els.stageStatus.textContent=`running ${String(msg.index+1).padStart(2,"0")}…`
+            renderStep(msg.step)
             refreshToc()
+            refreshControls()
+            keepCurrentStepInView()
             break
         }
         case "waiting":{
             pending=true
             waitingForGesture=true
-            els.btnStep.textContent="⚡ Do it for me"
-            els.stageStatus.textContent="your turn"
+            const phaseLabel=msg.phaseCount>1?` ${msg.phase}/${msg.phaseCount}`:""
+            els.stageStatus.textContent=`your turn${phaseLabel}`
             els.stageStatus.className="stage-status turn"
-            banner(`👆 ${msg.hint||"Your turn"} — the real control you need is highlighted in the app. Click it!`)
+            banner(`👆 ${msg.hint||"Your turn"} — the real control you need is highlighted in the app.`)
+            refreshControls()
+            keepCurrentStepInView()
             break
         }
         case "gestureDone":{
             waitingForGesture=false
-            els.btnStep.textContent="Load next step"
             els.stageStatus.className="stage-status"
             els.stageStatus.textContent="click acknowledged"
             banner("")
+            refreshControls()
             break
         }
         case "modeChanged":{
             state.mode=msg.mode
             els.btnModeAuto.setAttribute("aria-pressed",msg.mode==="auto")
             els.btnModeClick.setAttribute("aria-pressed",msg.mode==="click")
+            refreshControls()
             break
         }
         case "step":{
             state.current=msg.index
-            pending=false
+            const continuingNavigation=state.navigationTarget!==null&&msg.index<state.navigationTarget
+            pending=continuingNavigation
+            if(!continuingNavigation) state.navigationTarget=null
             waitingForGesture=false
-            els.btnStep.textContent="Load next step"
             renderStep(msg.step)
             renderProgress()
             refreshToc()
@@ -198,14 +282,18 @@ window.addEventListener("message",event=>{
             els.stageStatus.textContent="done"
             els.stageStatus.className="stage-status"
             banner("")
+            refreshControls()
             break
         }
         case "done":{
-            state.current=(msg.flow?.nodes?Object.keys(msg.flow.nodes).length:0)===state.total?state.current:state.total-1
+            state.current=state.total-1
+            state.navigationTarget=null
+            pending=false
             setRunning(false)
             els.stageStatus.textContent="finished"
             renderProgress()
             refreshToc()
+            refreshControls()
             break
         }
         case "stepError":
@@ -214,19 +302,24 @@ window.addEventListener("message",event=>{
             els.stageStatus.textContent="error"
             els.stageStatus.className="stage-status err"
             pending=false
+            state.navigationTarget=null
             setRunning(false)
+            refreshControls()
             break
         }
         case "needReload":{
             banner("Replay is not possible after the fact — reload the page to restart.","error")
             els.stageStatus.textContent="needs reload"
             pending=false
+            state.navigationTarget=null
             setRunning(false)
+            refreshControls()
             break
         }
         case "alreadyDone":{
             setRunning(false)
             els.stageStatus.textContent="finished"
+            refreshControls()
             break
         }
     }

@@ -52,11 +52,9 @@ export const forestProbe={vertices:0,components:0,graphs:0}
      - a plain `build()` function   → always plays itself (auto mode);
      - an INTERACTIVE step: `prep()` (silent setup), `act()` (the auto
        gesture), `finish()` (work after the node exists / was resolved) and
-       a `gesture` descriptor. In click mode the driver runs `prep()`, then
-       highlights `gesture.target()` and waits for the REAL consequence
-       `gesture.whenDone()` — the visitor clicks the actual app control —
-       then runs `finish()`. In auto mode `prep()+act()+finish()` are
-       composed, so the two paths cannot drift.
+       one or more gesture phases. In click mode the driver highlights each
+       phase's real target and waits for its real consequence. In auto mode
+       `prep()+act()+finish()` are composed, so the two paths cannot drift.
    ------------------------------------------------------------------------- */
 const define=(parts)=>parts
 
@@ -84,6 +82,36 @@ const flowMenuLeaf=(category,label)=>{
     if(!cat) return null
     return [...cat.querySelectorAll(".parent")]
         .find(p=>(p.firstChild?.textContent??"").trim()===label&&p!==cat)??null
+}
+const peakPickingMenuItem=()=>[...document.querySelectorAll(".node-menu .node-menu-item")]
+    .find(item=>item.textContent.trim()==="Peak Picking")??null
+const canvasDropPoint=()=>{
+    const field=flowOf().field?.node?.()
+    if(!field) throw new Error("the flow canvas is unavailable")
+    const rect=field.getBoundingClientRect()
+    return {
+        x:Math.min(rect.right-24,rect.left+rect.width*.58),
+        y:Math.min(rect.bottom-24,rect.top+rect.height*.35),
+    }
+}
+const dragOutputToCanvas=async()=>{
+    const flow=flowOf()
+    const source=nodeOf("DelimitedTextNode")
+    const anchor=source?.DOMelt?.querySelector(".output.anchor")
+    if(!anchor) throw new Error("the Delimited Text output is unavailable")
+    const anchorRect=anchor.getBoundingClientRect()
+    const {x:clientX,y:clientY}=canvasDropPoint()
+    anchor.dispatchEvent(new MouseEvent("mousedown",{
+        bubbles:true,cancelable:true,button:0,buttons:1,clientX:anchorRect.left+anchorRect.width/2,
+        clientY:anchorRect.top+anchorRect.height/2,view:window
+    }))
+    document.dispatchEvent(new MouseEvent("mousemove",{
+        bubbles:true,cancelable:true,button:0,buttons:1,clientX,clientY,view:window
+    }))
+    document.dispatchEvent(new MouseEvent("mouseup",{
+        bubbles:true,cancelable:true,button:0,buttons:0,clientX,clientY,view:window
+    }))
+    await pause(40)
 }
 /* type a reference formula in the F-KMD notation field the real way: the
    `input` event re-reads the formula, Enter commits the kernel. */
@@ -119,43 +147,57 @@ const build={
             await node.startResolve()
             node.renderAccordion?.()
             node.setPosition({x:40,y:40})
+            flow.revealNode(node)
             flow.select(node)
             node.revealPanels?.()
             if(node.accordion?.parameters?.folded) node.accordion.unfold()
         },
         gesture:{
             hint:"Data ▸ Delimited text",
+            label:"Click Delimited Text in the Data menu",
             prep:()=>openMenu("Data"),
             target:()=>flowMenuLeaf("Data","Delimited text"),
             whenDone:()=>Boolean(nodeOf("DelimitedTextNode")),
         },
     }),
 
-    /* 2 — Peak Picking: the visitor clicks Operation ▸ Peak picking, then
-       the pilot wires the source output onto it and resolves. */
+    /* 2 — create Peak Picking from the source output and let the flow wire it. */
     peakPicking:define({
         async prep(){},
         async act(){
-            createNode("Peak picking","peakPicking")
-            await pause(600)
+            if(nodeOf("PeakPickingNode")) return
+            if(!peakPickingMenuItem()) await dragOutputToCanvas()
+            const item=peakPickingMenuItem()
+            if(!item) throw new Error("dragging from the source did not open the compatible-node menu")
+            item.click()
+            await pause(120)
         },
         async finish(){
             const flow=flowOf()
-            const src=nodeOf("DelimitedTextNode")
             const pp=nodeOf("PeakPickingNode")
-            flow.linkNodes({source:src,sourceIndex:0,target:pp,targetIndex:0,record:false,relayout:false})
-            flow.updateLinks()
+            if(!pp) throw new Error("Peak Picking was not created from the compatible-node menu")
             await pp.destination.syncInputs(pp)
             await pp.startResolve()
-            pp.setPosition({x:360,y:40})
             flow.select(pp)
+            flow.revealNode(pp)
             settle(pp)
         },
         gesture:{
-            hint:"Operation ▸ Peak picking",
-            prep:()=>openMenu("Operation"),
-            target:()=>flowMenuLeaf("Operation","Peak picking"),
-            whenDone:()=>Boolean(nodeOf("PeakPickingNode")),
+            phases:[
+                {
+                    hint:"Drag the Delimited Text output to an empty area of the canvas",
+                    label:"Drag from this output, then release on DROP HERE",
+                    target:()=>nodeOf("DelimitedTextNode")?.DOMelt?.querySelector(".output.anchor")??null,
+                    dropTarget:canvasDropPoint,
+                    whenDone:()=>Boolean(peakPickingMenuItem()),
+                },
+                {
+                    hint:"Choose Peak Picking in the compatible-node menu",
+                    label:"Choose Peak Picking in this menu",
+                    target:peakPickingMenuItem,
+                    whenDone:()=>Boolean(nodeOf("PeakPickingNode")),
+                },
+            ],
         },
     }),
 
@@ -168,6 +210,7 @@ const build={
         const pp=nodeOf("PeakPickingNode")
         const plot=nodeOf("SimpleXYPlotNode")
         plot.setPosition({x:720,y:40})
+        flow.revealNode(plot)
         flow.linkNodes({source:src,sourceIndex:0,target:plot,targetIndex:0,record:false,relayout:false})
         flow.linkNodes({source:pp,sourceIndex:0,target:plot,targetIndex:0,record:false,relayout:false})
         flow.updateLinks()
@@ -191,6 +234,7 @@ const build={
             const src=nodeOf("DelimitedTextNode")
             const fkmd=nodeOf("FKMDNode")
             fkmd.setPosition({x:40,y:140})
+            flow.revealNode(fkmd)
             flow.linkNodes({source:src,sourceIndex:0,target:fkmd,targetIndex:0,record:false,relayout:false})
             flow.updateLinks()
             await fkmd.destination.syncInputs(fkmd)
@@ -210,6 +254,7 @@ const build={
         },
         gesture:{
             hint:"Type CH2 in the notation field, then press Enter",
+            label:"Type CH2 in this field, then press Enter",
             prep:async()=>{
                 const fkmd=nodeOf("FKMDNode")
                 fkmd.notationInput?.focus?.()
@@ -234,6 +279,7 @@ const build={
         const fkmd=nodeOf("FKMDNode")
         const plot2=lastOf("SimpleXYPlotNode")
         plot2.setPosition({x:360,y:140})
+        flow.revealNode(plot2)
         flow.linkNodes({source:fkmd,sourceIndex:0,target:plot2,targetIndex:0,record:false,relayout:false})
         flow.updateLinks()
         await plot2.destination.syncInputs(plot2)
@@ -260,6 +306,7 @@ const build={
             const pp=nodeOf("PeakPickingNode")
             const attr=nodeOf("AttributionNode")
             attr.setPosition({x:920,y:30})
+            flow.revealNode(attr)
             flow.linkNodes({source:pp,sourceIndex:0,target:attr,targetIndex:0,record:false,relayout:false})
             flow.updateLinks()
             await attr.destination.syncInputs(attr)
@@ -269,6 +316,7 @@ const build={
         },
         gesture:{
             hint:"Chemistry ▸ Attribution",
+            label:"Click Attribution in the Chemistry menu",
             prep:()=>openMenu("Chemistry"),
             target:()=>flowMenuLeaf("Chemistry","Attribution"),
             whenDone:()=>Boolean(nodeOf("AttributionNode")),
@@ -330,6 +378,7 @@ const build={
             n===plot2?{x:250,...row2}:
             {x:480,...row2})
         flow.updateLinks()
+        flow.revealNode(src)
         flow.select(src)
         src.revealPanels?.()
         await pause(300)
@@ -352,7 +401,10 @@ export const DEMO={
     steps:[
         {index:0,kind:"home",   title:byId("01").title,  narrative:byId("01"),  build:build.home,            after:null,             settle:300},
         {index:1,kind:"node",   title:byId("02").title,  narrative:byId("02"),  build:build.delimited,       after:"loadNode",        settle:900},
-        {index:2,kind:"node",   title:byId("03").title,  narrative:byId("03"),  build:build.peakPicking,    after:"linkCreated",     settle:800},
+        {index:2,kind:"node",   title:byId("03").title,  narrative:{
+            ...byId("03"),
+            text:"Drag from the Delimited Text output to an empty area of the canvas and choose Peak Picking in the compatible-node menu. Attributor creates the node already wired to the source; the demo then resolves its persistence diagram and peak list.",
+        },build:build.peakPicking,after:"linkCreated",settle:800},
         {index:3,kind:"node",   title:byId("04").title,  narrative:byId("04"),  build:build.xyPlot,         after:"plotLinked",      settle:900},
         {index:4,kind:"node",   title:byId("05").title,  narrative:byId("05"),  build:build.fkmd,           after:"fkmdLinked",      settle:800},
         {index:5,kind:"dialog", title:byId("05b").title, narrative:byId("05b"), build:build.fkmdPlot,       after:"fkmdPlotLinked",  settle:900},

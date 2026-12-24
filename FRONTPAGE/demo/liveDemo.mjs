@@ -10,7 +10,7 @@
    postMessage per state transition:
      {type:"ready", total, steps, flow}       app is up, step list known
      {type:"stepStart", index, title}         a step begins
-     {type:"waiting", index, hint}            click mode: halo on, your turn
+     {type:"waiting", index, phase, phaseCount, hint} click mode: halo on, your turn
      {type:"gestureDone", index}              the real click consequence appeared
      {type:"step", index, title, stats}       a step just completed
      {type:"done", flow:{...}}                the whole pipeline is built
@@ -95,6 +95,8 @@ let gesture=null
 const flare={
     root:null,
     tag:null,
+    drop:null,
+    menuHighlight:null,
     ensure(){
         if(this.root?.isConnected) return this.root
         const style=document.createElement("style")
@@ -104,23 +106,70 @@ const flare={
   animation:liveDemoPulse 1s ease-out infinite;
   transition:left .18s ease,top .18s ease,width .18s ease,height .18s ease}
 #liveDemoFlare .liveTag{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);
-  white-space:nowrap;background:#0e1a27;border:1px solid #7de0a3;color:#d9ffe9;
-  padding:4px 10px;border-radius:999px;font:600 12px/1.4 "Segoe UI",system-ui,sans-serif;
+  white-space:normal;width:max-content;max-width:240px;text-align:center;
+  background:#0e1a27;border:1px solid #7de0a3;color:#d9ffe9;
+  padding:6px 10px;border-radius:10px;font:600 12px/1.4 "Segoe UI",system-ui,sans-serif;
   box-shadow:0 2px 10px rgba(0,0,0,.5)}
+#liveDemoDropTarget{position:fixed;z-index:2147483000;pointer-events:none;
+  width:112px;height:58px;display:grid;place-items:center;
+  border:3px dashed #7de0a3;border-radius:12px;background:rgba(12,30,22,.88);
+  color:#d9ffe9;font:700 12px/1.2 "Segoe UI",system-ui,sans-serif;
+  letter-spacing:.08em;text-shadow:0 1px 3px #000;box-shadow:0 0 16px rgba(125,224,163,.45);
+  transform:translate(-50%,-50%);animation:liveDemoDropPulse 1s ease-in-out infinite alternate}
+.node-menu .liveDemoHighlighted{position:relative;z-index:1;
+  background:#244a3a!important;color:#fff!important;
+  outline:3px solid #7de0a3!important;outline-offset:-3px;
+  box-shadow:inset 0 0 0 2px rgba(125,224,163,.35),0 0 14px rgba(125,224,163,.8)!important;
+  animation:liveDemoMenuPulse 1s ease-in-out infinite alternate}
+.node-menu .liveDemoHighlighted::after{content:" ← choose this";color:#caffdf;font-size:.82em;font-weight:700}
 @keyframes liveDemoPulse{0%{box-shadow:0 0 0 0 rgba(125,224,163,.7)}
   70%{box-shadow:0 0 0 18px rgba(125,224,163,0)}100%{box-shadow:0 0 0 0 rgba(125,224,163,0)}}`
+        style.textContent+=`
+@keyframes liveDemoDropPulse{from{box-shadow:0 0 8px rgba(125,224,163,.35)}to{box-shadow:0 0 20px rgba(125,224,163,.8)}}
+@keyframes liveDemoMenuPulse{from{box-shadow:inset 0 0 0 2px rgba(125,224,163,.2),0 0 6px rgba(125,224,163,.4)}
+  to{box-shadow:inset 0 0 0 2px rgba(125,224,163,.55),0 0 16px rgba(125,224,163,.9)}}`
         document.head.appendChild(style)
         const root=document.createElement("div")
         root.id="liveDemoFlare"
         this.tag=document.createElement("span")
         this.tag.className="liveTag"
-        this.tag.textContent="👆 your turn — click here"
+        this.tag.setAttribute("role","status")
+        this.tag.textContent="Use the highlighted control"
         root.appendChild(this.tag)
         document.body.appendChild(root)
+        this.drop=document.createElement("div")
+        this.drop.id="liveDemoDropTarget"
+        this.drop.textContent="DROP HERE"
+        this.drop.setAttribute("aria-hidden","true")
+        document.body.appendChild(this.drop)
         this.root=root
         return root
     },
+    clearMenuHighlight(){
+        this.menuHighlight?.classList.remove("liveDemoHighlighted")
+        this.menuHighlight=null
+    },
+    updateDropTarget(){
+        const point=gesture?.dropTarget?.()
+        if(!point||!Number.isFinite(point.x)||!Number.isFinite(point.y)||!this.drop) {
+            if(this.drop) this.drop.style.display="none"
+            return
+        }
+        Object.assign(this.drop.style,{
+            left:`${point.x}px`,top:`${point.y}px`,display:"grid",
+        })
+    },
     place(el){
+        this.clearMenuHighlight()
+        this.tag.textContent=gesture?.label??"Use the highlighted control"
+        if(el.closest?.(".node-menu")){
+            this.menuHighlight=el
+            el.classList.add("liveDemoHighlighted")
+            this.root.style.display="none"
+            this.drop.style.display="none"
+            window.__liveGestureTarget=el
+            return
+        }
         const rect=el.getBoundingClientRect()
         const pad=6
         const box={
@@ -132,6 +181,10 @@ const flare={
             width:`${box.width}px`,height:`${box.height}px`,
             display:box.width>0&&box.height>0?"block":"none",
         })
+        const tagBelow=rect.top<this.tag.getBoundingClientRect().height+20
+        this.tag.style.top=tagBelow?`${box.height+8}px`:"auto"
+        this.tag.style.bottom=tagBelow?"auto":"calc(100% + 8px)"
+        this.updateDropTarget()
         /* expose the target to the external harness (liveSmoke) */
         window.__liveGestureTarget=el
     },
@@ -143,7 +196,9 @@ const flare={
         }catch{/* the menu re-rendered mid-wait: retry next probe */}
     },
     hide(){
+        this.clearMenuHighlight()
         this.root?.remove();this.root=null;this.tag=null
+        this.drop?.remove();this.drop=null
         window.__liveGestureTarget=null
     },
 }
@@ -155,11 +210,11 @@ const flare={
    While waiting, "skipGesture" (or switching back to auto) resolves with
    "cancelled" and the pilot then acts and finishes the step itself.
 
-   gesture.prep() is the gesture's own doorstep: it opens the menu so the
-   target leaf EXISTS in the DOM before the halo is placed. It runs only in
-   click mode — auto mode's act() is already that doorstep. */
-const waitForGesture=async (build)=>{
-    if(typeof build.gesture?.prep==="function") await build.gesture.prep()
+   A gesture may be one phase (an existing app control) or several phases
+   (for example: drag an output to open a menu, then choose a compatible node).
+   Each phase exposes its own real target and completion evidence. */
+const waitForGesture=async (phase)=>{
+    if(typeof phase.prep==="function") await phase.prep()
     return new Promise(resolve=>{
         const started=Date.now()
         const wait=90000
@@ -172,16 +227,18 @@ const waitForGesture=async (build)=>{
             resolve(outcome)
         }
         gesture={
-            target:build.gesture.target,
+            target:phase.target,
+            dropTarget:phase.dropTarget,
+            label:phase.label,
             settle,
             // exposed so the page can offer "do it for me"
             skip:()=>settle("cancelled"),
         }
-        try{flare.ensure();const t=build.gesture.target();if(t)flare.place(t)}catch{}
+        try{flare.ensure();const t=phase.target();if(t)flare.place(t)}catch{}
         const probe=()=>{
             if(settled) return
             let ok=false
-            try{ok=build.gesture.whenDone()}catch{}
+            try{ok=phase.whenDone()}catch{}
             if(ok){settle("done");return}
             if(Date.now()-started>wait){settle("timeout");return}
             flare.update()
@@ -306,19 +363,28 @@ const runStep=async (index)=>{
         return
     }
     currentIndex=index
-    say("stepStart",{index,title:step.title})
+    say("stepStart",{index,title:step.title,step:describeStep(step,null)})
     try{
         const b=step.build
         const interactive=!!b&&typeof b==="object"&&typeof b.prep==="function"
         if(interactive){
             await b.prep()
             if(mode==="click"){
-                say("waiting",{index,title:step.title,hint:b.gesture?.hint??""})
-                const outcome=await waitForGesture(b)
-                /* "done" = the visitor really clicked; "timeout"/"cancelled"
-                   = the pilot takes over and performs the gesture itself */
-                if(outcome!=="done") await b.act()
-                say("gestureDone",{index})
+                const phases=b.gesture?.phases??(b.gesture?[b.gesture]:[])
+                let takeOver=false
+                for(let phaseIndex=0;phaseIndex<phases.length;phaseIndex++){
+                    const phase=phases[phaseIndex]
+                    say("waiting",{
+                        index,title:step.title,hint:phase.hint??"",
+                        phase:phaseIndex+1,phaseCount:phases.length,
+                    })
+                    const outcome=await waitForGesture(phase)
+                    /* A timeout or skip transfers the rest of the step to the
+                       driver; act() must therefore tolerate a partial gesture. */
+                    if(outcome!=="done"){takeOver=true;break}
+                }
+                if(takeOver||!phases.length) await b.act()
+                if(phases.length) say("gestureDone",{index})
             }else{
                 await b.act()
             }
@@ -347,6 +413,7 @@ const start=async()=>{
         say("ready",{
             total:STEPS.length,
             steps:STEPS.map(({index,title,kind,narrative})=>({index,title,kind,chapter:chapterNameOf({narrative})})),
+            chapters:CHAPTERS,
             flow:seriesBaseline(),
             dirty:false,
         })
@@ -389,11 +456,18 @@ const onMessage=(event)=>{
         const target=Number(cmd.index)
         if(!Number.isFinite(target)){return}
         if(target<=currentIndex){say("needReload");return}
-        runStep(target)
-            .then(()=>{
-                if(nextIndexAfter(target)==null) say("done",{flow:finalReport()})
+        const runThrough=async()=>{
+            let index=nextIndexAfter(currentIndex)
+            while(index!==null&&index<=target){
+                await runStep(index)
+                index=nextIndexAfter(index)
+            }
+            if(nextIndexAfter(currentIndex)==null) say("done",{flow:finalReport()})
+        }
+        runThrough()
+            .catch(()=>{
+                /* runStep already reports the concrete failure to the page */
             })
-            .catch(()=>{})
         return
     }
     if(cmd.cmd==="speed"){

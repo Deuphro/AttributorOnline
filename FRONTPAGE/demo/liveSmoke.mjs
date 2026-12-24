@@ -90,14 +90,55 @@ try{
 
     await page.goto(`http://localhost:${PORT}/FRONTPAGE/demo/live.html`,{waitUntil:"load",timeout:60000})
     log("page loaded, waiting for the in-iframe pilot to boot...")
+    const appFrame=()=>page.frames().find(f=>f.url().includes("index.html?live=1"))
 
     await waitFor(()=>page.evaluate(()=>
         window.__liveMsgs.some(m=>m.type==="ready"&&!m.dirty)
     ),"ready message",{timeout:120000})
     const ready=await page.evaluate(()=>window.__liveMsgs.find(m=>m.type==="ready"))
     ok(ready.total===TOTAL_STEPS,`ready announces ${ready.total} steps`)
-    log("pilot ready, starting auto-play...")
 
+    /* A chapter jump must build every prerequisite, and moving backwards must
+       restart the app before replaying the requested point in the pipeline. */
+    await page.click(".toc-chapter:nth-of-type(3) .toc-chapter-title")
+    await waitFor(()=>page.evaluate(()=>
+        window.__liveMsgs.some(m=>m.type==="step"&&m.index===2)
+    ),"Peak Picking step after chapter jump",{timeout:180000})
+    const peakPickingVisible=await appFrame().evaluate(()=>{
+        const flow=globalThis.Attributor.channel.get("mainFlow")
+        const node=[...flow.nodeSet].find(n=>n.constructor.name==="PeakPickingNode")
+        const box=flow.container.getBoundingClientRect()
+        const {x,y}=node.parameters.position
+        const left=flow.container.scrollLeft
+        const top=flow.container.scrollTop
+        return x+node.parameters.width>left&&x<left+box.width
+            &&y+node.nodeHeight>top&&y<top+box.height
+    })
+    ok(peakPickingVisible,"newly created Peak Picking node is inside the visible flow viewport")
+    await waitFor(()=>page.evaluate(()=>
+        window.__liveMsgs.some(m=>m.type==="step"&&m.index===6)
+    ),"chapter III jump",{timeout:180000})
+    const jumped=await page.evaluate(()=>window.__liveMsgs.filter(m=>m.type==="step"))
+    ok(jumped.slice(0,7).every((m,i)=>m.index===i),
+        "chapter jump builds all prerequisite steps in order")
+    await page.click("#btnPrev")
+    await waitFor(()=>page.evaluate(()=>
+        window.__liveMsgs.filter(m=>m.type==="ready").length>=2
+    ),"fresh app after previous-step navigation",{timeout:120000})
+    await waitFor(()=>page.evaluate(()=>{
+        const messages=window.__liveMsgs
+        const readyIndex=messages.map(m=>m.type).lastIndexOf("ready")
+        return messages.slice(readyIndex).some(m=>m.type==="step"&&m.index===5)
+    }),"previous step replay",{timeout:180000})
+    const replay=await page.evaluate(()=>{
+        const messages=window.__liveMsgs
+        const readyIndex=messages.map(m=>m.type).lastIndexOf("ready")
+        return messages.slice(readyIndex).filter(m=>m.type==="step")
+    })
+    ok(replay.length===6&&replay.every((m,i)=>m.index===i),
+        "previous-step navigation replays the pipeline from a clean session")
+
+    log("navigation verified, starting auto-play...")
     await page.click("#btnAuto")
     await waitFor(()=>page.evaluate(()=>
         window.__liveMsgs.some(m=>["done","driverError","stepError","needReload"].includes(m.type))
@@ -105,8 +146,8 @@ try{
     log("pilot reached a terminal message")
 
     const terminal=await page.evaluate(()=>{
-        const i=window.__liveMsgs.findIndex(m=>["done","driverError","stepError","needReload"].includes(m.type))
-        return i>=0?window.__liveMsgs[i]:null
+        const matches=window.__liveMsgs.filter(m=>["done","driverError","stepError","needReload"].includes(m.type))
+        return matches[matches.length-1]??null
     })
     log("terminal message:",JSON.stringify(terminal)?.slice(0,400))
     if(terminal?.type==="stepError"&&terminal?.index===8){
@@ -129,7 +170,11 @@ try{
         log("step-8 forest dialog diagnostic:",JSON.stringify(diag))
     }
 
-    const steps=await page.evaluate(()=>window.__liveMsgs.filter(m=>m.type==="step"))
+    const steps=await page.evaluate(()=>{
+        const messages=window.__liveMsgs
+        const readyIndex=messages.map(m=>m.type).lastIndexOf("ready")
+        return messages.slice(readyIndex).filter(m=>m.type==="step")
+    })
     const driverErrors=await page.evaluate(()=>
         window.__liveMsgs.filter(m=>m.type==="driverError"||m.type==="stepError"))
     ok(driverErrors.length===0,
@@ -163,6 +208,9 @@ try{
     ok(localAfter.length===0&&sessAfter.length===0,
         `no attributor:* key written by the demo (local ${JSON.stringify(localAfter)}, sess ${JSON.stringify(sessAfter)})`)
 
+    const runtimeErrors=pageErrors.filter(e=>e.startsWith("pageerror:"))
+    ok(runtimeErrors.length===0,
+        `no browser runtime errors (${runtimeErrors.join(" | ")||"none"})`)
     log("Page/console errors observed:",
         pageErrors.filter(e=>!/favicon/.test(e)).slice(0,8))
 }finally{
