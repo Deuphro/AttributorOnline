@@ -1598,6 +1598,11 @@ body.menu-open .flow.workspace .child{
 .sat-row.fit-error{
     color:var(--error);
 }
+.sat-row.hovered{
+    background:var(--accent-faint);
+    outline:1px solid var(--accent-border);
+    outline-offset:-1px;
+}
 .sat-cell{
     overflow:hidden;
     text-overflow:ellipsis;

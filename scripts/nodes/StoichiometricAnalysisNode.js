@@ -136,6 +136,12 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
            identifie un groupe. */
         this._cloudHover=null
         this._cloudHoverKey=null
+        /* Le groupe survolé DANS UN CUBE DE RANG (distinct du nuage et de la
+           série) : alimente refreshPlotHighlight, la table du rang et publie
+           un hoverSync quand colorBy identifie un groupe. */
+        this._cubeHover=null
+        /* Disposables des listeners pointermove attachés aux cubes de rang. */
+        this._cubeHoverDisposables=[]
     }
 
     async table(){
@@ -451,6 +457,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     currentHover(){
         if(this.hoveredSeriesGroup) return {group:this.hoveredSeriesGroup,level:this.hoveredSeriesLevel}
         if(this._cloudHover?.group) return this._cloudHover
+        if(this._cubeHover?.group) return this._cubeHover
         if(this._remoteHover?.group) return this._remoteHover
         return null
     }
@@ -495,6 +502,36 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             this._cloudHover=null
             this._cloudHoverKey=null
         }
+    }
+
+    /* Reconstruit les candidats de hover d'un cube de rang : un point par
+       formule du groupe, à (x=repeat index, y=intensité, z=tranche d'affichage).
+       Un candidat périmé (groupe retiré) ne doit pas survivre. */
+    buildCubePickCandidates(rank){
+        const level=this.rankLevel(rank)
+        if(!level?.groups?.length) return []
+        const order=this.rankSortOrder(rank)
+        const candidates=[]
+        for(let p=0;p<level.groups.length;p++){
+            const group=level.groups[order[p]]
+            const z=p+1
+            const xs=groupRepeatIndices(level,group)
+            for(let i=0;i<(group.formulas??[]).length;i++){
+                candidates.push({
+                    x:xs?.[i]??i,
+                    y:Number(group.formulas[i]?.intensity)||0,
+                    z,
+                    group,
+                    level,
+                    rank
+                })
+            }
+        }
+        if(this._cubeHover?.group
+            &&!candidates.some(candidate=>candidate.group===this._cubeHover.group)){
+            this._cubeHover=null
+        }
+        return candidates
     }
 
     /* Fait du nuage une source de hover locale ET publie ce hover sur le
@@ -555,6 +592,63 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             if(this._cloudHoverKey===null&&!this._cloudHover) return
             this._cloudHover=null
             this._cloudHoverKey=null
+            this.publishHover(null)
+            this.refreshPlotHighlight()
+        }
+        plot.container.addEventListener("pointermove",target,{passive:true})
+        plot.container.addEventListener("pointerleave",onLeave)
+        return ()=>{
+            plot.container?.removeEventListener("pointermove",target)
+            plot.container?.removeEventListener("pointerleave",onLeave)
+        }
+    }
+
+    /* Fait d'un cube de rang une source de hover locale : pointermove projeté
+       sur les candidats du cube (tiges de rang 1 / tapis des rangs supérieurs),
+       rayon de PICK_RADIUS px. Le groupe trouvé met en évidence la ligne
+       correspondante dans la table du rang, publie le hover et rafraîchit le
+       surlignage géométrique (nuage + cubes + dim). Retourne un dispose. */
+    attachCubeHoverSync(plot,rank){
+        if(!plot?.container) return ()=>{}
+        const PICK_RADIUS=14
+        const target=event=>{
+            const rect=plot.container.getBoundingClientRect()
+            if(!(rect.width>0&&rect.height>0)) return
+            const px=event.clientX-rect.left
+            const py=event.clientY-rect.top
+            const world=plot.axisWorld()
+            let best=null
+            let bestDistance=Infinity
+            for(const candidate of this.buildCubePickCandidates(rank)??[]){
+                const projected=plot.project(
+                    world.x(candidate.x),world.y(candidate.y),world.z(candidate.z)
+                )
+                if(!projected||projected.behind) continue
+                const dx=projected.x-px
+                const dy=projected.y-py
+                const distance=dx*dx+dy*dy
+                if(distance<bestDistance){
+                    bestDistance=distance
+                    best=candidate
+                }
+            }
+            if(bestDistance>PICK_RADIUS*PICK_RADIUS) best=null
+            const table=this.rankTables?.get(rank)
+            if(best?.group){
+                this._cubeHover={group:best.group,level:best.level,rank:best.rank}
+                table?.setHoveredRow(best.group.key)
+                this.publishGroupHover(best.level,best.group,best.rank)
+            }else{
+                this._cubeHover=null
+                table?.clearHoveredRow()
+                this.publishHover(null)
+            }
+            this.refreshPlotHighlight()
+        }
+        const onLeave=()=>{
+            if(!this._cubeHover) return
+            this._cubeHover=null
+            this.rankTables?.get(rank)?.clearHoveredRow()
             this.publishHover(null)
             this.refreshPlotHighlight()
         }
@@ -1039,6 +1133,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
            container, and replaceChildren alone would leak every renderer */
         for(const entry of this.rankCubes??[]) entry.toolbar?.dispose?.()
         for(const entry of this.rankCubes??[]) entry.plot?.dispose?.()
+        for(const entry of this.rankCubes??[]) entry.hoverDispose?.()
         const content=this.viewPanels.cubes.DOMelt.content
         content.replaceChildren()
         this.rankCubes=[]
@@ -1049,7 +1144,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         }
         if(!ranks.length) return
         for(const rank of ranks){
-            const entry={rank,panel:null,host:null,plot:null,built:false,folds:rank>1}
+            const entry={rank,panel:null,host:null,plot:null,built:false,folds:rank>1,hoverDispose:null}
             entry.panel=this.discreetAccordion(`Rank ${rank} — ${rank===1?"cascade":"stacked surfaces"}`,{
                 folded:entry.folds,
                 column:true,
@@ -1108,6 +1203,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         entry.built=true
         this.refreshRankCube(entry)
         this.applyRankCubeView(entry)
+        /* Picker sur le cube : survoler une tige/tapis met en évidence la
+           ligne correspondante dans la table du rang. */
+        entry.hoverDispose=this.attachCubeHoverSync(entry.plot,entry.rank)
         return entry
     }
 
@@ -3579,13 +3677,13 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             this.applyRankCubeDim()
             return
         }
-        let group=this.hoveredSeriesGroup??this._cloudHover?.group??null
-        let level=this.hoveredSeriesLevel??this._cloudHover?.level??null
+        let group=this.hoveredSeriesGroup??this._cloudHover?.group??this._cubeHover?.group??null
+        let level=this.hoveredSeriesLevel??this._cloudHover?.level??this._cubeHover?.level??null
         /* hovered = une cible de surlignage éphémère est active (série, nuage,
-           param-map ou groupe reçu d'un autre noeud) : les épingles, elles,
+           cube ou groupe reçu d'un autre noeud) : les épingles, elles,
            restent dessinées sans condition. */
         const hovered=Boolean(this.hoveredSeriesGroup||this._cloudHover?.group
-            ||this.hoveredFitGroupKey||this._remoteHover?.group)
+            ||this._cubeHover?.group||this.hoveredFitGroupKey||this._remoteHover?.group)
         /* Le hover local de la param-map passe avant la synchro distante ;
            le groupe reçu d'un autre noeud passe devant une simple sélection. */
         if(!group&&this.hoveredFitGroupKey){
@@ -3969,6 +4067,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.plot=null
         for(const entry of this.rankCubes??[]) entry.toolbar?.dispose?.()
         for(const entry of this.rankCubes??[]) entry.plot?.dispose?.()
+        for(const entry of this.rankCubes??[]) entry.hoverDispose?.()
         this.rankCubes=[]
         for(const table of this.rankTables?.values()??[]) table?.dispose?.()
         this.rankTables=null

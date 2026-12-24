@@ -23,6 +23,7 @@ export class VirtualSortTable{
         this.sortKey=columns[0]?.key??null
         this.descending=false
         this.metric=metric           // the quality column actually shown
+        this.hoveredGroupKey=null    // group.key of the row currently hovered from a cube
         this.onSort=onSort
         this.onHover=onHover
         this.onLeave=onLeave
@@ -168,6 +169,31 @@ export class VirtualSortTable{
         this.grid.style.height=`${rowsVisible*VirtualSortTable.ROW_HEIGHT}px`
         this.applySort()
     }
+    /* Highlight (and scroll into view) the row carrying `groupKey`, e.g. when
+       the user hovers a point in a rank cube. Returns true if a row matched. */
+    setHoveredRow(groupKey){
+        if(!groupKey){
+            this.clearHoveredRow()
+            return false
+        }
+        this.hoveredGroupKey=groupKey
+        this.list.paint()
+        const index=this.scrollToGroupKey(groupKey)
+        return index>=0
+    }
+    /* Clear any cube-driven row highlight. */
+    clearHoveredRow(){
+        this.hoveredGroupKey=null
+        this.list.paint()
+    }
+    /* Scroll the virtual list to the row carrying `groupKey` (sorted order).
+       Returns the row index or -1. */
+    scrollToGroupKey(groupKey){
+        if(!groupKey) return -1
+        const index=this.list.rows.findIndex(row=>row?.group?.key===groupKey)
+        if(index>=0) this.list.scrollToRow(index)
+        return index
+    }
     /* A row element that VirtualRowList recycles; when `element` is null it
        must BUILD one (the pool only grows, never shrinks). */
     drawRow(element,row,index){
@@ -213,6 +239,7 @@ export class VirtualSortTable{
         element.classList.toggle("has-fit",!!row&&!row.error&&!!row.fit)
         element.classList.toggle("fit-error",!!row&&!!row.error)
         element.classList.toggle("pinned",!!(this.isPinned?.(row)??false))
+        element.classList.toggle("hovered",!!(row?.group&&row.group.key===this.hoveredGroupKey))
         /* keep the pin column in step with the header: rows recycled when the
            column was absent must drop their stale checkbox */
         if(this.hasPinColumn()){
