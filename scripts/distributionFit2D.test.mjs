@@ -8,6 +8,7 @@
    fournir les métriques cohérentes avec le kernel 1D, plus l'échantillon
    dense `sampleSurface2D` que le cube 3D affiche.
    ===================================================================== */
+import assert from "node:assert/strict"
 import {evaluateDistribution2D,fitDistribution2DKernelJS,varianceWeight2D} from "./distributionFit2DKernel.js"
 import {fitDistribution2D,sampleSurface2D} from "./distributionFit2D.js"
 
@@ -32,6 +33,28 @@ const exactGrid=()=>{
     return {xi,xj,y,a,b,A}
 }
 
+const exactWesslauGrid=()=>{
+    const amplitude=25,alphaI=1.3,muI=3,alphaJ=1.4,muJ=2.5,rho=0.65
+    const xi=[],xj=[],y=[]
+    const varianceI=muI,varianceJ=muJ
+    const covariance=rho*Math.sqrt(varianceI*varianceJ)
+    const determinant=varianceI*varianceJ-covariance*covariance
+    for(let i=1;i<=6;i++){
+        for(let j=1;j<=5;j++){
+            xi.push(i);xj.push(j)
+            const latentI=Math.log(i)/Math.log(alphaI)
+            const latentJ=Math.log(j)/Math.log(alphaJ)
+            const dI=latentI-muI,dJ=latentJ-muJ
+            const quadratic=(varianceJ*dI*dI-2*covariance*dI*dJ+
+                varianceI*dJ*dJ)/determinant
+            const density=amplitude/(i*j*Math.log(alphaI)*Math.log(alphaJ)*
+                2*Math.PI*Math.sqrt(determinant))*Math.exp(-0.5*quadratic)
+            y.push(density)
+        }
+    }
+    return {xi,xj,y,amplitude,alphaI,muI,alphaJ,muJ,rho}
+}
+
 console.log("distributionFit2DKernel.js — le produit de deux marginales")
 test("evaluateDistribution2D est un produit de deux Flory-Schulz",()=>{
     const value=evaluateDistribution2D("flory_schulz_2d",2,3,[40,0.72,0.85],{})
@@ -41,6 +64,34 @@ test("evaluateDistribution2D est un produit de deux Flory-Schulz",()=>{
     let threw=false
     try{ evaluateDistribution2D("wesslau",1,1,[1,1,1],{}) }catch{ threw=true }
     ok(threw,"unknown 2D model must throw")
+})
+test("evaluateDistribution2D est une Wesslau 2D bivariée",()=>{
+    const alphaI=1.3,muI=3,alphaJ=1.4,muJ=2.5,rho=0.65
+    const value=evaluateDistribution2D("wesslau_2d",2,3,
+        [25,alphaI,muI,alphaJ,muJ,rho],{})
+    const varianceI=muI,varianceJ=muJ
+    const covariance=rho*Math.sqrt(varianceI*varianceJ)
+    const determinant=varianceI*varianceJ-covariance*covariance
+    const dI=Math.log(2)/Math.log(alphaI)-muI
+    const dJ=Math.log(3)/Math.log(alphaJ)-muJ
+    const quadratic=(varianceJ*dI*dI-2*covariance*dI*dJ+
+        varianceI*dJ*dJ)/determinant
+    const expected=25/(2*3*Math.log(alphaI)*Math.log(alphaJ)*
+        2*Math.PI*Math.sqrt(determinant))*Math.exp(-0.5*quadratic)
+    close(value,expected,1e-12,"bivariate Wesslau density")
+    const independent=evaluateDistribution2D("wesslau_2d",2,3,
+        [25,alphaI,muI,alphaJ,muJ,0],{})
+    const marginalI=1/(2*Math.log(alphaI)*Math.sqrt(2*Math.PI*muI))*
+        Math.exp(-0.5*(Math.log(2)/Math.log(alphaI)-muI)**2/muI)
+    const marginalJ=1/(3*Math.log(alphaJ)*Math.sqrt(2*Math.PI*muJ))*
+        Math.exp(-0.5*(Math.log(3)/Math.log(alphaJ)-muJ)**2/muJ)
+    close(independent,25*marginalI*marginalJ,1e-12,"rho=0 reduces to product")
+    ok(evaluateDistribution2D("wesslau_2d",1,1,[1,1.3,3,1.4,2.5,0],{})>0,
+        "m0=1 coordinate is valid for Wesslau 2D")
+    ok(evaluateDistribution2D("wesslau_2d",2,3,[25,1,3,1.4,2.5,0],{})===0,
+        "alpha must be > 1")
+    ok(evaluateDistribution2D("wesslau_2d",2,3,[25,1.3,3,1.4,2.5,1],{})===0,
+        "rho must be strictly inside (-1,1)")
 })
 test("varianceWeight2D suit le mode de variance",()=>{
     close(varianceWeight2D("unit",5,99),1,1e-12,"unit always 1")
@@ -61,6 +112,25 @@ test("fitDistribution2DKernelJS récupère les paramètres exacts d'une grille e
     ok(raw.sse<1e-12,`sse is machine-zero, got ${raw.sse}`)
 })
 
+test("fitDistribution2DKernelJS récupère les paramètres exacts d'une Wesslau 2D",()=>{
+    const {xi,xj,y,amplitude,alphaI,muI,alphaJ,muJ,rho}=exactWesslauGrid()
+    const raw=fitDistribution2DKernelJS({
+        xi:Float64Array.from(xi),xj:Float64Array.from(xj),y:Float64Array.from(y),
+        model:"wesslau_2d",initial:[1,1.2,3.5,1.25,3,0.5],
+        lower:[0,1.000001,1e-6,1.000001,1e-6,-0.999999],
+        upper:[1e9,20,1000,20,1000,0.999999],
+        options:{variance:"unit"}
+    })
+    ok(raw.converged,"the exact Wesslau 2D grid must converge")
+    close(raw.parameters[0],amplitude,1e-2,"amplitude recovered")
+    close(raw.parameters[1],alphaI,1e-4,"alphaI recovered")
+    close(raw.parameters[2],muI,1e-3,"muI recovered")
+    close(raw.parameters[3],alphaJ,1e-4,"alphaJ recovered")
+    close(raw.parameters[4],muJ,1e-3,"muJ recovered")
+    close(raw.parameters[5],rho,1e-3,"rho recovered")
+    ok(raw.sse<1e-10,`sse is machine-zero, got ${raw.sse}`)
+})
+
 console.log("distributionFit2D.js — le fit pondéré, la métrique et la grille dense")
 test("fitDistribution2D retrouve params, SSE et métriques",async()=>{
     const {xi,xj,y,a,b,A}=exactGrid()
@@ -73,6 +143,36 @@ test("fitDistribution2D retrouve params, SSE et métriques",async()=>{
     ok(result.r2===null||Math.abs(result.r2-1)<1e-9,"R² is (near) 1")
     ok(result.dropped===0&&result.converged,"no points dropped")
     ok(Array.isArray(result.parameters.a)===false,"CO2 parameters are a flat object")
+})
+test("fitDistribution2D retrouve une Wesslau 2D exacte avec ses defauts",async()=>{
+    const {xi,xj,y,amplitude,alphaI,muI,alphaJ,muJ,rho}=exactWesslauGrid()
+    const result=await fitDistribution2D(xi,xj,y,{model:"wesslau_2d",variance:"unit"})
+    close(result.parameters.amplitude,amplitude,0.1,"amplitude")
+    close(result.parameters.alphaI,alphaI,5e-3,"alphaI")
+    close(result.parameters.muI,muI,5e-3,"muI")
+    close(result.parameters.alphaJ,alphaJ,5e-3,"alphaJ")
+    close(result.parameters.muJ,muJ,5e-3,"muJ")
+    close(result.parameters.rho,rho,5e-3,"rho")
+    close(result.rmse,0,1e-8,"exact grid has zero RMSE")
+    ok(result.converged,"default Wesslau 2D settings converge")
+    const surface=sampleSurface2D(result,{iMin:1,iMax:6,jMin:1,jMax:5,samples:5})
+    ok(surface.core.length===5*5*3,"Wesslau surface keeps the requested grid")
+    ok(surface.core.every(Number.isFinite),"Wesslau surface is finite")
+})
+test("fitDistribution2D refuse les bornes Wesslau invalides",async()=>{
+    const {xi,xj,y}=exactWesslauGrid()
+    await assert.rejects(
+        fitDistribution2D(xi,xj,y,{model:"wesslau_2d",bounds:{alphaI:[0,2]}}),
+        /alphaI > 1/
+    )
+    await assert.rejects(
+        fitDistribution2D(xi,xj,y,{model:"wesslau_2d",bounds:{muJ:[0,2]}}),
+        /muJ > 0/
+    )
+    await assert.rejects(
+        fitDistribution2D(xi,xj,y,{model:"wesslau_2d",bounds:{rho:[-1,1]}}),
+        /-1 < rho < 1/
+    )
 })
 test("sampleSurface2D échantillonne la surface du modèle sur le domaine",async()=>{
     const {xi,xj,y}=exactGrid()

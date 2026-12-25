@@ -807,61 +807,54 @@ export class Plot3DWebGL{
             if(!(wave?.core)||!wave.dims?.length) continue
             const [nx,ny]=wave.dims
             const stride=Math.max(1,Math.trunc(trace.options?.stride??1))
-            let traceZMin=Infinity
-            let traceZMax=-Infinity
+            const directZ=!!trace.options?.directZ
+            const heightOnY=trace instanceof SurfaceTrace&&!directZ&&trace.options?.heightAxis==="y"
+            let traceXMin=Infinity,traceXMax=-Infinity
+            let traceYMin=Infinity,traceYMax=-Infinity
+            let traceZMin=Infinity,traceZMax=-Infinity
             for(let iy=0;iy<ny;iy+=stride){
                 for(let ix=0;ix<nx;ix+=stride){
-                    const x=wave.core[wave.index(ix,iy,0)]
-                    const y=wave.core[wave.index(ix,iy,1)]
-                    const z=wave.core[wave.index(ix,iy,2)]
-                    if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z)) continue
-                    if(x<xMin) xMin=x
-                    if(x>xMax) xMax=x
-                    if(y<yMin) yMin=y
-                    if(y>yMax) yMax=y
-                    if(z<traceZMin) traceZMin=z
-                    if(z>traceZMax) traceZMax=z
+                    const a=wave.core[wave.index(ix,iy,0)]
+                    const b=wave.core[wave.index(ix,iy,1)]
+                    const c=wave.core[wave.index(ix,iy,2)]
+                    if(!Number.isFinite(a)||!Number.isFinite(b)||!Number.isFinite(c)) continue
+                    if(a<traceXMin) traceXMin=a
+                    if(a>traceXMax) traceXMax=a
+                    if(heightOnY){
+                        if(c<traceYMin) traceYMin=c
+                        if(c>traceYMax) traceYMax=c
+                        if(b<traceZMin) traceZMin=b
+                        if(b>traceZMax) traceZMax=b
+                    }else{
+                        if(b<traceYMin) traceYMin=b
+                        if(b>traceYMax) traceYMax=b
+                        if(c<traceZMin) traceZMin=c
+                        if(c>traceZMax) traceZMax=c
+                    }
                     seen=true
                 }
             }
-            if(!Number.isFinite(traceZMin)) continue
-            /* A surface's z is a DISPLACEMENT mapped onto [0, height] — through
-               the SHARED mapping, not a second copy of the arithmetic. The box
-               is what the overlay's tick labels are read off, so a second copy
-               is a second answer: the mesh would sit somewhere its own axis said
-               it was not. A scatter's z is a coordinate and stays where it is.
-               directZ surfaces (the vertical fit curtains) are the same as a
-               scatter: their third column is already a z coordinate, so the
-               height placement would flatten them onto the floor. */
-            if(trace instanceof SurfaceTrace&&!trace.options?.directZ){
+            if(!Number.isFinite(traceXMin)||!Number.isFinite(traceYMin)||!Number.isFinite(traceZMin)) continue
+            if(heightOnY){
+                const map=surfaceHeightMap(wave,trace.options??{})
+                const offset=trace.options?.zOffset??0
+                traceYMin=map.place(traceYMin)+offset
+                traceYMax=map.place(traceYMax)+offset
+            }else if(trace instanceof SurfaceTrace&&!directZ){
                 const map=surfaceHeightMap(wave,trace.options??{})
                 const offset=trace.options?.zOffset??0
                 traceZMin=map.place(traceZMin)+offset
                 traceZMax=map.place(traceZMax)+offset
             }
+            if(traceXMin<xMin) xMin=traceXMin
+            if(traceXMax>xMax) xMax=traceXMax
+            if(traceYMin<yMin) yMin=traceYMin
+            if(traceYMax>yMax) yMax=traceYMax
             if(traceZMin<zMin) zMin=traceZMin
             if(traceZMax>zMax) zMax=traceZMax
         }
         if(!seen) return null
         const bounds={xMin,xMax,yMin,yMax,zMin,zMax}
-        /* DATA -> WORLD, ONE MAPPER PER AXIS.
-
-           The camera frames a BOX, not the raw extents, and each axis is
-           mapped onto its own side of it. This is not a cosmetic choice: the
-           axes of a real surface have nothing in common — CalibrationNode's
-           error surface runs over m/z in the hundreds and INTENSITY in the
-           millions, with an error in ppm barely a unit wide. In world units
-           that box is 100 x 1e7 x 1, the m/z and error edges project to a few
-           pixels, and two of the three axes silently vanish from the overlay
-           while the surface degenerates to a sheet seen edge-on.
-
-           Which is exactly what was reported: one surviving axis label, no
-           surface. The per-axis guard below only hid the symptom; this is the
-           cause. Each axis is therefore stretched onto [-extent, +extent] per
-           axis — the cube [-1,1]^3 when boxExtent is left alone, a pavé when
-           a caller stretches it (the cascade cube gives every group slice the
-           same thickness as every repeat-index column) — and the TICKS keep
-           reporting the real values, so nothing is lost but the distortion. */
         const e=this.boxExtent??{x:1,y:1,z:1}
         const linear=(lo,hi,extent)=>{
             const span=(hi-lo)||1
@@ -923,6 +916,7 @@ export class Plot3DWebGL{
                 //directZ changes how the buffer is written (raw z vs height),
                 //so it belongs in the fingerprint, not just in the styling
                 options.directZ?"directZ":"",
+                options.heightAxis??"",
                 options.size??"",
                 options.stride??1,
                 wave?(wave.revision??0):0,
@@ -991,6 +985,7 @@ export class Plot3DWebGL{
            sheet, not a height carpet. A flat trace colour replaces the ramp,
            because there is no height to read a colour from. */
         const directZ=!!trace.options?.directZ
+        const heightOnY=!directZ&&trace.options?.heightAxis==="y"
         const flatColour=directZ?new THREE.Color(trace.options?.color??"#ffffff"):null
         /* AN ALPHA CHANNEL IN THE RAMP. A ramp returns [r,g,b] or [r,g,b,a],
            and the itemSize of the colour buffer has to follow it — a 4-item
@@ -1010,12 +1005,20 @@ export class Plot3DWebGL{
             for(let ix=0;ix<nx;ix++){
                 const node=(iy*nx+ix)*3
                 const colour=(iy*nx+ix)*stride
+                const a=wave.core[wave.index(ix,iy,0)]
+                const b=wave.core[wave.index(ix,iy,1)]
                 const z=wave.core[wave.index(ix,iy,2)]
-                positions[node]=world.x(wave.core[wave.index(ix,iy,0)])
-                positions[node+1]=world.y(wave.core[wave.index(ix,iy,1)])
-                positions[node+2]=directZ
-                    ?world.z(z)
-                    :world.z((Number.isFinite(z)?place(z):0)+(trace.options?.zOffset??0))
+                if(heightOnY){
+                    positions[node]=world.x(a)
+                    positions[node+1]=world.y((Number.isFinite(z)?place(z):0)+(trace.options?.zOffset??0))
+                    positions[node+2]=world.z(b)
+                }else{
+                    positions[node]=world.x(a)
+                    positions[node+1]=world.y(b)
+                    positions[node+2]=directZ
+                        ?world.z(z)
+                        :world.z((Number.isFinite(z)?place(z):0)+(trace.options?.zOffset??0))
+                }
                 if(directZ){
                     /* flat colour: the whole curtain shares its group's colour,
                        no height ramp to read it from */

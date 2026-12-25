@@ -489,13 +489,42 @@ fn fit_distribution(
 }
 
 /* ---------------------------------------------------------------------------
-   RANK-2 GRID FIT — product of two Flory-Schulz marginals.
+   RANK-2 GRID FIT — product of two univariate marginals.
    A rank-2 group lives on a (i,j) grid: each formula repeats along two
    generating vectors, so its intensity is assumed to factor into a product of
-   two independent univariate distributions. This is the Rust twin of
-   scripts/distributionFit2DKernel.js (evaluateDistribution2D +
-   fitDistribution2DKernelJS): same model, same weighted LM, same bounds.
+   two independent univariate distributions. Two models are supported:
+   - `flory_schulz_2d`: product of two Flory-Schulz (shapes a on i, b on j);
+   - `wesslau_2d`: bivariate log-normal of Wesslau type (alpha_i, mu_i on i,
+     alpha_j, mu_j on j, correlation rho). The latent vector (z_i, z_j) has
+     means (mu_i, mu_j) and covariance tensor
+     [[mu_i, rho*sqrt(mu_i*mu_j)], [rho*sqrt(mu_i*mu_j), mu_j]] (Poisson-limit
+     variance convention of the 1D Wesslau, coordinate m0 = 1).
+   This is the Rust twin of scripts/distributionFit2DKernel.js
+   (evaluateDistribution2D + fitDistribution2DKernelJS): same models, same
+   weighted LM, same bounds.
    --------------------------------------------------------------------------- */
+
+#[derive(Clone, Copy)]
+enum Model2D {
+    FlorySchulz,
+    Wesslau,
+}
+
+impl Model2D {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "flory_schulz_2d" => Some(Self::FlorySchulz),
+            "wesslau_2d" => Some(Self::Wesslau),
+            _ => None,
+        }
+    }
+    fn parameter_count(self) -> usize {
+        match self {
+            Self::FlorySchulz => 3,
+            Self::Wesslau => 6,
+        }
+    }
+}
 
 #[wasm_bindgen]
 pub struct DistributionFit2DResult {
@@ -530,20 +559,63 @@ impl DistributionFit2DResult {
     }
 }
 
-fn evaluate_2d(i: f64, j: f64, params: &[f64], mass_weighted: bool) -> f64 {
+fn evaluate_2d(model: Model2D, i: f64, j: f64, params: &[f64], mass_weighted: bool) -> f64 {
     let amplitude = params[0].max(0.0);
-    let shape_a = params[1];
-    let shape_b = params[2];
-    if i < 1.0 || j < 1.0 || !(shape_a > 0.0 && shape_a < 1.0) || !(shape_b > 0.0 && shape_b < 1.0) {
+    if i < 1.0 || j < 1.0 || !i.is_finite() || !j.is_finite() {
         return 0.0;
     }
-    let p_a = (1.0 - shape_a) * ((i - 1.0) * shape_a.ln()).exp();
-    let p_b = (1.0 - shape_b) * ((j - 1.0) * shape_b.ln()).exp();
-    let weight = if mass_weighted { i * j } else { 1.0 };
-    amplitude * weight * p_a * p_b
+    match model {
+        Model2D::FlorySchulz => {
+            let shape_a = params[1];
+            let shape_b = params[2];
+            if !(shape_a > 0.0 && shape_a < 1.0) || !(shape_b > 0.0 && shape_b < 1.0) {
+                return 0.0;
+            }
+            let p_a = (1.0 - shape_a) * ((i - 1.0) * shape_a.ln()).exp();
+            let p_b = (1.0 - shape_b) * ((j - 1.0) * shape_b.ln()).exp();
+            let weight = if mass_weighted { i * j } else { 1.0 };
+            amplitude * weight * p_a * p_b
+        }
+        Model2D::Wesslau => {
+            let alpha_i = params[1];
+            let mu_i = params[2];
+            let alpha_j = params[3];
+            let mu_j = params[4];
+            let rho = params[5];
+            if !(alpha_i > 1.0)
+                || !(mu_i > 0.0)
+                || !(alpha_j > 1.0)
+                || !(mu_j > 0.0)
+                || !(rho > -1.0 && rho < 1.0)
+            {
+                return 0.0;
+            }
+            let log_alpha_i = alpha_i.ln();
+            let log_alpha_j = alpha_j.ln();
+            let latent_i = i.ln() / log_alpha_i;
+            let latent_j = j.ln() / log_alpha_j;
+            let variance_i = mu_i;
+            let variance_j = mu_j;
+            let covariance = rho * (variance_i * variance_j).sqrt();
+            let determinant = variance_i * variance_j - covariance * covariance;
+            if !(determinant > 0.0) || !determinant.is_finite() {
+                return 0.0;
+            }
+            let d_i = latent_i - mu_i;
+            let d_j = latent_j - mu_j;
+            let quadratic = (variance_j * d_i * d_i - 2.0 * covariance * d_i * d_j
+                + variance_i * d_j * d_j)
+                / determinant;
+            let tau = 2.0 * std::f64::consts::PI;
+            amplitude
+                / (i * j * log_alpha_i * log_alpha_j * tau * determinant.sqrt())
+                * (-0.5 * quadratic).exp()
+        }
+    }
 }
 
 fn sum_squares_2d(
+    model: Model2D,
     xi: &[f64],
     xj: &[f64],
     y: &[f64],
@@ -554,7 +626,7 @@ fn sum_squares_2d(
 ) -> f64 {
     let mut sse = 0.0;
     for index in 0..xi.len() {
-        let prediction = evaluate_2d(xi[index], xj[index], params, mass_weighted);
+        let prediction = evaluate_2d(model, xi[index], xj[index], params, mass_weighted);
         predictions[index] = prediction;
         let weight = variance.weight(prediction, y[index]);
         let residual = prediction - y[index];
@@ -603,11 +675,9 @@ fn fit_distribution_2d(
     variance_mode: &str,
     max_iterations: usize,
 ) -> Result<DistributionFit2DResult, &'static str> {
-    if model_name != "flory_schulz_2d" {
-        return Err("unknown 2D distribution model");
-    }
+    let model = Model2D::parse(model_name).ok_or("unknown 2D distribution model")?;
     let variance = Variance::parse(variance_mode).ok_or("unknown variance mode")?;
-    let count = 3;
+    let count = model.parameter_count();
     if xi.len() != xj.len()
         || xi.len() != y.len()
         || xi.len() < count
@@ -646,6 +716,7 @@ fn fit_distribution_2d(
     let mut delta = vec![0.0; count];
     let mut lambda = 1e-3;
     let mut sse = sum_squares_2d(
+        model,
         xi,
         xj,
         y,
@@ -672,7 +743,13 @@ fn fit_distribution_2d(
                 continue;
             }
             for index in 0..xi.len() {
-                let shifted = evaluate_2d(xi[index], xj[index], &trial_params, mass_weighted);
+                let shifted = evaluate_2d(
+                    model,
+                    xi[index],
+                    xj[index],
+                    &trial_params,
+                    mass_weighted,
+                );
                 jacobian[index * count + parameter] = (shifted - predictions[index]) / actual_step;
             }
         }
@@ -713,6 +790,7 @@ fn fit_distribution_2d(
                 .min(upper[index]);
         }
         let trial_sse = sum_squares_2d(
+            model,
             xi,
             xj,
             y,
@@ -745,6 +823,7 @@ fn fit_distribution_2d(
     }
 
     sse = sum_squares_2d(
+        model,
         xi,
         xj,
         y,
@@ -1239,5 +1318,64 @@ mod tests {
         .unwrap();
         assert!((result.parameters[2] - b).abs() < 1e-4, "fit b={}", result.parameters[2]);
         assert!(result.sse < 1e-8, "SSE={}", result.sse);
+    }
+
+    #[test]
+    fn fits_wesslau_2d_exactly() {
+        // correlated bivariate Wesslau surface on a 6×5 (i,j) grid
+        let amplitude: f64 = 25.0;
+        let alpha_i: f64 = 1.3;
+        let mu_i: f64 = 3.0;
+        let alpha_j: f64 = 1.4;
+        let mu_j: f64 = 2.5;
+        let rho: f64 = 0.65;
+        let params = [amplitude, alpha_i, mu_i, alpha_j, mu_j, rho];
+        let mut xi = vec![];
+        let mut xj = vec![];
+        let mut y = vec![];
+        for i in 1..=6i64 {
+            for j in 1..=5i64 {
+                xi.push(i as f64);
+                xj.push(j as f64);
+                y.push(evaluate_2d(
+                    Model2D::Wesslau,
+                    i as f64,
+                    j as f64,
+                    &params,
+                    false,
+                ));
+            }
+        }
+        let result = fit_distribution_2d(
+            &xi,
+            &xj,
+            &y,
+            "wesslau_2d",
+            &[1.0, 1.2, 3.5, 1.25, 3.0, 0.5],
+            &[0.0, 1.000001, 1e-6, 1.000001, 1e-6, -0.999999],
+            &[1e9, 20.0, 1000.0, 20.0, 1000.0, 0.999999],
+            false,
+            "unit",
+            500,
+        )
+        .unwrap();
+        assert!(result.converged, "wesslau 2D fit did not converge");
+        for (index, expected) in [amplitude, alpha_i, mu_i, alpha_j, mu_j, rho]
+            .iter()
+            .enumerate()
+        {
+            let scale = expected.abs().max(1.0);
+            assert!(
+                (result.parameters[index] - expected).abs() < 1e-3 * scale,
+                "fit parameter {index}: {} vs {expected}",
+                result.parameters[index]
+            );
+        }
+        assert!(result.sse < 1e-8, "SSE={}", result.sse);
+        assert!(result.y_pred.iter().all(|value| value.is_finite()));
+        assert_eq!(
+            evaluate_2d(Model2D::Wesslau, 2.0, 3.0, &[25.0, 1.3, 3.0, 1.4, 2.5, 1.0], false),
+            0.0
+        );
     }
 }

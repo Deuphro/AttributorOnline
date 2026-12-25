@@ -7,7 +7,7 @@
    c'est ce qui rend le hide/shade par groupe bon marche (cf cascade.js).
    ===================================================================== */
 import {Wave,Segment3DTrace,SurfaceTrace} from "../formats.js"
-import {rankGroupOrder,groupRepeatIndices} from "./cascade.js"
+import {rankGroupOrder,groupRepeatIndices,groupRepeatIndices2D} from "./cascade.js"
 import {evaluateDistribution} from "../distributionFitKernel.js"
 
 /* Couleur stable d'un groupe pour le cascade - un degrade dore par numero
@@ -230,24 +230,37 @@ export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null,order=null
    sait pas echantillonner, il ne fait que lire la grille qu'on lui donne, a
    la meme echelle et sur le meme zOffset que le tapis observe.
    --------------------------------------------------------------------- */
-export function buildRankStackTraces(level,{rank=1,order=null,normalize=false,fitSurfaceForGroup=()=>null}={}){
-    if(!level?.groups) return []
-    const traces=[]
-    const ordered=order??rankGroupOrder(level)
-    const groups=level.groups
-    /* une echelle de hauteur COMMUNE a toutes les tranches: c'est elle qui
-       rend les intensites comparables entre groupes - chaque tapis normalise
-       sa forme a sa propre hauteur, mais sa magnitude reste lisible dans le
-       cube, pas juste a l'interieur de sa tranche */
+export const RANK_STACK_HEIGHT=0.28
+export const RANK_STACK_Z_STEP=0.6
+export const RANK_STACK_FIT_LIFT=0.02
+
+export function rankStackGlobalMax(level){
     let globalMax=1
-    for(const group of groups){
+    for(const group of level?.groups??[]){
         for(const formula of group.formulas??[]){
             const value=Number(formula.intensity)||0
             if(value>globalMax) globalMax=value
         }
     }
-    const height=0.28
-    const zStep=0.6
+    return globalMax
+}
+
+export function rankStackHeightValue(intensity,{level=null,normalize=false,groupMax=1,z=1,fit=false,globalMax=null}={}){
+    const maximum=globalMax??rankStackGlobalMax(level)
+    const scale=normalize
+        ?Math.max(Number(groupMax)||0,Number.MIN_VALUE)
+        :Math.max(Number(maximum)||0,Number.MIN_VALUE)
+    const fraction=Math.min(1,Math.max(0,(Number(intensity)||0)/scale))
+    return fraction*RANK_STACK_HEIGHT+(Math.max(1,Number(z)||1)-1)*RANK_STACK_Z_STEP
+        +(fit?RANK_STACK_FIT_LIFT:0)
+}
+
+export function buildRankStackTraces(level,{rank=1,order=null,normalize=false,fitSurfaceForGroup=()=>null}={}){
+    if(!level?.groups) return []
+    const traces=[]
+    const ordered=order??rankGroupOrder(level)
+    const groups=level.groups
+    const globalMax=rankStackGlobalMax(level)
     for(let p=0;p<ordered.length;p++){
         const group=groups[ordered[p]]
         const z=p+1
@@ -255,23 +268,29 @@ export function buildRankStackTraces(level,{rank=1,order=null,normalize=false,fi
         if(!formulas.length) continue
         const groupMax=sampledGroupScale(formulas,null)
         const scale=normalize?groupMax:1
-        /* une grille grossiere par groupe: la premiere dimension du free
-           reste sous forme de ligne, la seconde est depliee en colonnes pour
-           donner une surface lisible (un tapis par groupe, pas une pelote) */
-        const nx=formulas.length
-        const ny=Math.min(6,formulas.length)
+        const coords2D=groupRepeatIndices2D(level,group)
+        const xs1=coords2D?null:groupRepeatIndices(level,group)
+        const cells=formulas.map((formula,index)=>{
+            const ij=coords2D?.[index]??{i:xs1?.[index]??index+1,j:1}
+            return {i:ij.i,j:ij.j,intensity:Number(formula.intensity)||0}
+        })
+        const iMin=Math.min(...cells.map(cell=>cell.i)),iMax=Math.max(...cells.map(cell=>cell.i))
+        const jMin=Math.min(...cells.map(cell=>cell.j)),jMax=Math.max(...cells.map(cell=>cell.j))
+        const nx=iMax-iMin+1,ny=jMax-jMin+1
+        const bins=new Map()
+        for(const cell of cells){
+            const key=`${cell.i},${cell.j}`
+            bins.set(key,(bins.get(key)??0)+cell.intensity)
+        }
         const wave=new Wave(nx,ny,3)
-        wave.labels=["repeat index","intensity",`group ${z}`]
-        const xs=groupRepeatIndices(level,group)
+        wave.labels=["repeat index i","repeat index j","intensity"]
         for(let iy=0;iy<ny;iy++){
+            const j=jMin+iy
             for(let ix=0;ix<nx;ix++){
-                const intensity=(Number(formulas[ix].intensity)||0)/scale
-                wave.core[wave.index(ix,iy,0)]=xs?xs[ix]:ix
-                wave.core[wave.index(ix,iy,1)]=intensity
-                /* la colonne z porte la HAUTEUR (l'intensite): c'est la
-                   colonne que buildSurface projette via surfaceHeightMap.
-                   L'echelonnage en tranches se fait par zOffset, en unites de
-                   hauteur post-mapping, pour que chaque tapis ait sa bande */
+                const i=iMin+ix
+                const intensity=(bins.get(`${i},${j}`)??0)/scale
+                wave.core[wave.index(ix,iy,0)]=i
+                wave.core[wave.index(ix,iy,1)]=j
                 wave.core[wave.index(ix,iy,2)]=intensity
             }
         }
@@ -281,21 +300,18 @@ export function buildRankStackTraces(level,{rank=1,order=null,normalize=false,fi
             wave,
             options:{
                 colormap:"coolwarm",
-                height,
+                height:RANK_STACK_HEIGHT,
+                heightAxis:"y",
                 heightRange:normalize?[0,1]:[0,globalMax],
-                zOffset:(z-1)*zStep,
+                zOffset:(z-1)*RANK_STACK_Z_STEP,
                 opacity:0.8
             }
         }))
-        /* LA SURFACE DU FIT 2D: la grille du modele, echantillonnee par le
-           noeud, monte au-dessus du tapis. Meme scale (normalisee ou pas),
-           meme heightRange, zOffset legerement decale pour que la nappe du
-           modele reste lisible quand elle epouse la forme observee. */
         const fitSurface=fitSurfaceForGroup?.(group)??null
         if(fitSurface&&fitSurface.nx>1&&fitSurface.ny>1&&fitSurface.core){
             const {nx:fsNx,ny:fsNy,core:fsCore}=fitSurface
             const fitWave=new Wave(fsNx,fsNy,3)
-            fitWave.labels=["repeat index i","repeat index j",`group ${z}`]
+            fitWave.labels=["repeat index i","repeat index j","intensity"]
             for(let iy=0;iy<fsNy;iy++){
                 for(let ix=0;ix<fsNx;ix++){
                     const cell=iy*fsNx+ix
@@ -310,9 +326,10 @@ export function buildRankStackTraces(level,{rank=1,order=null,normalize=false,fi
                 wave:fitWave,
                 options:{
                     colormap:"viridis",
-                    height,
+                    height:RANK_STACK_HEIGHT,
+                    heightAxis:"y",
                     heightRange:normalize?[0,1]:[0,globalMax],
-                    zOffset:(z-1)*zStep+0.02,
+                    zOffset:(z-1)*RANK_STACK_Z_STEP+RANK_STACK_FIT_LIFT,
                     opacity:0.55
                 }
             }))

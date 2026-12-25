@@ -33,13 +33,15 @@ export const MODEL_PARAMETERS={
     wesslau:["amplitude","alpha","mu"],
     flory_schulz:["amplitude","a"],
     schulz_zimm:["amplitude","z","Mn"],
-    flory_schulz_2d:["amplitude","a","b"]
+    flory_schulz_2d:["amplitude","a","b"],
+    wesslau_2d:["amplitude","alphaI","muI","alphaJ","muJ","rho"]
 }
 export const MODEL_LABELS={
     wesslau:"Weßlau",
     flory_schulz:"Flory–Schulz",
     schulz_zimm:"Schulz–Zimm",
-    flory_schulz_2d:"Flory–Schulz 2D"
+    flory_schulz_2d:"Flory–Schulz 2D",
+    wesslau_2d:"Weßlau 2D"
 }
 
 /* Les colonnes « métadonnées de groupe », communes à tous les rangs. Le contenu

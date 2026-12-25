@@ -83,3 +83,48 @@ export function groupRepeatIndices(level,group){
     const min=Math.min(...xs)
     return group.formulas.map((formula,index)=>xs[index]-min+1)
 }
+
+
+/* Les DEUX repeat indices d'une formule dans un groupe de rang >= 2 : on
+   decompose le vecteur de stoichiometrie sur la base generatrice du niveau
+   (les deux premiers vecteurs independants), puis on ramene chaque axe a son
+   minimum entier a 1. C'est la grille (i,j) qui porte les surfaces du cube :
+   les deux axes du sol sont les deux repetitions, la hauteur empile
+   l'intensite et la tranche du groupe. */
+export function groupRepeatIndices2D(level,group){
+    const u=level?.vectors?.[0]
+    const v=level?.vectors?.[1]
+    const representative=group?.representative
+    const formulas=group?.formulas
+    if(!Array.isArray(u)||!Array.isArray(v)||!Array.isArray(representative)||!Array.isArray(formulas)) return null
+    let axisA=-1,axisB=-1,det=0
+    for(let a=0;a<u.length-1&&axisA<0;a++){
+        for(let b=a+1;b<u.length;b++){
+            const candidate=Number(u[a])*Number(v[b])-Number(u[b])*Number(v[a])
+            if(Math.abs(candidate)>1e-12){
+                axisA=a
+                axisB=b
+                det=candidate
+                break
+            }
+        }
+    }
+    if(axisA<0||Math.abs(det)<=1e-12) return null
+    const raw=formulas.map(formula=>{
+        const stoichiometry=formula?.stoichiometry
+        if(!Array.isArray(stoichiometry)) return null
+        const dx=(Number(stoichiometry[axisA])||0)-(Number(representative[axisA])||0)
+        const dy=(Number(stoichiometry[axisB])||0)-(Number(representative[axisB])||0)
+        const i=(dx*Number(v[axisB])-dy*Number(v[axisA]))/det
+        const j=(Number(u[axisA])*dy-Number(u[axisB])*dx)/det
+        const ri=Math.round(i),rj=Math.round(j)
+        if(!Number.isSafeInteger(ri)||!Number.isSafeInteger(rj)
+            ||Math.abs(i-ri)>1e-8||Math.abs(j-rj)>1e-8) return null
+        return {i:ri,j:rj}
+    })
+    if(raw.some(value=>value===null)) return null
+    if(!raw.length) return null
+    const iMin=Math.min(...raw.map(value=>value.i))
+    const jMin=Math.min(...raw.map(value=>value.j))
+    return raw.map(value=>({i:value.i-iMin+1,j:value.j-jMin+1}))
+}

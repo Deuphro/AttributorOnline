@@ -609,7 +609,7 @@ async houghTransform({core,params}){
     },
     async distributionFit2D({xi,xj,y,model,initial,lower,upper,options={},maxIterations=300}){
         /* Le kernel 2D des groupes de rang 2 vit dans le pkg
-           (distribution_fit_2d, produit de deux Flory-Schulz). Ce blason
+           (distribution_fit_2d, Flory-Schulz ou Wesslau 2D). Ce blason
            l'appelle et retombe sur le repli JS s'il est obsolète. */
         try{
             await ensureWasm()

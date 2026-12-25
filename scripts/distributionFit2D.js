@@ -1,9 +1,14 @@
 import {computePool} from "./workerPool.js"
 import {evaluateDistribution2D} from "./distributionFit2DKernel.js"
 
-/* Paramètres du modèle produit de deux Flory-Schulz. Le kernel 2D n'a qu'un
-   modèle aujourd'hui ; le nom contient la convention (indices i,j 1-based). */
-const PARAMETER_NAMES_2D=["amplitude","a","b"]
+/* Paramètres par modèle 2D. Le nom contient la convention (indices i,j
+   1-based) : Flory–Schulz est le produit de deux shapes (a sur i, b sur j) ;
+   Wesslau 2D est la log-normale bivariée de Wesslau (alpha/mu par coordonnée
+   et corrélation rho du tenseur de covariance latent). */
+const MODEL_PARAMETER_NAMES_2D={
+    flory_schulz_2d:["amplitude","a","b"],
+    wesslau_2d:["amplitude","alphaI","muI","alphaJ","muJ","rho"]
+}
 const VARIANCE_MODES_2D=["unit","poisson","neyman"]
 
 const asFloat64=(values,name)=>{
@@ -45,24 +50,121 @@ function estimateMarginalShape(values,indices){
     return ratio
 }
 
-function fit2DSettings(xi,xj,y,options){
+/* Estimation des moments d'une log-normale de Wesslau sur un axe : le latent
+   z = ln(coord)/ln(alpha) suit N(mu, mu) en limite de Poisson. On estime donc
+   alpha = exp(Var(ln coord)/E[ln coord]) et mu = E[ln coord]^2/Var(ln coord)
+   en pondérant par l'intensité observée ; le LM affine ensuite. */
+function estimateWesslauMarginal(coords,values){
+    let weight=0
+    let sumT=0
+    for(let k=0;k<coords.length;k++){
+        const coord=coords[k]
+        const y=values[k]
+        if(!(coord>0)||!Number.isFinite(coord)||!(y>0)||!Number.isFinite(y)) continue
+        weight+=y
+        sumT+=y*Math.log(coord)
+    }
+    if(!(weight>0)) return {alpha:1.08,mu:0.1}
+    const meanT=sumT/weight
+    let varianceT=0
+    for(let k=0;k<coords.length;k++){
+        const coord=coords[k]
+        const y=values[k]
+        if(!(coord>0)||!Number.isFinite(coord)||!(y>0)||!Number.isFinite(y)) continue
+        varianceT+=y*(Math.log(coord)-meanT)**2
+    }
+    varianceT/=weight
+    if(!(meanT>0)||!(varianceT>0)||!Number.isFinite(varianceT)){
+        return {alpha:1.08,mu:Math.max(0.1,meanT/Math.log(1.08))}
+    }
+    let alpha=Math.exp(varianceT/meanT)
+    let mu=meanT*meanT/varianceT
+    if(!Number.isFinite(alpha)||!(alpha>1)) alpha=1.08
+    if(!Number.isFinite(mu)||!(mu>0)) mu=0.1
+    alpha=Math.max(1.001,Math.min(10,alpha))
+    mu=Math.max(0.1,Math.min(1e4,mu))
+    return {alpha,mu}
+}
+
+/* Corrélation empirique des résidus latents (z_i - mu_i, z_j - mu_j),
+   pondérée par l'intensité : point de départ du tenseur de covariance. */
+function estimateWesslauCorrelation(xi,xj,y,alphaI,muI,alphaJ,muJ){
+    const logAlphaI=Math.log(alphaI)
+    const logAlphaJ=Math.log(alphaJ)
+    let weight=0
+    let sumII=0
+    let sumJJ=0
+    let sumIJ=0
+    for(let k=0;k<xi.length;k++){
+        const i=xi[k]
+        const j=xj[k]
+        const value=y[k]
+        if(!(i>0)||!(j>0)||!(value>0)||!Number.isFinite(i)||!Number.isFinite(j)
+            ||!Number.isFinite(value)) continue
+        const dI=Math.log(i)/logAlphaI-muI
+        const dJ=Math.log(j)/logAlphaJ-muJ
+        weight+=value
+        sumII+=value*dI*dI
+        sumJJ+=value*dJ*dJ
+        sumIJ+=value*dI*dJ
+    }
+    if(!(weight>0)||!(sumII>0)||!(sumJJ>0)) return 0
+    const rho=sumIJ/Math.sqrt(sumII*sumJJ)
+    if(!Number.isFinite(rho)) return 0
+    return Math.max(-0.9,Math.min(0.9,rho))
+}
+
+function fit2DSettings(model,xi,xj,y,options){
     const variance=options.variance??"poisson"
     if(!VARIANCE_MODES_2D.includes(variance)){
         throw new RangeError(`variance must be one of ${VARIANCE_MODES_2D.join(", ")}`)
     }
+    const names=MODEL_PARAMETER_NAMES_2D[model]
     const maxY=Math.max(...y,1)
-    const amplitudeInitial=Math.max(0.001,maxY)
-    const aInitial=estimateMarginalShape(y,xi)
-    const bInitial=estimateMarginalShape(y,xj)
-    const initial=options.p0??options.initial??[amplitudeInitial,aInitial,bInitial]
-    if(initial.length!==3){
-        throw new RangeError("flory_schulz_2d expects 3 parameters (amplitude, a, b)")
+    let initial
+    let lower
+    let upper
+    if(model==="wesslau_2d"){
+        const estimateI=estimateWesslauMarginal(xi,y)
+        const estimateJ=estimateWesslauMarginal(xj,y)
+        const alphaI=estimateI.alpha
+        const muI=estimateI.mu
+        const alphaJ=estimateJ.alpha
+        const muJ=estimateJ.mu
+        const rho=estimateWesslauCorrelation(xi,xj,y,alphaI,muI,alphaJ,muJ)
+        let maxDensity=0
+        for(let k=0;k<xi.length;k++){
+            const density=evaluateDistribution2D("wesslau_2d",xi[k],xj[k],
+                [1,alphaI,muI,alphaJ,muJ,rho],{})
+            if(density>maxDensity) maxDensity=density
+        }
+        const amplitudeInitial=maxDensity>0?maxY/maxDensity:maxY
+        initial=[amplitudeInitial,alphaI,muI,alphaJ,muJ,rho]
+        lower=[0,1.000001,1e-6,1.000001,1e-6,-0.999999]
+        upper=[Math.max(maxY*1e12+1,amplitudeInitial*20),20,
+            Math.max(muI*20,100),20,Math.max(muJ*20,100),0.999999]
+    }else{
+        const amplitudeInitial=maxY
+        const aInitial=estimateMarginalShape(y,xi)
+        const bInitial=estimateMarginalShape(y,xj)
+        initial=[amplitudeInitial,aInitial,bInitial]
+        lower=[0,1e-6,1e-6]
+        upper=[maxY*1e6+1,1-1e-8,1-1e-8]
     }
-    const lowerAccess=(name,fallback)=>Number(options.bounds?.[name]?.[0]??fallback)
-    const upperAccess=(name,fallback)=>Number(options.bounds?.[name]?.[1]??fallback)
-    const lower=[lowerAccess("amplitude",0),lowerAccess("a",1e-6),lowerAccess("b",1e-6)]
-    const upper=[upperAccess("amplitude",maxY*1e6+1),upperAccess("a",1-1e-8),upperAccess("b",1-1e-8)]
-    return {initial:Array.from(initial,Number),lower,upper,variance}
+    initial=options.p0??options.initial??initial
+    if(initial.length!==names.length){
+        throw new RangeError(`${model} expects ${names.length} parameters (${names.join(", ")})`)
+    }
+    const lowerResolved=names.map((name,index)=>
+        Number(options.bounds?.[name]?.[0]??lower[index]))
+    const upperResolved=names.map((name,index)=>
+        Number(options.bounds?.[name]?.[1]??upper[index]))
+    return {
+        initial:Array.from(initial,Number),
+        lower:lowerResolved,
+        upper:upperResolved,
+        variance
+    }
 }
 
 /* Échantillonne la surface prédite sur une grille dense rectangulaire. Le
@@ -76,11 +178,12 @@ export function sampleSurface2D(result,{iMin,iMax,jMin,jMax,samples=20}={}){
     const m0=Number(result?.m0??0)
     const massUnit=Number(result?.massUnit??1)
     const options={...result?.options??{}}
+    const model=result?.model??"flory_schulz_2d"
     for(let iy=0;iy<ny;iy++){
         const j=jMin+(jMax-jMin)*(ny>1?iy/(ny-1):0)
         for(let ix=0;ix<nx;ix++){
             const i=iMin+(iMax-iMin)*(nx>1?ix/(nx-1):0)
-            const predicted=evaluateDistribution2D("flory_schulz_2d",i,j,result.parameterVector,options)
+            const predicted=evaluateDistribution2D(model,i,j,result.parameterVector,options)
             const index=iy*nx+ix
             core[index]=i
             core[count+index]=j
@@ -91,7 +194,8 @@ export function sampleSurface2D(result,{iMin,iMax,jMin,jMax,samples=20}={}){
 }
 
 export async function fitDistribution2D(xiValues,xjValues,yValues,{model,...options}={}){
-    if(model!=="flory_schulz_2d") throw new TypeError(`Unknown 2D model "${model}"`)
+    const parameterNames=MODEL_PARAMETER_NAMES_2D[model]
+    if(!parameterNames) throw new TypeError(`Unknown 2D model "${model}"`)
     const xi=asFloat64(xiValues,"xi")
     const xj=asFloat64(xjValues,"xj")
     const yInput=asFloat64(yValues,"y")
@@ -108,14 +212,27 @@ export async function fitDistribution2D(xiValues,xjValues,yValues,{model,...opti
             valid.push({i,j,y})
         }
     }
-    if(valid.length<3) throw new RangeError("flory_schulz_2d needs at least 3 valid grid points")
+    const parameterCount=parameterNames.length
+    if(valid.length<parameterCount){
+        throw new RangeError(`${model} needs at least ${parameterCount} valid grid points`)
+    }
     const xiSorted=Float64Array.from(valid,point=>point.i)
     const xjSorted=Float64Array.from(valid,point=>point.j)
     const yOriginal=Float64Array.from(valid,point=>point.y)
     const yScale=options.normalizeY===false?1:yOriginal.reduce((maximum,value)=>Math.max(maximum,value),0)||1
     const y=new Float64Array(valid.length)
     for(let index=0;index<valid.length;index++) y[index]=yOriginal[index]/yScale
-    const settings=fit2DSettings(xiSorted,xjSorted,y,options)
+    const settings=fit2DSettings(model,xiSorted,xjSorted,y,options)
+    if(settings.lower[0]<0){
+        throw new RangeError("amplitude must be bounded at or above zero")
+    }
+    if(model==="wesslau_2d"
+        &&(settings.lower[1]<=1||settings.lower[2]<=0
+            ||settings.lower[3]<=1||settings.lower[4]<=0
+            ||settings.lower[5]<=-1||settings.upper[5]>=1)){
+        throw new RangeError(
+            "Wesslau 2D bounds require alphaI > 1, muI > 0, alphaJ > 1, muJ > 0 and -1 < rho < 1")
+    }
     if(settings.lower.some((value,index)=>!Number.isFinite(value)||value>=settings.upper[index])
         ||settings.upper.some(value=>!Number.isFinite(value))
         ||settings.initial.some((value,index)=>!Number.isFinite(value)||value<settings.lower[index]
@@ -145,7 +262,6 @@ export async function fitDistribution2D(xiValues,xjValues,yValues,{model,...opti
         chi2+=residual*residual/Math.max(Number.isFinite(variance)?variance:0,1e-12)
         totalVariance+=(yOriginal[index]-mean)**2
     }
-    const parameterCount=3
     const dof=yOriginal.length-parameterCount
     const chi2Red=dof>0?chi2/dof:null
     const pValue=dof>0?chiSquareSurvival2D(dof,chi2):null
@@ -157,7 +273,7 @@ export async function fitDistribution2D(xiValues,xjValues,yValues,{model,...opti
     const massUnit=Number(options.massUnit??1)
     return {
         model,
-        parameters:Object.fromEntries(PARAMETER_NAMES_2D.map((name,index)=>[name,parameters[index]])),
+        parameters:Object.fromEntries(parameterNames.map((name,index)=>[name,parameters[index]])),
         parameterVector:Float64Array.from(parameters),
         xi:xiSorted,xj:xjSorted,y:yOriginal,yPred:predictions,
         sse,rmse:Math.sqrt(sse/yOriginal.length),

@@ -8,8 +8,8 @@ import {Formula,Stoichiometry,FormulaCollection} from "../chemistry.js"
 import {CE,stylize} from "../util.js"
 import {traceColor,prettyNotation} from "./formulaCollectionHelpers.js"
 import {VirtualSortTable} from "./VirtualSortTable.js"
-import {rankGroupOrder,groupIndex,groupRepeatIndices,rankDisplayOrder} from "../stoich/cascade.js"
-import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent,cascadeGroupColor,groupNormalizationScale} from "../stoich/cascadeTraces.js"
+import {rankGroupOrder,groupIndex,groupRepeatIndices,groupRepeatIndices2D,rankDisplayOrder} from "../stoich/cascade.js"
+import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent,cascadeGroupColor,groupNormalizationScale,rankStackGlobalMax,rankStackHeightValue} from "../stoich/cascadeTraces.js"
 import {generalGroupFormula} from "../stoich/groupFormula.js"
 import {rankTableRows,QUALITY_METRICS,GROUP_COLUMNS} from "../stoich/rankTable.js"
 import {SOCKET} from "../socketTypes.js"
@@ -512,16 +512,25 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const level=this.rankLevel(rank)
         if(!level?.groups?.length) return []
         const order=this.rankSortOrder(rank)
+        const normalized=this.rankCubeView(rank).normalize===true
+        const globalMax=rank>1?rankStackGlobalMax(level):1
         const candidates=[]
         for(let p=0;p<level.groups.length;p++){
             const group=level.groups[order[p]]
             const z=p+1
             const xs=groupRepeatIndices(level,group)
+            const coords2D=rank>1?groupRepeatIndices2D(level,group):null
+            const groupMax=rank>1?groupNormalizationScale(group,null):1
             for(let i=0;i<(group.formulas??[]).length;i++){
+                const formula=group.formulas[i]
+                const rawIntensity=Number(formula?.intensity)||0
+                const stackedHeight=rank>1
+                    ?rankStackHeightValue(rawIntensity,{normalize:normalized,groupMax,globalMax,z})
+                    :z
                 candidates.push({
-                    x:xs?.[i]??i,
-                    y:Number(group.formulas[i]?.intensity)||0,
-                    z,
+                    x:rank>1?(coords2D?.[i]?.i??xs?.[i]??i+1):(xs?.[i]??i),
+                    y:rank>1?stackedHeight:rawIntensity,
+                    z:rank>1?(coords2D?.[i]?.j??1):z,
                     group,
                     level,
                     rank
@@ -1178,9 +1187,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     ensureRankCube(entry){
         if(entry.plot) return entry
         entry.plot=new Plot3DWebGL([],`Rank ${entry.rank}`,this.origin,entry.host)
-        entry.plot.axisLabels={
-            x:"repeat index",y:"intensity",z:entry.rank===1?"group number":"group"
-        }
+        entry.plot.axisLabels=entry.rank===1
+            ?{x:"repeat index",y:"intensity",z:"group number"}
+            :{x:"repeat index i",y:"intensity + group",z:"repeat index j"}
         entry.toolbar=this.buildCubeToolbar(entry.plot,{
             state:()=>{
                 const view=this.parameters.rankViews?.[entry.rank]
@@ -1274,7 +1283,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         entry.plot.setTraces(traces)
         entry.plot.axisLabels=rank===1
             ?{x:"repeat index",y:normalize?"intensity (norm.)":"intensity",z:"group number"}
-            :{x:"x",y:normalize?"intensity (norm.)":"y",z:"group"}
+            :{x:"repeat index i",
+                y:normalize?"intensity + group (norm.)":"intensity + group",
+                z:"repeat index j"}
         /* un setTraces recrée les matériaux : ré-applique le dim du focus
            (hover/coche) sur les traces fraîchement montées */
         this.applyRankCubeDim()
@@ -1318,7 +1329,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 const z=groupIndex(level.groups.indexOf(group),order)
                 const ids=rank===1
                     ?[`cascade/rank${rank}/g${z}`,`cascade/rank${rank}/g${z}/fit`]
-                    :[`stack/rank${rank}/g${z}`]
+                    :[`stack/rank${rank}/g${z}`,`stack/rank${rank}/g${z}/fit`]
                 for(const id of ids) multipliers[id]=RANK_DIM_OPACITY
             }
             entry.plot.setTraceOpacities(multipliers)
@@ -2420,7 +2431,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const model=CE("select",{},[])
         const models=rank===1
             ?[["wesslau","Weßlau"],["flory_schulz","Flory–Schulz"],["schulz_zimm","Schulz–Zimm"]]
-            :[["flory_schulz_2d","Flory–Schulz 2D"]]
+            :[["flory_schulz_2d","Flory–Schulz 2D"],["wesslau_2d","Weßlau 2D"]]
         for(const [value,label] of models){
             model.appendChild(CE("option",{value},[label]))
         }
@@ -2676,8 +2687,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     parameterNamesForModel(model){
         const parameters=model==="wesslau"?["alpha","mu","amplitude"]
             :model==="flory_schulz_2d"?["a","b","amplitude"]
-                :model==="flory_schulz"?["a","amplitude"]
-                    :["z","Mn","amplitude"]
+                :model==="wesslau_2d"?["alphaI","muI","alphaJ","muJ","rho","amplitude"]
+                    :model==="flory_schulz"?["a","amplitude"]
+                        :["z","Mn","amplitude"]
         return [...parameters,...this.qualityParameterNames()]
     }
 
@@ -2839,38 +2851,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
        décomposition n'est pas entière (treillis non primitif), le groupe n'a
        pas de grille exploitable et on renvoie null. */
     fitPointsForGroup2D(level,group){
-        const u=level.vectors?.[0]
-        const v=level.vectors?.[1]
-        if(!u||!v) return null
-        let axisA=-1
-        let axisB=-1
-        let det=0
-        for(let a=0;a<u.length-1&&axisA<0;a++){
-            for(let b=a+1;b<u.length;b++){
-                const candidate=u[a]*v[b]-u[b]*v[a]
-                if(Math.abs(candidate)>1e-12){
-                    axisA=a
-                    axisB=b
-                    det=candidate
-                    break
-                }
-            }
-        }
-        if(axisA<0||Math.abs(det)<=1e-12) return null
-        const coefficients=group.formulas.map(point=>{
-            const dx=point.stoichiometry[axisA]-group.representative[axisA]
-            const dy=point.stoichiometry[axisB]-group.representative[axisB]
-            return {
-                i:(dx*v[axisB]-dy*v[axisA])/det,
-                j:(u[axisA]*dy-u[axisB]*dx)/det
-            }
-        })
-        if(coefficients.some(value=>!Number.isSafeInteger(Math.round(value.i))
-            ||Math.abs(value.i-Math.round(value.i))>1e-8
-            ||!Number.isSafeInteger(Math.round(value.j))
-            ||Math.abs(value.j-Math.round(value.j))>1e-8)) return null
-        const first=coefficients.reduce((minimum,value)=>
-            Math.min(minimum,Math.round(value.i),Math.round(value.j)),Infinity)
+        const pairs=groupRepeatIndices2D(level,group)
+        if(!pairs) return null
         const pattern=this.parsePattern(level.patternTexts[0])
         const massUnit=Math.abs(Number(pattern?.mass))
         const basePoint=group.formulas[0]
@@ -2879,9 +2861,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const m0=Math.max(1e-6,baseMass-2*massUnit)
         const intensityByIndex=new Map()
         group.formulas.forEach((point,index)=>{
-            const coefficient=coefficients[index]
-            const i=Math.round(coefficient.i)-first+1
-            const j=Math.round(coefficient.j)-first+1
+            const {i,j}=pairs[index]
             const key=`${i},${j}`
             const bin=intensityByIndex.get(key)??{i,j,value:0}
             for(const target of point.targets){
@@ -3860,20 +3840,36 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         return targets
     }
 
-    /* A group in the coordinate system of a rank cube: x=repeat index,
-       y=intensity, z=tranche (the order position of the group). The fit
-       polyline, when the group has one, rides the same z. The tranche comes
-       from the SAME order the traces use (rankSortOrder), so a re-sorted
-       table re-z's the highlight at the same time the cube re-z's. */
+    /* Rank 1: x=repeat index, y=intensity, z=tranche. Rank 2+: x=i, y=j,
+       z=intensity plus the group's stack offset, matching the surface
+       mapping in buildRankStackTraces. The tranche comes from the SAME
+       order the traces use (rankSortOrder), so a re-sorted table re-z's
+       the highlight at the same time the cube re-z's. */
     rankCubeHighlight(level,group,rank,color){
         const order=this.rankSortOrder(rank)
         const z=groupIndex(level.groups.indexOf(group),order)
+        const normalized=this.rankCubeView(rank).normalize===true
+        if(rank>1){
+            const coords2D=groupRepeatIndices2D(level,group)
+            const xs=groupRepeatIndices(level,group)
+            const groupMax=groupNormalizationScale(group,null)
+            const globalMax=rankStackGlobalMax(level)
+            const points=(group.formulas??[]).map((formula,index)=>{
+                const intensity=Number(formula.intensity)||0
+                return {
+                    x:coords2D?.[index]?.i??xs?.[index]??index+1,
+                    y:rankStackHeightValue(intensity,{normalize:normalized,groupMax,globalMax,z}),
+                    z:coords2D?.[index]?.j??1,
+                    color
+                }
+            })
+            return {points,lines:[],planes:[]}
+        }
         const xs=groupRepeatIndices(level,group)
         const fit=this.fitMapForRank(rank).get(group.key)??null
         const validFit=fit&&!fit.error&&fit.x?.length>1&&fit.yPred?.length===fit.x.length
             ?fit
             :null
-        const normalized=this.rankCubeView(rank).normalize===true
         const scale=normalized?groupNormalizationScale(group,validFit):1
         const points=(group.formulas??[]).map((formula,index)=>({
             x:xs?xs[index]:index,

@@ -22,20 +22,44 @@ const INITIAL=Float64Array.from([1,0.5,0.5])
 const LOWER=Float64Array.from([0,1e-6,1e-6])
 const UPPER=Float64Array.from([1e6,1-1e-8,1-1e-8])
 
-const throughRust=(variance,massWeighted=false,data=null)=>{
+const throughRust=(variance,massWeighted=false,data=null,model="flory_schulz_2d",
+    init=INITIAL,lo=LOWER,hi=UPPER,xival=xi,xjval=xj,yval=y)=>{
     const result=distribution_fit_2d(
-        Float64Array.from(xi),Float64Array.from(xj),Float64Array.from(data??y),"flory_schulz_2d",
-        INITIAL,LOWER,UPPER,massWeighted,variance,300
+        Float64Array.from(xival),Float64Array.from(xjval),Float64Array.from(data??yval),model,
+        init,lo,hi,massWeighted,variance,300
     )
     const output={parameters:Array.from(result.parameters),sse:result.sse,yPred:Array.from(result.y_pred)}
     result.free()
     return output
 }
-const throughJS=(variance,massWeighted=false,data=null)=>fitDistribution2DKernelJS({
-    xi:Float64Array.from(xi),xj:Float64Array.from(xj),y:Float64Array.from(data??y),
-    model:"flory_schulz_2d",initial:INITIAL,lower:LOWER,upper:UPPER,
+const throughJS=(variance,massWeighted=false,data=null,model="flory_schulz_2d",
+    init=INITIAL,lo=LOWER,hi=UPPER,xival=xi,xjval=xj,yval=y)=>fitDistribution2DKernelJS({
+    xi:Float64Array.from(xival),xj:Float64Array.from(xjval),y:Float64Array.from(data??yval),
+    model,initial:init,lower:lo,upper:hi,
     options:{variance,massWeighted}
 })
+
+/* Grille 6×5 d'une Wesslau 2D bivariée exacte (tenseur de covariance complet). */
+const walphaI=1.3,wmuI=3,walphaJ=1.4,wmuJ=2.5,wrho=0.65,wamplitude=25
+const wxi=[],wxj=[],wy=[]
+const wVarianceI=wmuI,wVarianceJ=wmuJ
+const wCovariance=wrho*Math.sqrt(wVarianceI*wVarianceJ)
+const wDeterminant=wVarianceI*wVarianceJ-wCovariance*wCovariance
+for(let i=1;i<=6;i++){
+    for(let j=1;j<=5;j++){
+        wxi.push(i)
+        wxj.push(j)
+        const dI=Math.log(i)/Math.log(walphaI)-wmuI
+        const dJ=Math.log(j)/Math.log(walphaJ)-wmuJ
+        const quadratic=(wVarianceJ*dI*dI-2*wCovariance*dI*dJ+
+            wVarianceI*dJ*dJ)/wDeterminant
+        wy.push(wamplitude/(i*j*Math.log(walphaI)*Math.log(walphaJ)*
+            2*Math.PI*Math.sqrt(wDeterminant))*Math.exp(-0.5*quadratic))
+    }
+}
+const WESSLAU_INITIAL=Float64Array.from([1,1.2,3.5,1.25,3,0.5])
+const WESSLAU_LOWER=Float64Array.from([0,1.000001,1e-6,1.000001,1e-6,-0.999999])
+const WESSLAU_UPPER=Float64Array.from([1e9,20,1000,20,1000,0.999999])
 
 for(const mode of ["unit","poisson","neyman"]){
     test(`distribution_fit_2d parity (${mode}) on an exact surface`,()=>{
@@ -70,6 +94,31 @@ test("distribution_fit_2d parity on mass-weighted surfaces",()=>{
             `mass-weighted parameter ${i}: rust ${rust.parameters[i]} vs js ${js.parameters[i]}`)
     }
 })
+
+for(const mode of ["unit","poisson","neyman"]){
+    test(`distribution_fit_2d parity (${mode}) on an exact Wesslau 2D surface`,()=>{
+        const options=["wesslau_2d",WESSLAU_INITIAL,WESSLAU_LOWER,WESSLAU_UPPER,
+            wxi,wxj,wy]
+        const rust=throughRust(mode,false,null,...options)
+        const js=throughJS(mode,false,null,...options)
+        assert.equal(rust.parameters.length,6)
+        assert.equal(rust.parameters.length,js.parameters.length)
+        for(let i=0;i<rust.parameters.length;i++){
+            const scale=Math.max(Math.abs(rust.parameters[i]),1)
+            assert.ok(Math.abs(rust.parameters[i]-js.parameters[i])<1e-4*scale,
+                `${mode} Wesslau parameter ${i}: rust ${rust.parameters[i]} vs js ${js.parameters[i]}`)
+        }
+        const sseScale=Math.max(rust.sse,js.sse,1)
+        assert.ok(Math.abs(rust.sse-js.sse)<1e-3*sseScale,
+            `${mode} Wesslau sse: rust ${rust.sse} vs js ${js.sse}`)
+        assert.equal(rust.yPred.length,js.yPred.length)
+        for(let i=0;i<rust.yPred.length;i++){
+            const scale=Math.max(Math.abs(rust.yPred[i])+Math.abs(js.yPred[i]),1)
+            assert.ok(Math.abs(rust.yPred[i]-js.yPred[i])<1e-3*scale,
+                `${mode} Wesslau yPred[${i}]: rust ${rust.yPred[i]} vs js ${js.yPred[i]}`)
+        }
+    })
+}
 
 test("both circuits reject unknown models and ragged arrays",()=>{
     assert.throws(()=>distribution_fit_2d(

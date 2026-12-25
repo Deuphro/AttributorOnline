@@ -12,7 +12,7 @@
    vraies — c'est ce que Plot3DWebGL projettera.
    ===================================================================== */
 import {Wave,Segment3DTrace,SurfaceTrace} from "../formats.js"
-import {rankGroupOrder,groupIndex,groupRepeatIndices,rankDisplayOrder} from "./cascade.js"
+import {rankGroupOrder,groupIndex,groupRepeatIndices,groupRepeatIndices2D,rankDisplayOrder} from "./cascade.js"
 import {rankTableRows,sortRankRows,QUALITY_METRICS} from "./rankTable.js"
 import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent,groupNormalizationScale} from "./cascadeTraces.js"
 import {generalGroupFormula} from "./groupFormula.js"
@@ -48,6 +48,23 @@ const level={
         {key:"g3",representative:[2,0,0],formulas:[
             formula("E",20,[2,0,0],2),
             formula("F",30,[2,1,0],1)
+        ]}
+    ]
+}
+const rank2Level={
+    rank:2,
+    vectors:[[0,1,0],[0,0,1]],
+    groups:[
+        {key:"g2",representative:[0,0,0],color:"#ff0000",
+            formulas:[
+                formula("A",10,[0,1,1],3),
+                formula("B",40,[0,2,1],2),
+                formula("C",90,[0,1,2],1)
+            ]},
+        {key:"g1",representative:[1,0,0],formulas:[formula("D",5,[1,0,0],1)]},
+        {key:"g3",representative:[2,0,0],formulas:[
+            formula("E",20,[2,1,1],2),
+            formula("F",30,[2,2,1],1)
         ]}
     ]
 }
@@ -99,6 +116,12 @@ test("groupRepeatIndices relit le générateur du rang",()=>{
 test("groupRepeatIndices tombe en null sans générateur exploitable",()=>{
     const bare={representative:[0,0],formulas:[formula("Z",1,[0,0],1)]}
     ok(groupRepeatIndices({},bare)===null,"no vectors → null")
+})
+test("groupRepeatIndices2D extrait la grille entiere (i,j) sur les deux generateurs",()=>{
+    const pairs=groupRepeatIndices2D(rank2Level,rank2Level.groups[0])
+    ok(Array.isArray(pairs),"a rank-2 group must expose a 2D grid")
+    ok(pairs.map(pair=>`${pair.i},${pair.j}`).join(" ")==="1,1 2,1 1,2",
+        `expected the (i,j) grid 1,1 / 2,1 / 1,2, got ${pairs.map(pair=>`${pair.i},${pair.j}`).join(" ")}`)
 })
 
 console.log("rankTable.js — les lignes par rang")
@@ -244,7 +267,7 @@ test("buildCascadeTraces normalise chaque groupe et son fit sur son propre maxim
         "the exported group scale includes both formulas and sampled fit")
 })
 test("buildRankStackTraces normalise chaque tapis a sa propre hauteur",()=>{
-    const traces=buildRankStackTraces(level,{rank:2,normalize:true})
+    const traces=buildRankStackTraces(rank2Level,{rank:2,normalize:true})
     const surfaces=traces.filter(trace=>trace instanceof SurfaceTrace)
     ok(surfaces.length===3,"all rank-2 carpets remain present")
     for(const surface of surfaces){
@@ -253,7 +276,7 @@ test("buildRankStackTraces normalise chaque tapis a sa propre hauteur",()=>{
         const nx=surface.wave.dims[0],ny=surface.wave.dims[1]
         let top=0
         for(let ix=0;ix<nx;ix++){
-            for(let iy=0;iy<ny;iy++) top=Math.max(top,surface.wave.core[surface.wave.index(ix,iy,1)])
+            for(let iy=0;iy<ny;iy++) top=Math.max(top,surface.wave.core[surface.wave.index(ix,iy,2)])
         }
         close(top,1,1e-9,`${surface.id} carpet peaks at 1, got ${top}`)
     }
@@ -267,8 +290,8 @@ test("generalGroupFormula compose representant et motifs cumulatifs",()=>{
         "cumulative patterns get distinct free indices")
     ok(prettyNotation("N4H5(CH2)i")==="N₄H₅(CH₂)i","the HUD renders counts as subscripts")
 })
-test("buildRankStackTraces produit un tapis par groupe pour les rangs supérieurs",()=>{
-    const traces=buildRankStackTraces(level,{rank:2})
+test("buildRankStackTraces produit un tapis par groupe pour les rangs superieurs",()=>{
+    const traces=buildRankStackTraces(rank2Level,{rank:2})
     const surfaces=traces.filter(trace=>trace instanceof SurfaceTrace)
     ok(surfaces.length===3,`rank 2 stack has one carpet per group, got ${surfaces.length}`)
     const first=surfaces[0]
@@ -277,6 +300,25 @@ test("buildRankStackTraces produit un tapis par groupe pour les rangs supérieur
     const second=surfaces[1]
     ok(second.options.zOffset===0.6,"each carpet rides an offset tranche")
     close(second.options.heightRange[0],0,1e-12,"the global min stays zero")
+})
+test("le tapis observe pose les deux repeat index au sol et empile l'intensite en hauteur",()=>{
+    const traces=buildRankStackTraces(rank2Level,{rank:2})
+    const surface=traces.find(trace=>trace instanceof SurfaceTrace&&trace.id==="stack/rank2/g1")
+    ok(surface,"the richest group has an observed surface")
+    ok(surface.wave.dims[0]===2&&surface.wave.dims[1]===2,
+        `expected a 2x2 (i,j) grid, got ${surface.wave.dims.slice(0,2)}`)
+    const at=(ix,iy,column)=>surface.wave.core[surface.wave.index(ix,iy,column)]
+    close(at(0,0,0),1,1e-12,"x is repeat index i")
+    close(at(1,0,0),2,1e-12,"second column of the grid is i+1")
+    close(at(0,0,1),1,1e-12,"y is repeat index j")
+    close(at(0,1,1),2,1e-12,"second row of the grid is j+1")
+    close(at(0,0,2),10,1e-12,"height is the intensity at (1,1)")
+    close(at(1,0,2),40,1e-12,"height is the intensity at (2,1)")
+    close(at(0,1,2),90,1e-12,"height is the intensity at (1,2)")
+    close(at(1,1,2),0,1e-12,"an empty grid cell sits on the floor")
+    ok(surface.wave.labels[0]==="repeat index i"&&surface.wave.labels[1]==="repeat index j",
+        "the two ground axes are named as the two repeated indices")
+    ok(surface.options.heightAxis==="y","the combined intensity/stack axis is the vertical Y axis")
 })
 test("cascadeBoxExtent garde x/y au cube et étire z selon le nombre de tranches",()=>{
     /* Le niveau de TEST : 3 groupes (zSpan=2) et des repeat indices 1..3
@@ -365,7 +407,7 @@ test("buildRankStackTraces ajoute la surface du fit 2D par-dessus le tapis",()=>
         }
     }
     const fitSurfaceForGroup=group=>group.key==="g2"?{nx:fsNx,ny:fsNy,core}:null
-    const traces=buildRankStackTraces(level,{rank:2,fitSurfaceForGroup})
+    const traces=buildRankStackTraces(rank2Level,{rank:2,fitSurfaceForGroup})
     const surfaces=traces.filter(trace=>trace instanceof SurfaceTrace)
     ok(surfaces.length===4,"three carpets + one fit surface")
     const fitTrace=traces.find(trace=>trace instanceof SurfaceTrace&&trace.id.endsWith("/fit"))
@@ -378,6 +420,7 @@ test("buildRankStackTraces ajoute la surface du fit 2D par-dessus le tapis",()=>
         "fit wave columns keep i then j")
     close(fitTrace.options.zOffset,0.02,1e-12,"the fit surface floats just above its carpet")
     ok(fitTrace.options.colormap==="viridis","distinct colormap for the model surface")
+    ok(fitTrace.options.heightAxis==="y","the fit surface also grows along the vertical Y axis")
 })
 console.log("")
 if(failures.length){

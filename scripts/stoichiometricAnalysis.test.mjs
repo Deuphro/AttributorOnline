@@ -5,6 +5,7 @@ import {Wave} from "./formats.js"
 import {Element,Formula} from "./chemistry.js"
 import {methodBody} from "./sourceBody.mjs"
 import {columnLatticeBasis,quotientRepresentative} from "./math/integerLattice.js"
+import {groupRepeatIndices2D} from "./stoich/cascade.js"
 
 const here=dirname(fileURLToPath(import.meta.url))
 const source=readFileSync(join(here,"nodes/StoichiometricAnalysisNode.js"),"utf8")
@@ -114,7 +115,7 @@ if(!fitData||fitData.x.length!==2||fitData.y.join(",")!=="7,10"||fitData.x.join(
     throw new Error(`rank-one repeat indices or intensities were extracted incorrectly: ${JSON.stringify(fitData)}`)
 }
 console.log("rank-one groups expose repeat indices, target intensities and mass conversion")
-const fitPoints2D=new Function(`return function(level,group){${extractMethod("fitPointsForGroup2D")}}`)()
+const fitPoints2D=new Function("groupRepeatIndices2D",`return function(level,group){${extractMethod("fitPointsForGroup2D")}}`)(groupRepeatIndices2D)
 const secondLevel=recomputeContext.projectionLevels[1]
 const fitGrid=fitPoints2D.call(recomputeContext,secondLevel,secondLevel.groups[0])
 /* La position absolue de la grille dépend du représentant du quotient (où le

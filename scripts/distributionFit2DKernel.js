@@ -5,28 +5,59 @@
    est reproducible par deux indices entiers le long des deux vecteurs du
    niveau. On suppose que l'intensité se factorise — deux dimensions de
    répétition indépendantes — donc que la surface est le PRODUIT de deux
-   distributions univariées, une par axe. Modèle initial : produit de deux
-   Flory-Schulz (shapes `a` sur i, `b` sur j), même langage que le 1D.
+   distributions univariées, une par axe. Modèles : produit de deux
+   Flory-Schulz (shapes `a` sur i, `b` sur j) ou log-normale bivariée de
+   Wesslau (`alphaI`/`muI`, `alphaJ`/`muJ`, corrélation `rho`), même langage
+   que le 1D.
 
    I(i,j) = A·(1-a)·a^(i-1) · (1-b)·b^(j-1)      (number)
    I(i,j) = A·i·j·(1-a)·a^(i-1) · (1-b)·b^(j-1)  (mass)
+   I(i,j) = A·f_W(i,j; alphaI, muI, alphaJ, muJ, rho)  (Wesslau 2D bivarié)
 
    Le reste est le jumeau du kernel 1D : Levenberg-Marquardt pondéré
    (unit / Poisson / Neyman), Jacobien par dérivées finies, bornes.
    ===================================================================== */
 
 /* La valeur prédite d'une case (i,j) — le PRODUIT des deux marginales.
-   `i` et `j` sont les indices 1-based du groupe. options:
-   {distribution:"number"|"mass", massWeighted}. */
+   `i` et `j` sont les indices 1-based du groupe. Modèles :
+   - `flory_schulz_2d` : produit de deux Flory-Schulz (A, a, b) ;
+   - `wesslau_2d` : log-normale bivariée de Wesslau
+     (A, alphaI, muI, alphaJ, muJ, rho), même paramétrage latent que la
+     Wesslau 1D (coordonnée m0 = 1, variance en limite de Poisson = mu) avec
+     tenseur de covariance [[muI, rho·√(muI·muJ)], [rho·√(muI·muJ), muJ]].
+   options: {distribution:"number"|"mass", massWeighted}. */
 export function evaluateDistribution2D(model,i,j,params,options={}){
-    const [amplitude=0,shapeA=0,shapeB=0]=params
-    if(model!=="flory_schulz_2d") throw new TypeError(`Unknown 2D distribution model: ${model}`)
-    if(i<1||j<1||!(amplitude>=0)||!(shapeA>0&&shapeA<1)||!(shapeB>0&&shapeB<1)) return 0
-    const pA=(1-shapeA)*Math.pow(shapeA,i-1)
-    const pB=(1-shapeB)*Math.pow(shapeB,j-1)
-    const weight=options.massWeighted===true||options.distribution==="mass"
-        ?i*j:1
-    return amplitude*weight*pA*pB
+    if(model!=="flory_schulz_2d"&&model!=="wesslau_2d"){
+        throw new TypeError(`Unknown 2D distribution model: ${model}`)
+    }
+    const amplitude=params[0]??0
+    if(i<1||j<1||!Number.isFinite(i)||!Number.isFinite(j)||!(amplitude>=0)) return 0
+    if(model==="flory_schulz_2d"){
+        const [,shapeA=0,shapeB=0]=params
+        if(!(shapeA>0&&shapeA<1)||!(shapeB>0&&shapeB<1)) return 0
+        const pA=(1-shapeA)*Math.pow(shapeA,i-1)
+        const pB=(1-shapeB)*Math.pow(shapeB,j-1)
+        const weight=options.massWeighted===true||options.distribution==="mass"
+            ?i*j:1
+        return amplitude*weight*pA*pB
+    }
+    const [,alphaI=0,muI=0,alphaJ=0,muJ=0,rho=0]=params
+    if(!(alphaI>1)||!(muI>0)||!(alphaJ>1)||!(muJ>0)||!(rho>-1&&rho<1)) return 0
+    const logAlphaI=Math.log(alphaI)
+    const logAlphaJ=Math.log(alphaJ)
+    const latentI=Math.log(i)/logAlphaI
+    const latentJ=Math.log(j)/logAlphaJ
+    const varianceI=muI
+    const varianceJ=muJ
+    const covariance=rho*Math.sqrt(varianceI*varianceJ)
+    const determinant=varianceI*varianceJ-covariance*covariance
+    if(!(determinant>0)||!Number.isFinite(determinant)) return 0
+    const dI=latentI-muI
+    const dJ=latentJ-muJ
+    const quadratic=(varianceJ*dI*dI-2*covariance*dI*dJ+varianceI*dJ*dJ)/determinant
+    const tau=2*Math.PI
+    return amplitude/(i*j*logAlphaI*logAlphaJ*tau*Math.sqrt(determinant))*
+        Math.exp(-0.5*quadratic)
 }
 
 /* Poids de variance — l'homologue exact de varianceWeight du kernel 1D. */
