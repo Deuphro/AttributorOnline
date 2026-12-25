@@ -344,6 +344,41 @@ test("sortRankRows trie croissant puis décroissant sur une colonne numérique",
     ok(desc.map(r=>r.formulaCount).join(",")==="3,2,1",`desc: ${desc.map(r=>r.formulaCount)}`)
     ok(desc[0].groupNumber===1&&asc[2].groupNumber===1,"the identity of the rows survives")
 })
+test("rankTableRows expose modèle 2D et paramètres a/b",()=>{
+    const fit={model:"flory_schulz_2d",error:null,parameters:{amplitude:2.5,a:0.4,b:0.9},
+        sse:1.2,rmse:0.6,r2:0.99,aic:10,aicc:12,bic:11}
+    const rows=rankTableRows(level,{fitByGroupKey:new Map([["g2",fit]]),qualityMetric:"r2"})
+    const row=rows.find(r=>r.groupNumber===1)
+    ok(row.model==="Flory–Schulz 2D",`expected the 2D label, got ${row.model}`)
+    ok(row.parameters.a===0.4&&row.parameters.b===0.9,"a/b parameters are carried through")
+    close(row.quality,0.99,1e-12,"the quality column is still the chosen metric")
+})
+test("buildRankStackTraces ajoute la surface du fit 2D par-dessus le tapis",()=>{
+    /* grille dense factice: x=i∈[1,4], y=j∈[1,3], z=(i+1)(j+1) */
+    const fsNx=4,fsNy=3
+    const core=new Float64Array(fsNx*fsNy*3)
+    for(let iy=0;iy<fsNy;iy++){
+        for(let ix=0;ix<fsNx;ix++){
+            core[iy*fsNx+ix]=ix+1
+            core[fsNx*fsNy+iy*fsNx+ix]=iy+1
+            core[2*fsNx*fsNy+iy*fsNx+ix]=(ix+1)*(iy+1)
+        }
+    }
+    const fitSurfaceForGroup=group=>group.key==="g2"?{nx:fsNx,ny:fsNy,core}:null
+    const traces=buildRankStackTraces(level,{rank:2,fitSurfaceForGroup})
+    const surfaces=traces.filter(trace=>trace instanceof SurfaceTrace)
+    ok(surfaces.length===4,"three carpets + one fit surface")
+    const fitTrace=traces.find(trace=>trace instanceof SurfaceTrace&&trace.id.endsWith("/fit"))
+    ok(fitTrace,"the fitted group carries its model surface")
+    ok(fitTrace.id==="stack/rank2/g1/fit","the fit rides the tranche of its group (g2 is tranche 1)")
+    ok(fitTrace.wave.dims[0]===fsNx&&fitTrace.wave.dims[1]===fsNy,"the dense grid is preserved")
+    close(fitTrace.wave.core[fitTrace.wave.index(0,0,2)],1,1e-12,"fit height at (i=1,j=1)=(1+1)(1+1)")
+    close(fitTrace.wave.core[fitTrace.wave.index(3,2,2)],12,1e-12,"fit height at (i=4,j=3)=(4+1)(3+1)")
+    ok(fitTrace.wave.core[fitTrace.wave.index(0,0,0)]===1&&fitTrace.wave.core[fitTrace.wave.index(0,0,1)]===1,
+        "fit wave columns keep i then j")
+    close(fitTrace.options.zOffset,0.02,1e-12,"the fit surface floats just above its carpet")
+    ok(fitTrace.options.colormap==="viridis","distinct colormap for the model surface")
+})
 console.log("")
 if(failures.length){
     console.log(`${passed} passed, ${failures.length} failed`)

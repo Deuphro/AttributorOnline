@@ -15,6 +15,7 @@ import {rankTableRows,QUALITY_METRICS,GROUP_COLUMNS} from "../stoich/rankTable.j
 import {SOCKET} from "../socketTypes.js"
 import {columnLatticeBasis,quotientRepresentative} from "../math/integerLattice.js"
 import {fitDistribution} from "../distributionFit.js"
+import {fitDistribution2D,sampleSurface2D} from "../distributionFit2D.js"
 
 const AXIS_KEYS=["x","y","z"]
 const AXIS_VIEW_ANGLES={
@@ -206,12 +207,12 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         }
     }
 
-    /* Le payload du hover d'un groupe de fit RANG 1 (param-map, cartes de
-       modèle) : on retrouve le groupe par sa clé — null si introuvable. */
-    fitGroupPayload(groupKey){
-        const level=this.rankOneLevel()
+    /* Le payload du hover d'un groupe fitté (param-map, cartes de modèle) : on
+       retrouve le groupe dans le niveau de SON rang. */
+    fitGroupPayload(groupKey,rank=1){
+        const level=this.rankLevel(rank)
         const group=level?.groups?.find(candidate=>candidate.key===groupKey)
-        return group?this.syncPayloadForGroup(level,group,1):null
+        return group?this.syncPayloadForGroup(level,group,rank):null
     }
 
     /* Les messages de synchro d'un ensemble de points de formules. La grammaire
@@ -322,11 +323,11 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         }
     }
 
-    publishFitGroupHover(groupKey){
+    publishFitGroupHover(groupKey,rank=1){
         if(groupKey==null) return
-        const level=this.rankOneLevel()
+        const level=this.rankLevel(rank)
         const group=level?.groups?.find(candidate=>candidate.key===groupKey)
-        if(group) this.publishGroupHover(level,group,1)
+        if(group) this.publishGroupHover(level,group,rank)
     }
 
     /* Le survol d'un dossier de rang couvre tous ses groupes (et les mêmes
@@ -1225,7 +1226,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
            de colonne : on passe les fits et la métrique courante à l'ordre,
            pour qu'un tri sur Model/Parameters/métrique ne retombe pas sur des
            colonnes vides côté cube */
-        const fitByGroupKey=new Map(this.fitResults.map(result=>[result.groupKey,result]))
+        const fitByGroupKey=this.fitMapForRank(rank)
         return rankDisplayOrder(level,{
             sortKey:sort.key,
             descending:!!sort.descending,
@@ -1254,11 +1255,12 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const level=this.rankLevel(rank)
         const order=this.rankSortOrder(rank)
         const normalize=this.rankCubeView(rank).normalize===true
-        const fitByGroupKey=new Map(this.fitResults.map(result=>[result.groupKey,result]))
+        const fitByGroupKey=this.fitMapForRank(rank)
         const traces=level
             ?rank===1
                 ?buildCascadeTraces(level,{rank:1,order,normalize,fitForGroup:group=>fitByGroupKey.get(group.key)??null})
-                :buildRankStackTraces(level,{rank,order,normalize})
+                :buildRankStackTraces(level,{rank,order,normalize,
+                    fitSurfaceForGroup:group=>this.fitSurfaceForGroup(rank,level,group)})
             :[]
         /* Le rang 1 vit dans un PAVÉ, pas dans le cube : x et z sont des axes
            d'entiers (repeat index et numéro de groupe), connus du modèle —
@@ -2072,8 +2074,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                             this.refreshPlotHighlight()
                         }
                     })
-                    if(level===this.rankOneLevel()){
-                        const fit=this.fitResults.find(result=>result.groupKey===group.key)
+                    if((level?.rank??0)>=1){
+                        const fit=this.fitMapForRank(level.rank).get(group.key)??null
                         details.appendChild(this.renderGroupFit(fit))
                     }
                     section.appendChild(details)
@@ -2090,7 +2092,12 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
 
     fitConfig(rank=1){
         const byRank=this.parameters.fit?.byRank??{}
-        return byRank[String(rank)]??{model:"flory_schulz",poisson_limit:true,N:1e9,distribution:"number",variance:"poisson"}
+        return byRank[String(rank)]??(rank>1
+            /* les rangs supérieurs vivent sur la grille (i,j): le modèle 2D
+               est le seul disponible, pas de Poisson limit (le kernel 2D
+               n'expose ni alpha ni mu). */
+            ?{model:"flory_schulz_2d",distribution:"number",variance:"poisson"}
+            :{model:"flory_schulz",poisson_limit:true,N:1e9,distribution:"number",variance:"poisson"})
     }
 
     saveFitConfig(rank,patch){
@@ -2099,10 +2106,12 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         this.parameters.fit.byRank[String(rank)]={...this.fitConfig(rank),...patch}
         /* The metrics change scale with the model/distribution: an old bound
            measured on AICc says nothing about a new RMSE, so the numeric
-           bounds are dropped (the chosen metric is kept). */
+           bounds are dropped (the chosen metric is kept). Removing only the
+           fits of the rank being re-configured keeps rank-one results intact
+           when the user tunes the rank-two model. */
         const quality=this.qualityFilterConfig()
         this.parameters.fit.quality={...quality,min:null,max:null}
-        this.fitResults=[]
+        this.fitResults=this.fitResults.filter(result=>(result.rank??1)!==rank)
         this.fitRevision++
         this.fitInProgress=false
         this.renderFitControls()
@@ -2369,17 +2378,27 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         })
         const heading=CE("div",{},["Model fit"])
         stylize(heading,{fontWeight:"600"})
-        const level=this.rankOneLevel()
-        if(!level){
-            const note=CE("div",{},["A rank-one pattern series with measured targets is needed to fit a distribution."])
+        const ranks=(this.projectionLevels??[])
+            .map(level=>level.rank)
+            .filter((rank,index,all)=>rank>=1&&all.indexOf(rank)===index)
+            .sort((left,right)=>left-right)
+        if(!ranks.length){
+            const note=CE("div",{},["Add ordered patterns to build a rank series to fit."])
             stylize(note,{opacity:"0.65",lineHeight:"1.3"})
             this.fitControls.append(heading,note)
             return
         }
-        const rank=1
+        const storedRank=Number(this.parameters.fit?.selectedRank)
+        const rank=ranks.includes(storedRank)?storedRank:1
+        const level=this.rankLevel(rank)
         const config=this.fitConfig(rank)
-        const successfulFits=this.fitResults.filter(result=>!result.error)
-        const groupPointCounts=level.groups.map(group=>this.fitPointsForGroup(level,group)?.x.length??0)
+        const successfulFits=this.fitResultsForRank(rank).filter(result=>!result.error)
+        const groupPointCounts=level.groups.map(group=>{
+            const data=rank===1
+                ?this.fitPointsForGroup(level,group)
+                :level.vectors?.length>1?this.fitPointsForGroup2D(level,group):null
+            return data?.x?.length??data?.xi?.length??0
+        })
         const maxGroupPoints=groupPointCounts.length?Math.max(...groupPointCounts):0
         const field=(labelText,control)=>{
             const row=CE("div",{},[])
@@ -2387,15 +2406,27 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             row.append(CE("label",{},[labelText]),control)
             return row
         }
+        const rankSelect=CE("select",{title:"Rank whose groups are fitted"},[])
+        for(const candidate of ranks){
+            rankSelect.appendChild(CE("option",{value:String(candidate)},
+                [candidate===1?"1 · discrete curve":`${candidate} · (i,j) grid`]))
+        }
+        rankSelect.value=String(rank)
+        rankSelect.addEventListener("change",()=>{
+            this.parameters.fit={...(this.parameters.fit??{}),selectedRank:Number(rankSelect.value)}
+            this.origin?.saveSessionSoon?.()
+            this.renderFitControls()
+        })
         const model=CE("select",{},[])
-        model.append(
-            CE("option",{value:"wesslau"},["Weßlau"]),
-            CE("option",{value:"flory_schulz"},["Flory–Schulz"]),
-            CE("option",{value:"schulz_zimm"},["Schulz–Zimm"])
-        )
+        const models=rank===1
+            ?[["wesslau","Weßlau"],["flory_schulz","Flory–Schulz"],["schulz_zimm","Schulz–Zimm"]]
+            :[["flory_schulz_2d","Flory–Schulz 2D"]]
+        for(const [value,label] of models){
+            model.appendChild(CE("option",{value},[label]))
+        }
         model.value=config.model
         model.addEventListener("change",()=>this.saveFitConfig(rank,{model:model.value}))
-        this.fitControls.append(heading,field("Rank",CE("span",{},["1 · discrete curve"])),field("Distribution",model))
+        this.fitControls.append(heading,field("Rank",rankSelect),field("Distribution",model))
         if(config.model==="wesslau"){
             this.fitControls.appendChild(this.checkboxRow("Poisson limit",config.poisson_limit!==false,checked=>
                 this.saveFitConfig(rank,{poisson_limit:checked})
@@ -2422,13 +2453,16 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         variance.value=config.variance??"poisson"
         variance.addEventListener("change",()=>this.saveFitConfig(rank,{variance:variance.value}))
         this.fitControls.appendChild(field("Noise model",variance))
-        const note=CE("div",{},[`X is the repeat index; mass unit is derived from ${level.pattern}.`])
+        const note=CE("div",{},rank===1
+            ?`X is the repeat index; mass unit is derived from ${level.pattern}.`
+            :`The grid spans repeats along ${level.patternTexts.join(", ")}; intensities are summed per (i,j) cell.`)
         stylize(note,{opacity:"0.6",fontSize:"0.92em"})
         this.fitControls.appendChild(note)
         const pointsFilter=this.pointsFilterConfig()
-        const fitButton=CE("button",{type:"button",disabled:this.fitInProgress},[this.fitInProgress?"Fitting…":"Fit rank-one groups"])
+        const fitButton=CE("button",{type:"button",disabled:this.fitInProgress},
+            [this.fitInProgress?"Fitting…":`Fit rank-${rank} groups`])
         stylize(fitButton,{padding:"3px 6px"})
-        fitButton.addEventListener("click",()=>this.fitRankOne())
+        fitButton.addEventListener("click",()=>this.fitRank(rank))
         const pointInput=(placeholder,value,title)=>CE("input",{
             type:"number",min:"0",step:"1",value:value===null?"":String(value),placeholder,title
         },[])
@@ -2508,7 +2542,6 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         stylize(this.rankTablesHost,{display:"grid",gap:"5px",alignContent:"start"})
         const metric=this.qualityFilterConfig().metric
         const metricDef=QUALITY_METRICS.find(entry=>entry.key===metric)??QUALITY_METRICS[0]
-        const fitByGroupKey=new Map(this.fitResults.map(result=>[result.groupKey,result]))
         const hasFits=this.fitResults.some(result=>!result.error)
         const ranks=[]
         for(const level of this.projectionLevels??[]){
@@ -2525,8 +2558,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         for(const rank of ranks){
             const level=this.rankLevel(rank)
             if(!level?.groups?.length) continue
+            const fitByGroupKey=this.fitMapForRank(rank)
             const columns=[...GROUP_COLUMNS]
-            if(hasFits&&rank===1){
+            if(hasFits&&fitByGroupKey.size){
                 /* toutes les colonnes sont CENTRÉES, comme les métadonnées de
                    groupe : la table se lit rangée par rangée */ 
                 columns.push({key:"model",label:"Model",align:"center"})
@@ -2608,7 +2642,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     fitGroupSelect(){
         const select=CE("select",{className:"sa-fit-group-select"},[])
         const available=this.fitResults.filter(result=>!result.error)
+        const rank=this.selectedFitRank()
         const successful=this.filteredSuccessfulFits()
+            .filter(result=>(result.rank??1)===rank)
         if(!successful.length){
             select.appendChild(CE("option",{value:""},[
                 this.fitInProgress
@@ -2619,12 +2655,13 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             ]))
             select.disabled=true
         }else{
-            successful.forEach(result=>select.appendChild(CE("option",{value:result.groupKey},[
-                `Group ${result.groupIndex} · ${result.model}`
+            successful.forEach(result=>select.appendChild(CE("option",{value:this.fitKeyOf(result)},[
+                `Rank ${result.rank??1} · Group ${result.groupIndex} · ${result.model}`
             ])))
-            const selected=successful.find(result=>result.groupKey===this.selectedFitGroupKey)??successful[0]
-            this.selectedFitGroupKey=selected.groupKey
-            select.value=selected.groupKey
+            const selected=successful
+                .find(result=>this.fitKeyOf(result)===this.selectedFitGroupKey)??successful[0]
+            this.selectedFitGroupKey=this.fitKeyOf(selected)
+            select.value=this.fitKeyOf(selected)
             select.addEventListener("change",()=>{
                 this.selectedFitGroupKey=select.value
                 this.hoveredFitGroupKey=null
@@ -2638,8 +2675,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
 
     parameterNamesForModel(model){
         const parameters=model==="wesslau"?["alpha","mu","amplitude"]
-            :model==="flory_schulz"?["a","amplitude"]
-                :["z","Mn","amplitude"]
+            :model==="flory_schulz_2d"?["a","b","amplitude"]
+                :model==="flory_schulz"?["a","amplitude"]
+                    :["z","Mn","amplitude"]
         return [...parameters,...this.qualityParameterNames()]
     }
 
@@ -2659,24 +2697,27 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     }
 
     /* La couleur d'un groupe dans les vues de fit = la couleur de sa tranche
-       dans le cube de cascade. L'ordre des groupes de `level.groups` n'est pas
-       l'ordre d'affichage des tranches : on retrouve z grâce à l'ordre PARTAGÉ
-       `rankGroupOrder`, la même clé qui bâtit les traces du cube. */
+       dans le cube de SON rang. Comme les rangs n'ont ni les mêmes groupes ni
+       le même ordre d'affichage des tranches, la map est indexée par la clé
+       composite `rank|groupKey` et reconstruite pour chaque rang fitté. */
     groupSliceMap(){
-        const level=this.rankOneLevel()
         const slices=new Map()
-        if(level?.groups?.length){
+        for(const result of this.fitResults){
+            if(result?.error) continue
+            const rank=result.rank??1
+            const level=this.rankLevel(rank)
+            if(!level?.groups?.length) continue
             const order=rankGroupOrder(level)
             for(let p=0;p<order.length;p++){
                 const group=level.groups[order[p]]
-                if(group?.key) slices.set(group.key,{group,z:p+1})
+                if(group?.key) slices.set(`${rank}|${group.key}`,{group,z:p+1,rank})
             }
         }
         return slices
     }
 
     groupSliceColor(result){
-        const entry=this.groupSliceMap().get(result?.groupKey)
+        const entry=this.groupSliceMap().get(this.fitKeyOf(result))
         return cascadeGroupColor(entry?.group??result,entry?.z??result?.groupIndex??1)
     }
 
@@ -2699,7 +2740,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
 
     parameterAxisSelect(axis){
         const select=CE("select",{},[])
-        const config=this.fitConfig(1)
+        const rank=this.selectedFitRank()
+        const config=this.fitConfig(rank)
         const names=this.parameterNamesForModel(config.model)
         const qualityNames=this.qualityParameterNames()
         /* Des <optgroup> pour séparer ce qui décrit la COURBE (les paramètres
@@ -2724,29 +2766,35 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         return select
     }
 
+    /* Les axes et échelles de la param-map sont stockés dans la config du rang
+       AFFICHÉ (selectedFitRank) — la même config que renderFitPlots lit pour
+       choisir les noms de courbes. Sans ça, régler l'axe du rang 2 muterait la
+       config du rang 1. */
     setParameterAxis(axis,value){
         const key=axis==="x"?"parameterX":"parameterY"
+        const rank=this.selectedFitRank()
         if(!this.parameters.fit?.byRank){
             this.parameters.fit={...(this.parameters.fit??{}),byRank:{}}
         }
-        this.parameters.fit.byRank["1"]={...this.fitConfig(1),[key]:value}
+        this.parameters.fit.byRank[String(rank)]={...this.fitConfig(rank),[key]:value}
         this.origin?.saveSessionSoon?.()
         this.renderFitPlots()
     }
 
     setParameterScale(axis,log){
         const key=axis==="x"?"parameterXLog":"parameterYLog"
+        const rank=this.selectedFitRank()
         if(!this.parameters.fit?.byRank){
             this.parameters.fit={...(this.parameters.fit??{}),byRank:{}}
         }
-        this.parameters.fit.byRank["1"]={...this.fitConfig(1),[key]:!!log}
+        this.parameters.fit.byRank[String(rank)]={...this.fitConfig(rank),[key]:!!log}
         this.origin?.saveSessionSoon?.()
         this.renderFitPlots()
     }
 
     parameterScaleToggle(axis){
         const key=axis==="x"?"parameterXLog":"parameterYLog"
-        const checked=this.fitConfig(1)[key]===true
+        const checked=this.fitConfig(this.selectedFitRank())[key]===true
         const input=CE("input",{type:"checkbox",checked,title:`Logarithmic ${axis.toUpperCase()} axis`},[])
         input.addEventListener("change",()=>this.setParameterScale(axis,input.checked))
         const text=CE("span",{},["log"])
@@ -2785,41 +2833,173 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         return {x:Float64Array.from(points,point=>point.x),y:Float64Array.from(points,point=>point.y),m0,massUnit}
     }
 
-    async fitRankOne(){
-        const level=this.rankOneLevel()
+    /* La grille (i,j) d'un groupe de rang ≥ 2 : chaque formule se décompose sur
+       la base génératrice du niveau (level.vectors). On résout l'identité
+       `diff = i·u + j·v` sur une paire d'axes où u,v sont indépendants; si la
+       décomposition n'est pas entière (treillis non primitif), le groupe n'a
+       pas de grille exploitable et on renvoie null. */
+    fitPointsForGroup2D(level,group){
+        const u=level.vectors?.[0]
+        const v=level.vectors?.[1]
+        if(!u||!v) return null
+        let axisA=-1
+        let axisB=-1
+        let det=0
+        for(let a=0;a<u.length-1&&axisA<0;a++){
+            for(let b=a+1;b<u.length;b++){
+                const candidate=u[a]*v[b]-u[b]*v[a]
+                if(Math.abs(candidate)>1e-12){
+                    axisA=a
+                    axisB=b
+                    det=candidate
+                    break
+                }
+            }
+        }
+        if(axisA<0||Math.abs(det)<=1e-12) return null
+        const coefficients=group.formulas.map(point=>{
+            const dx=point.stoichiometry[axisA]-group.representative[axisA]
+            const dy=point.stoichiometry[axisB]-group.representative[axisB]
+            return {
+                i:(dx*v[axisB]-dy*v[axisA])/det,
+                j:(u[axisA]*dy-u[axisB]*dx)/det
+            }
+        })
+        if(coefficients.some(value=>!Number.isSafeInteger(Math.round(value.i))
+            ||Math.abs(value.i-Math.round(value.i))>1e-8
+            ||!Number.isSafeInteger(Math.round(value.j))
+            ||Math.abs(value.j-Math.round(value.j))>1e-8)) return null
+        const first=coefficients.reduce((minimum,value)=>
+            Math.min(minimum,Math.round(value.i),Math.round(value.j)),Infinity)
+        const pattern=this.parsePattern(level.patternTexts[0])
+        const massUnit=Math.abs(Number(pattern?.mass))
+        const basePoint=group.formulas[0]
+        const baseMass=Number(basePoint?.formula?.mass)
+        if(!(massUnit>0)||!Number.isFinite(baseMass)) return null
+        const m0=Math.max(1e-6,baseMass-2*massUnit)
+        const intensityByIndex=new Map()
+        group.formulas.forEach((point,index)=>{
+            const coefficient=coefficients[index]
+            const i=Math.round(coefficient.i)-first+1
+            const j=Math.round(coefficient.j)-first+1
+            const key=`${i},${j}`
+            const bin=intensityByIndex.get(key)??{i,j,value:0}
+            for(const target of point.targets){
+                if(Number.isFinite(target.intensity)&&target.intensity>=0){
+                    bin.value+=target.intensity
+                }
+            }
+            intensityByIndex.set(key,bin)
+        })
+        const bins=[...intensityByIndex.values()]
+        if(bins.length<3) return null
+        return {
+            xi:Float64Array.from(bins,bin=>bin.i),
+            xj:Float64Array.from(bins,bin=>bin.j),
+            y:Float64Array.from(bins,bin=>bin.value),
+            m0,massUnit,
+            iMin:Math.min(...bins.map(bin=>bin.i)),iMax:Math.max(...bins.map(bin=>bin.i)),
+            jMin:Math.min(...bins.map(bin=>bin.j)),jMax:Math.max(...bins.map(bin=>bin.j))
+        }
+    }
+
+    /* Les résultats d'un rang (les anciens résultats 1D n'ont pas de champ
+       `rank`: `result.rank ?? 1` les range au rang 1). */
+    fitResultsForRank(rank){
+        return this.fitResults.filter(result=>(result.rank??1)===rank)
+    }
+
+    fitMapForRank(rank){
+        return new Map(this.fitResultsForRank(rank).map(result=>[result.groupKey,result]))
+    }
+
+    /* Les clés de sélection/hover sont COMPOSITES `rank|groupKey`: le même
+       string de représentant peut exister au rang 1 et au rang 2, et la
+       sélection du param-map doit rester sans ambiguïté. */
+    fitKeyOf(result){
+        return `${result.rank??1}|${result.groupKey}`
+    }
+
+    fitResultForKey(key){
+        if(key==null) return null
+        return this.fitResults.find(result=>this.fitKeyOf(result)===key)??null
+    }
+
+    /* Le rang affiché dans le panneau de fit (config, param-map, sélecteur de
+       groupes) : stocké dans l'état de session, retombe proprement sur le rang
+       1 quand il a disparu des niveaux. */
+    selectedFitRank(){
+        const rank=Number(this.parameters.fit?.selectedRank)
+        const ranks=new Set((this.projectionLevels??[]).map(level=>level.rank))
+        return ranks.has(rank)?rank:1
+    }
+
+    /* La grille dense du modèle 2D, échantillonnée sur le domaine observé —
+       la surface que buildRankStackTraces lit pour la nappe du fit. */
+    fitSurfaceForGroup(rank,level,group){
+        const result=this.fitMapForRank(rank).get(group.key)
+        if(!result||result.error) return null
+        const {xi,xj}=result
+        if(!xi?.length||!xj?.length) return null
+        return sampleSurface2D(result,{
+            iMin:Math.min(...xi),iMax:Math.max(...xi),
+            jMin:Math.min(...xj),jMax:Math.max(...xj),
+            samples:20
+        })
+    }
+
+    async fitRank(rank){
+        const level=this.rankLevel(rank)
         if(!level||this.fitInProgress) return
         const revision=++this.fitRevision
-        const config={...this.fitConfig(1)}
+        const config={...this.fitConfig(rank)}
         const pointsFilter=this.pointsFilterConfig()
         this.fitInProgress=true
         this.renderFitControls()
         const results=(await Promise.all(level.groups.map(async(group,index)=>{
-            const data=this.fitPointsForGroup(level,group)
-            const count=data?.x.length??0
+            const data=rank===1
+                ?this.fitPointsForGroup(level,group)
+                :level.vectors?.length>1?this.fitPointsForGroup2D(level,group):null
+            const count=data?.x?.length??data?.xi?.length??0
             if(pointsFilter.min!==null&&count<pointsFilter.min) return null
             if(pointsFilter.max!==null&&count>pointsFilter.max) return null
-            if(!data||data.x.length<2){
-                return {groupKey:group.key,groupIndex:index+1,pattern:level.pattern,error:"At least two targets are required in this group."}
+            const minimum=rank===1?2:3
+            if(!data||count<minimum){
+                return {rank,pattern:level.pattern,groupKey:group.key,groupIndex:index+1,
+                    error:rank===1
+                        ?"At least two targets are required in this group."
+                        :"At least three grid points are required for the 2D fit."}
             }
             try{
-                const fitted=await fitDistribution(data.x,data.y,{
-                    model:config.model,m0:data.m0,massUnit:data.massUnit,
-                    xIsIndex:true,
-                    poisson_limit:config.poisson_limit,N:config.N,
-                    distribution:config.distribution,
-                    variance:config.variance??"poisson"
-                })
-                return {groupKey:group.key,groupIndex:index+1,pattern:level.pattern,...data,...fitted}
+                const fitted=rank===1
+                    ?await fitDistribution(data.x,data.y,{
+                        model:config.model,m0:data.m0,massUnit:data.massUnit,
+                        xIsIndex:true,
+                        poisson_limit:config.poisson_limit,N:config.N,
+                        distribution:config.distribution,
+                        variance:config.variance??"poisson"
+                    })
+                    :await fitDistribution2D(data.xi,data.xj,data.y,{
+                        model:config.model,m0:data.m0,massUnit:data.massUnit,
+                        distribution:config.distribution,
+                        variance:config.variance??"poisson"
+                    })
+                return {rank,pattern:level.pattern,groupKey:group.key,groupIndex:index+1,...data,...fitted}
             }catch(error){
-                return {groupKey:group.key,groupIndex:index+1,pattern:level.pattern,error:error?.message??String(error)}
+                return {rank,pattern:level.pattern,groupKey:group.key,groupIndex:index+1,
+                    error:error?.message??String(error)}
             }
         }))).filter(Boolean)
         if(revision!==this.fitRevision) return
-        this.fitResults=results
+        this.fitResults=[...this.fitResults.filter(result=>(result.rank??1)!==rank),...results]
         this.fitInProgress=false
         this.renderFitControls()
         this.refreshRankCubes()
         this.origin?.saveSessionSoon?.()
+    }
+
+    async fitRankOne(){
+        return this.fitRank(1)
     }
 
     makeXYTrace(id,title,pairs,labels,options={}){
@@ -2836,17 +3016,20 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
 
     renderFitPlots(){
         if(!this.parameterChartHost) return
-        const allSuccessful=this.fitResults.filter(result=>!result.error)
+        const rank=this.selectedFitRank()
+        const allSuccessful=this.fitResults
+            .filter(result=>!result.error&&(result.rank??1)===rank)
         const successful=this.applyQualityFilter(allSuccessful,this.qualityFilterConfig())
-        const selectedKey=this.hoveredFitGroupKey??this.selectedFitGroupKey??successful[0]?.groupKey
-        const selected=successful.find(result=>result.groupKey===selectedKey)??successful[0]??null
-        this.selectedFitGroupKey=selected?.groupKey??null
+        const selectedKey=this.hoveredFitGroupKey??this.selectedFitGroupKey??this.fitKeyOf(successful[0]??{})
+        const selected=successful.find(result=>this.fitKeyOf(result)===selectedKey)??successful[0]??null
+        this.selectedFitGroupKey=selected?this.fitKeyOf(selected):null
         if(!this.parameterPlot){
             this.parameterPlot=new Plot2D([],"Fitted group parameters",this.origin,this.parameterChartHost)
         }
-        const names=this.parameterNamesForModel(this.fitConfig(1).model)
-        const xName=names.includes(this.fitConfig(1).parameterX)?this.fitConfig(1).parameterX:names[0]
-        const yName=names.includes(this.fitConfig(1).parameterY)?this.fitConfig(1).parameterY:(names[1]??names[0])
+        const config=this.fitConfig(rank)
+        const names=this.parameterNamesForModel(config.model)
+        const xName=names.includes(config.parameterX)?config.parameterX:names[0]
+        const yName=names.includes(config.parameterY)?config.parameterY:(names[1]??names[0])
         const xLabel=this.parameterLabel(xName)
         const yLabel=this.parameterLabel(yName)
         const mapResults=successful.filter(result=>
@@ -2856,20 +3039,23 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             this.parameterValue(result,xName),this.parameterValue(result,yName)
         ])
         this.setFitPlotLabels(this.parameterPlot,xLabel,yLabel)
-        const parameterConfig=this.fitConfig(1)
+        const parameterConfig=config
         this.parameterPlot.parameters.axis.bottom.scale=parameterConfig.parameterXLog===true?"log":"linear"
         this.parameterPlot.parameters.axis.left.scale=parameterConfig.parameterYLog===true?"log":"linear"
         const sliceByKey=this.groupSliceMap()
-        const activeKey=this.hoveredFitGroupKey??selected?.groupKey??null
-        const pointColor=result=>(
-            result.groupKey===this.hoveredFitGroupKey||result.groupKey===selected?.groupKey)
-            ?"#ffb454"
-            /* La couleur d'un point = la couleur de la TRANCHE du groupe dans le
-               cube de cascade (même palette dorée, même ordre d'affichage). Le
-               point actif (survolé ou épinglé) passe en accent — le même langage
-               que le surlignage des cubes et des listes — pour qu'on voie au coup
-               d'œil quel groupe est sous le curseur. */
-            :cascadeGroupColor(sliceByKey.get(result.groupKey)?.group??result,sliceByKey.get(result.groupKey)?.z??result.groupIndex)
+        const activeKey=this.hoveredFitGroupKey??(selected?this.fitKeyOf(selected):null)??null
+        const pointColor=result=>{
+            const key=this.fitKeyOf(result)
+            return (key===this.hoveredFitGroupKey||key===activeKey)
+                ?"#ffb454"
+                /* La couleur d'un point = la couleur de la TRANCHE du groupe dans
+                   le cube de SON rang (même palette dorée, même ordre d'affichage
+                   des tranches). Le point actif (survolé ou épinglé) passe en
+                   accent — le même langage que le surlignage des cubes et des
+                   listes — pour qu'on voie au coup d'œil quel groupe est sous le
+                   curseur. */
+                :this.groupSliceColor(result)
+        }
         /* Les points sont petits (3 px) et fins, remplis de la couleur de leur
            groupe et détourés d'un liseré sombre pour qu'ils restent un nuage
            lisible même quand beaucoup de groupes coexistent. Le point actif
@@ -2879,20 +3065,21 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             "fit-parameter-map",`${yLabel} vs ${xLabel}`,parameterPairs,[xLabel,yLabel],{
                 mode:"points",color:"#ffb454",line:{size:1},marker:{shape:"circle",size:3},
                 pointColor:index=>pointColor(mapResults[index]),
-                pointSize:index=>mapResults[index]?.groupKey===activeKey?5:3,
-                pointStroke:index=>mapResults[index]?.groupKey===activeKey
+                pointSize:index=>this.fitKeyOf(mapResults[index])===activeKey?5:3,
+                pointStroke:index=>this.fitKeyOf(mapResults[index])===activeKey
                     ?"rgba(255,180,84,0.7)":"rgba(8,12,18,0.55)",
                 onPointHover:({pointIndex})=>{
                     const result=mapResults[pointIndex]
                     if(!result) return
-                    if(this.hoveredFitGroupKey!==result.groupKey){
+                    const key=this.fitKeyOf(result)
+                    if(this.hoveredFitGroupKey!==key){
                         /* redessine la map: le point survolé passe en accent et
                            le précédent reprend la couleur de son groupe */
-                        this.hoveredFitGroupKey=result.groupKey
+                        this.hoveredFitGroupKey=key
                         this.renderFitPlots()
                     }
-                    this.fitViewStatus.textContent=`Previewing group ${result.groupIndex} · ${xLabel} ${this.formatIntensity(this.parameterValue(result,xName))} · ${yLabel} ${this.formatIntensity(this.parameterValue(result,yName))} · ${this.qualitySummary(result)}`
-                    this.publishFitGroupHover(result.groupKey)
+                    this.fitViewStatus.textContent=`Previewing rank ${rank} group ${result.groupIndex} · ${xLabel} ${this.formatIntensity(this.parameterValue(result,xName))} · ${yLabel} ${this.formatIntensity(this.parameterValue(result,yName))} · ${this.qualitySummary(result)}`
+                    this.publishFitGroupHover(result.groupKey,rank)
                     this.refreshPlotHighlight()
                 },
                 onPointLeave:()=>{
@@ -2904,11 +3091,11 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 onPointClick:({pointIndex})=>{
                     const result=mapResults[pointIndex]
                     if(!result) return
-                    this.selectedFitGroupKey=result.groupKey
+                    this.selectedFitGroupKey=this.fitKeyOf(result)
                     this.hoveredFitGroupKey=null
                     const select=this.fitControls.querySelector(".sa-fit-group-select")
-                    if(select) select.value=result.groupKey
-                    this.fitViewStatus.textContent=`Selected group ${result.groupIndex}`
+                    if(select) select.value=this.selectedFitGroupKey
+                    this.fitViewStatus.textContent=`Selected rank ${rank} group ${result.groupIndex}`
                     this.renderFitPlots()
                     this.refreshPlotHighlight()
                 },
@@ -2923,23 +3110,40 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     ?"No group has enough valid targets to draw a fit."
                     :"Run a fit to populate the group curve and parameter map."
         }else if(!this.hoveredFitGroupKey){
-            this.fitViewStatus.textContent=`Showing group ${selected.groupIndex} · hover a parameter point to preview; click to pin.`
+            this.fitViewStatus.textContent=`Showing rank ${rank} group ${selected.groupIndex} · hover a parameter point to preview; click to pin.`
         }
         this.refreshPlotHighlight()
     }
 
     renderSelectedFitPlot(result){
         if(!this.fitPlot||!result||result.error) return
-        const measured=Array.from(result.x,(x,index)=>[x,result.y[index]])
-        const fitted=Array.from(result.x,(x,index)=>[x,result.yPred[index]])
         const groupColor=this.groupSliceColor(result)
-        this.fitPlot.setTraces([
-            this.makeXYTrace(`fit-measured-${result.groupKey}`,`Group ${result.groupIndex} measured`,measured,
-                ["Repeat index k","Intensity"],{mode:"points",color:groupColor,line:{size:1},marker:{shape:"circle",size:5}}),
-            this.makeXYTrace(`fit-model-${result.groupKey}`,`${result.model} fit`,fitted,
-                ["Repeat index k","Intensity"],{mode:"lines-between-points",color:"#ffb454",line:{size:2}})
-        ])
-        this.setFitPlotLabels(this.fitPlot,"Repeat index k","Intensity")
+        const key=this.fitKeyOf(result)
+        const rank=result.rank??1
+        if(rank>=2&&Array.isArray(result.yPred)){
+            /* Fit 2D : le panneau ne trace qu'en XY — on oppose la MESURE à la
+               PRÉDICTION (diagonale y=x en référence), la vue la plus honnête
+               d'une grille (i,j) que le panneau courbe ne peut pas étaler. */
+            const predicted=Array.from(result.yPred,(prediction,index)=>[prediction,result.y[index]])
+            const diagonal=Array.from(result.yPred,prediction=>[prediction,prediction])
+            this.fitPlot.setTraces([
+                this.makeXYTrace(`fit-measured-${key}`,`Rank ${rank} group ${result.groupIndex} measured vs predicted`,predicted,
+                    ["Predicted intensity","Measured intensity"],{mode:"points",color:groupColor,line:{size:1},marker:{shape:"circle",size:5}}),
+                this.makeXYTrace(`fit-diagonal-${key}`,"Ideal y=x",diagonal,
+                    ["Predicted intensity","Measured intensity"],{mode:"lines-between-points",color:"#ffb454",line:{size:2}})
+            ])
+            this.setFitPlotLabels(this.fitPlot,"Predicted intensity","Measured intensity")
+        }else{
+            const measured=Array.from(result.x,(x,index)=>[x,result.y[index]])
+            const fitted=Array.from(result.x,(x,index)=>[x,result.yPred[index]])
+            this.fitPlot.setTraces([
+                this.makeXYTrace(`fit-measured-${key}`,`Rank ${rank} group ${result.groupIndex} measured`,measured,
+                    ["Repeat index k","Intensity"],{mode:"points",color:groupColor,line:{size:1},marker:{shape:"circle",size:5}}),
+                this.makeXYTrace(`fit-model-${key}`,`${result.model} fit`,fitted,
+                    ["Repeat index k","Intensity"],{mode:"lines-between-points",color:"#ffb454",line:{size:2}})
+            ])
+            this.setFitPlotLabels(this.fitPlot,"Repeat index k","Intensity")
+        }
         this.fitPlot.drawGraph()
     }
 
@@ -2961,11 +3165,11 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const select=CE("button",{type:"button"},["Show fit in right panel"])
         stylize(select,{fontSize:"0.76em",padding:"2px 5px",justifySelf:"start"})
         select.addEventListener("click",()=>{
-            this.selectedFitGroupKey=result.groupKey
+            this.selectedFitGroupKey=this.fitKeyOf(result)
             this.hoveredFitGroupKey=null
             const groupSelect=this.fitControls?.querySelector(".sa-fit-group-select")
-            if(groupSelect) groupSelect.value=result.groupKey
-            this.fitViewStatus.textContent=`Selected group ${result.groupIndex}`
+            if(groupSelect) groupSelect.value=this.selectedFitGroupKey
+            this.fitViewStatus.textContent=`Selected rank ${result.rank??1} group ${result.groupIndex}`
             this.renderSelectedFitPlot(result)
             this.refreshPlotHighlight()
         })
@@ -2982,14 +3186,23 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
 
     renderModelsView(){
         if(!this.modelsSummary||!this.modelsList) return
+        const byRank={}
+        for(const result of this.fitResults){
+            const rank=result.rank??1
+            byRank[rank]=(byRank[rank]??0)+(result.error?0:1)
+        }
+        const summary=Object.entries(byRank)
+            .sort(([a],[b])=>Number(a)-Number(b))
+            .map(([rank,count])=>`rank ${rank}: ${count}`)
+            .join(" · ")
         this.modelsSummary.textContent=this.fitResults.length
-            ?`${this.fitResults.filter(result=>!result.error).length} rank-one group fits · measured intensity vs repeat index`
+            ?`${summary} fitted group fits`
             :"No model fitted yet. Choose a distribution in the right panel and run the fit."
         this.modelsList.replaceChildren()
         for(const result of this.fitResults){
             const card=CE("section",{},[])
             stylize(card,{display:"grid",gap:"3px",padding:"5px 6px",borderTop:"1px solid rgba(255,255,255,0.14)"})
-            const title=CE("div",{},[`Rank 1 · ${result.pattern} · Group ${result.groupIndex}`])
+            const title=CE("div",{},[`Rank ${result.rank??1} · ${result.pattern} · Group ${result.groupIndex}`])
             stylize(title,{fontWeight:"600"})
             card.appendChild(title)
             if(result.error){
@@ -2999,18 +3212,19 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 card.appendChild(CE("div",{},[`${result.model} · ${params}`]))
                 const pValue=this.parameterValue(result,"pValue")
                 const pText=pValue===null?"n/a":(pValue<1e-4?pValue.toExponential(2):pValue.toFixed(4))
+                const n=result.x?.length??result.xi?.length??0
                 card.appendChild(CE("div",{},[
-                    `n=${result.x.length} · RMSE ${this.formatIntensity(result.rmse)} · R² ${result.r2===null?"n/a":result.r2.toFixed(4)} · χ²red ${result.chi2Red===null?"n/a":this.formatIntensity(result.chi2Red)} · p ${pText} · AICc ${Number.isFinite(result.aicc)?this.formatIntensity(result.aicc):"n/a"}`
+                    `n=${n} · RMSE ${this.formatIntensity(result.rmse)} · R² ${result.r2===null?"n/a":result.r2.toFixed(4)} · χ²red ${result.chi2Red===null?"n/a":this.formatIntensity(result.chi2Red)} · p ${pText} · AICc ${Number.isFinite(result.aicc)?this.formatIntensity(result.aicc):"n/a"}`
                 ]))
             }
             card.addEventListener("mouseenter",()=>{
-                this.hoveredFitGroupKey=result.groupKey
-                this.publishFitGroupHover(result.groupKey)
+                this.hoveredFitGroupKey=this.fitKeyOf(result)
+                this.publishFitGroupHover(result.groupKey,result.rank??1)
                 this.refreshPlotHighlight()
                 card.style.background="rgba(255,255,255,0.04)"
             })
             card.addEventListener("mouseleave",()=>{
-                if(this.hoveredFitGroupKey===result.groupKey){
+                if(this.hoveredFitGroupKey===this.fitKeyOf(result)){
                     this.hoveredFitGroupKey=null
                     this.publishHover(null)
                     this.refreshPlotHighlight()
@@ -3655,9 +3869,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const order=this.rankSortOrder(rank)
         const z=groupIndex(level.groups.indexOf(group),order)
         const xs=groupRepeatIndices(level,group)
-        const fit=rank===1
-            ?this.fitResults.find(result=>result.groupKey===group.key)??null
-            :null
+        const fit=this.fitMapForRank(rank).get(group.key)??null
         const validFit=fit&&!fit.error&&fit.x?.length>1&&fit.yPred?.length===fit.x.length
             ?fit
             :null
@@ -3773,8 +3985,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         /* Le hover local de la param-map passe avant la synchro distante ;
            le groupe reçu d'un autre noeud passe devant une simple sélection. */
         if(!group&&this.hoveredFitGroupKey){
-            const rankLevel=this.rankOneLevel()
-            group=rankLevel?.groups?.find(candidate=>candidate.key===this.hoveredFitGroupKey)??null
+            const result=this.fitResultForKey(this.hoveredFitGroupKey)
+            const rankLevel=result?this.rankLevel(result.rank??1):null
+            group=rankLevel?.groups?.find(candidate=>candidate.key===result.groupKey)??null
             level=rankLevel
         }
         if(!group&&this._remoteHover?.group){
@@ -3782,8 +3995,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             level=this._remoteHover.level
         }
         if(!group&&this.selectedFitGroupKey){
-            const rankLevel=this.rankOneLevel()
-            group=rankLevel?.groups?.find(candidate=>candidate.key===this.selectedFitGroupKey)??null
+            const result=this.fitResultForKey(this.selectedFitGroupKey)
+            const rankLevel=result?this.rankLevel(result.rank??1):null
+            group=rankLevel?.groups?.find(candidate=>candidate.key===result.groupKey)??null
             level=rankLevel
         }
         const color=group?this.highlightColorFor(group,colorFor):null

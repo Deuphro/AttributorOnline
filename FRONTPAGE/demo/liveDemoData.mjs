@@ -45,6 +45,7 @@ export const DATA={
 /* Forest readout is EXPENSIVE to derive, so its probe is filled once by the
    step that grows the network and read by the stats reporter afterwards. */
 export const forestProbe={vertices:0,components:0,graphs:0}
+let forestRunBefore=0
 
 
 /* ------------------------------------------------------------ build steps
@@ -113,8 +114,7 @@ const dragOutputToCanvas=async()=>{
     }))
     await pause(40)
 }
-/* type a reference formula in the F-KMD notation field the real way: the
-   `input` event re-reads the formula, Enter commits the kernel. */
+/* Set the F-KMD field and its parameter; act() explicitly parses and resolves it. */
 const typeNotation=(node,text)=>{
     node.parameters.notation=text
     if(node.notationInput) node.notationInput.value=text
@@ -201,27 +201,38 @@ const build={
         },
     }),
 
-    /* 3 — the first XY plot: spectrum AND retained peaks on top */
-    async xyPlot(){
-        createNode("XY plot","simpleXYPlot")
-        await pause(600)
-        const flow=flowOf()
-        const src=nodeOf("DelimitedTextNode")
-        const pp=nodeOf("PeakPickingNode")
-        const plot=nodeOf("SimpleXYPlotNode")
-        plot.setPosition({x:720,y:40})
-        flow.revealNode(plot)
-        flow.linkNodes({source:src,sourceIndex:0,target:plot,targetIndex:0,record:false,relayout:false})
-        flow.linkNodes({source:pp,sourceIndex:0,target:plot,targetIndex:0,record:false,relayout:false})
-        flow.updateLinks()
-        await plot.destination.syncInputs(plot)
-        await plot.startResolve()
-        plot.graphDialog?.focus()
-        plot.revealPanels?.()
-        if(plot.accordion?.parameters?.folded) plot.accordion.unfold()
-        flow.select(plot)
-        plot.revealPanels?.()
-    },
+    /* 3 — create the first XY plot from the app's Display menu. */
+    xyPlot:define({
+        async prep(){openMenu("Display")},
+        async act(){
+            if(allOf("SimpleXYPlotNode").length) return
+            createNode("XY plot","simpleXYPlot")
+            await pause(600)
+        },
+        async finish(){
+            const flow=flowOf()
+            const src=nodeOf("DelimitedTextNode")
+            const pp=nodeOf("PeakPickingNode")
+            const plot=lastOf("SimpleXYPlotNode")
+            plot.setPosition({x:720,y:40})
+            flow.linkNodes({source:src,sourceIndex:0,target:plot,targetIndex:0,record:false,relayout:false})
+            flow.linkNodes({source:pp,sourceIndex:0,target:plot,targetIndex:0,record:false,relayout:false})
+            flow.updateLinks()
+            await plot.destination.syncInputs(plot)
+            await plot.startResolve()
+            plot.graphDialog?.focus()
+            plot.revealPanels?.()
+            if(plot.accordion?.parameters?.folded) plot.accordion.unfold()
+            flow.select(plot)
+            plot.revealPanels?.()
+        },
+        gesture:{
+            hint:"Display ▸ Simple XY plot",
+            label:"Click Simple XY plot in the Display menu",
+            target:()=>flowMenuLeaf("Display","Simple XY plot"),
+            whenDone:()=>allOf("SimpleXYPlotNode").length>=1,
+        },
+    }),
 
     /* 4 — F-KMD derivation: the visitor TYPES the reference formula (CH2)
        in the node's own notation field and presses Enter; the pilot wired
@@ -233,11 +244,15 @@ const build={
             const flow=flowOf()
             const src=nodeOf("DelimitedTextNode")
             const fkmd=nodeOf("FKMDNode")
-            fkmd.setPosition({x:40,y:140})
-            flow.revealNode(fkmd)
+            for(const plot of allOf("SimpleXYPlotNode")){
+                plot.graphDialog?.fold()
+                plot.graphDialog?.blur?.()
+            }
+            fkmd.setPosition({x:360,y:40})
             flow.linkNodes({source:src,sourceIndex:0,target:fkmd,targetIndex:0,record:false,relayout:false})
             flow.updateLinks()
             await fkmd.destination.syncInputs(fkmd)
+            flow.revealNode(fkmd)
             flow.select(fkmd)
             settle(fkmd)
         },
@@ -251,6 +266,7 @@ const build={
             const fkmd=nodeOf("FKMDNode")
             flowOf().select(fkmd)
             settle(fkmd)
+            flowOf().revealNode(fkmd)
         },
         gesture:{
             hint:"Type CH2 in the notation field, then press Enter",
@@ -259,6 +275,7 @@ const build={
                 const fkmd=nodeOf("FKMDNode")
                 fkmd.notationInput?.focus?.()
                 fkmd.notationInput?.select?.()
+                fkmd.notationInput?.scrollIntoView?.({block:"center",inline:"nearest"})
             },
             target:()=>{
                 const fkmd=nodeOf("FKMDNode")
@@ -266,32 +283,45 @@ const build={
             },
             whenDone:()=>{
                 const fkmd=nodeOf("FKMDNode")
-                return Boolean(fkmd?.formula?.mz>0)&&fkmd?.status==="resolved"
+                return fkmd?.notationInput?.value.trim()==="CH2"
+                    &&fkmd?.parameters?.notation==="CH2"
+                    &&Boolean(fkmd?.formula?.mz>0)&&fkmd?.status==="resolved"
             },
         },
     }),
 
-    /* 5 — the F-KMD plot: the derivation made visible in its own dialog */
-    async fkmdPlot(){
-        createNode("F-KMD plot","simpleXYPlot")
-        await pause(600)
-        const flow=flowOf()
-        const fkmd=nodeOf("FKMDNode")
-        const plot2=lastOf("SimpleXYPlotNode")
-        plot2.setPosition({x:360,y:140})
-        flow.revealNode(plot2)
-        flow.linkNodes({source:fkmd,sourceIndex:0,target:plot2,targetIndex:0,record:false,relayout:false})
-        flow.updateLinks()
-        await plot2.destination.syncInputs(plot2)
-        await plot2.startResolve()
-        /* fold the first spectrum plot back so the F-KMD branch reads clearly */
-        const first=allOf("SimpleXYPlotNode").find(n=>n!==plot2)
-        first?.graphDialog?.fold()
-        first?.graphDialog?.blur?.()
-        plot2.graphDialog?.unfold?.()
-        plot2.graphDialog?.focus?.()
-        plot2.revealPanels?.()
-    },
+    /* 5 — add the F-KMD plot from the app's Display menu. */
+    fkmdPlot:define({
+        async prep(){openMenu("Display")},
+        async act(){
+            if(allOf("SimpleXYPlotNode").length>=2) return
+            createNode("F-KMD plot","simpleXYPlot")
+            await pause(600)
+        },
+        async finish(){
+            const flow=flowOf()
+            const fkmd=nodeOf("FKMDNode")
+            const plot2=lastOf("SimpleXYPlotNode")
+            plot2.setPosition({x:360,y:120})
+            flow.linkNodes({source:fkmd,sourceIndex:0,target:plot2,targetIndex:0,record:false,relayout:false})
+            flow.updateLinks()
+            await plot2.destination.syncInputs(plot2)
+            await plot2.startResolve()
+            const first=allOf("SimpleXYPlotNode").find(n=>n!==plot2)
+            first?.graphDialog?.fold()
+            first?.graphDialog?.blur?.()
+            plot2.graphDialog?.unfold?.()
+            plot2.graphDialog?.focus?.()
+            flow.revealNode(plot2)
+            plot2.revealPanels?.()
+        },
+        gesture:{
+            hint:"Display ▸ Simple XY plot",
+            label:"Click Simple XY plot in the Display menu",
+            target:()=>flowMenuLeaf("Display","Simple XY plot"),
+            whenDone:()=>allOf("SimpleXYPlotNode").length>=2,
+        },
+    }),
 
     /* 6 — Attribution: the visitor clicks Chemistry ▸ Attribution, then the
        pilot branches the peak list output onto it and resolves. */
@@ -337,26 +367,52 @@ const build={
         await pause(200)
     },
 
-    /* 8 — the forest dialog: build the network the attribution found */
-    async forest(){
-        const attr=nodeOf("AttributionNode")
-        if(!attr?.startForest) throw new Error("AttributionNode has no startForest")
-        await attr.startForest()
-        const batches=attr.buildForestGraphs?.()??attr.forestGraphs??[]
-        const vertices=batches.reduce((acc,b)=>
-            acc+(b?.graphs??[]).reduce((s,g)=>s+(g?.vertices?.length??0),0),0)
-        const graphs=batches.reduce((acc,b)=>acc+(b?.graphs?.length??0),0)
-        let components=0
-        for(const batch of attr.forestComponents??[]){
-            components+=(batch?.components?.length??0)
-        }
-        forestProbe.vertices=vertices
-        forestProbe.graphs=graphs
-        forestProbe.components=components
-        attr.forestDialog?.focus?.()
-        attr.revealPanels?.()
-        await pause(400)
-    },
+    /* 8 — grow the measurement network from the real Attribution control. */
+    forest:define({
+        async prep(){
+            const flow=flowOf()
+            const attr=nodeOf("AttributionNode")
+            flow.select(attr)
+            attr.revealPanels?.()
+            if(attr.accordion?.parameters?.folded) attr.accordion.unfold?.()
+            attr.forestButton?.scrollIntoView?.({block:"center",inline:"nearest"})
+            forestRunBefore=attr.forestRun??0
+        },
+        async act(){
+            const attr=nodeOf("AttributionNode")
+            if(!attr?.startForest) throw new Error("AttributionNode has no startForest")
+            await attr.startForest()
+        },
+        async finish(){
+            const attr=nodeOf("AttributionNode")
+            const batches=attr.buildForestGraphs?.()??attr.forestGraphs??[]
+            const vertices=batches.reduce((acc,b)=>
+                acc+(b?.graphs??[]).reduce((s,g)=>s+(g?.vertices?.length??0),0),0)
+            const graphs=batches.reduce((acc,b)=>acc+(b?.graphs?.length??0),0)
+            let components=0
+            for(const batch of attr.forestComponents??[]){
+                components+=(batch?.components?.length??0)
+            }
+            forestProbe.vertices=vertices
+            forestProbe.graphs=graphs
+            forestProbe.components=components
+            attr.forestDialog?.focus?.()
+            attr.revealPanels?.()
+            await pause(400)
+        },
+        gesture:{
+            hint:"Attribution ▸ Grow network",
+            label:"Click Grow network in the Attribution panel",
+            target:()=>{
+                const button=nodeOf("AttributionNode")?.forestButton
+                return button?.isConnected?button:null
+            },
+            whenDone:()=>{
+                const attr=nodeOf("AttributionNode")
+                return (attr?.forestRun??0)>forestRunBefore&&!attr?.forestBusy
+            },
+        },
+    }),
 
     /* 9 — the wrap-up: everything folded back, one clean layout */
     async wrapup(){
@@ -395,7 +451,7 @@ export const CHAPTERS=[
 
 export const DEMO={
     title:"Attributor Online — guided demo, live",
-    subtitle:"Watch the session build itself: every step runs in the real application, at your own pace.",
+    subtitle:"Build the session one step at a time in the real application; auto-play is optional.",
     data:DATA,
     speed:1400,
     steps:[

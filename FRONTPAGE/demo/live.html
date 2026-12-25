@@ -42,6 +42,7 @@ a{color:#6fc3ff;text-decoration:none}
 .speed{background:#1a2740;color:#d7e3f7;border:1px solid #31415f;border-radius:9px;padding:8px 8px;font-size:.82rem;font-family:inherit;flex:0 0 auto}
 .speed:focus{outline:none;border-color:#6fc3ff}
 .toc{background:#101626;border:1px solid #232d45;border-radius:14px;padding:16px;max-height:calc(100vh - 420px);overflow-y:auto}
+.toc.busy{opacity:.55;pointer-events:none}
 .toc .toc-head{font-size:.72rem;letter-spacing:1.1px;text-transform:uppercase;color:#7b8aa6;margin-bottom:12px}
 .toc-guide{font-size:.75rem;color:#7b8aa6;margin:-6px 0 14px}
 .toc ol,.toc ul{list-style:none}
@@ -100,8 +101,8 @@ footer code{background:#171f33;border:1px solid #2a3550;padding:2px 6px;border-r
     <div class="wrap">
         <div class="crumb"><a href="../index.html">← Attributor Online</a> · demos</div>
         <h1>Guided demo — live</h1>
-        <p>See the real application build an analysis from scratch, step by step. Not a slideshow of
-        captures: the graph is alive in the frame, and every step shows the numbers it actually produced.</p>
+        <p>Learn the real interface: the guided tour starts automatically and waits at each highlighted control.
+        Use Auto-play mode only when you want to watch the application build the full analysis.</p>
         <div class="badges"><span class="badge live">● live</span><span class="badge" id="bTotal">—</span><span class="badge" id="bStatus">boot</span></div>
     </div>
 </header>
@@ -123,21 +124,21 @@ footer code{background:#171f33;border:1px solid #2a3550;padding:2px 6px;border-r
             <div class="row" style="margin-top:8px;align-items:center">
                 <span class="speed" style="flex:0 0 auto;display:flex;align-items:center;gap:6px">
                     Speed <select class="speed" id="selSpeed">
-                        <option value="1400">slow</option>
-                        <option value="750" selected>normal</option>
+                        <option value="1400" selected>slow</option>
+                        <option value="750">normal</option>
                         <option value="350">fast</option>
                     </select>
                 </span>
             </div>
             <div class="mode-row">
-                <button class="btn mode" id="btnModeAuto" aria-pressed="true" disabled>▶ Auto</button>
-                <button class="btn mode" id="btnModeClick" aria-pressed="false" disabled>👆 I try myself</button>
-                <span class="mode-tip">“I try myself” starts the tour automatically and pauses for your real gestures.</span>
+                <button class="btn mode" id="btnModeAuto" aria-pressed="false" disabled>▶ Auto</button>
+                <button class="btn mode" id="btnModeClick" aria-pressed="true" disabled>👆 I try myself</button>
+                <span class="mode-tip">The tour starts at the app and waits for your action at each highlighted control.</span>
             </div>
         </div>
         <nav class="toc" id="toc" aria-label="Chapters and demo steps">
             <div class="toc-head">Chapters &amp; steps</div>
-            <p class="toc-guide">Select a chapter or step to jump there. Earlier steps are replayed automatically.</p>
+            <p class="toc-guide">Select a chapter to jump there; earlier steps are rebuilt automatically. The guided tour waits for your actions in the app.</p>
         </nav>
     </aside>
 

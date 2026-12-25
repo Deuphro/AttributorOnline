@@ -97,6 +97,24 @@ try{
     ),"ready message",{timeout:120000})
     const ready=await page.evaluate(()=>window.__liveMsgs.find(m=>m.type==="ready"))
     ok(ready.total===TOTAL_STEPS,`ready announces ${ready.total} steps`)
+    ok(ready.speed===1400,`ready announces the configured speed (${ready.speed}ms)`)
+    ok(await page.$eval("#btnModeClick",el=>el.getAttribute("aria-pressed")==="true")
+        &&await page.$eval("#btnModeAuto",el=>el.getAttribute("aria-pressed")==="false"),
+    "the demo opens in learner-paced mode")
+    await waitFor(()=>page.evaluate(()=>
+        window.__liveMsgs.some(m=>m.type==="step"&&m.index===0)
+    ),"guided tour starts with its introduction")
+    ok(await page.$eval("#btnAuto",el=>el.textContent.includes("Pause")),
+        "the guided tour starts automatically and will pause at app controls")
+    ok(await page.$eval("#btnStep",el=>el.textContent.includes("Next step")),
+        "the start label changes to next step after the introduction")
+    await page.click("#btnAuto")
+    await sleep(350)
+    ok(await page.evaluate(()=>window.__liveMsgs.filter(m=>m.type==="step").length===1),
+        "pausing the guided tour prevents its next action")
+    ok(await page.$eval("#selSpeed",el=>el.value==="1400"),
+        "the speed control follows the driver's configured default")
+    await page.click("#btnModeAuto")
 
     /* A chapter jump must build every prerequisite, and moving backwards must
        restart the app before replaying the requested point in the pipeline. */
@@ -121,6 +139,8 @@ try{
     const jumped=await page.evaluate(()=>window.__liveMsgs.filter(m=>m.type==="step"))
     ok(jumped.slice(0,7).every((m,i)=>m.index===i),
         "chapter jump builds all prerequisite steps in order")
+    ok(await page.evaluate(()=>window.__liveMsgs.filter(m=>m.type==="waiting").length===0),
+        "chapter navigation replays interactive prerequisites without pausing for gestures")
     await page.click("#btnPrev")
     await waitFor(()=>page.evaluate(()=>
         window.__liveMsgs.filter(m=>m.type==="ready").length>=2
@@ -137,6 +157,11 @@ try{
     })
     ok(replay.length===6&&replay.every((m,i)=>m.index===i),
         "previous-step navigation replays the pipeline from a clean session")
+    ok(await page.evaluate(()=>{
+        const messages=window.__liveMsgs
+        const readyIndex=messages.map(m=>m.type).lastIndexOf("ready")
+        return messages.slice(readyIndex).every(m=>m.type!=="waiting")
+    }),"backward navigation replays interactive steps without blocking")
 
     log("navigation verified, starting auto-play...")
     await page.click("#btnAuto")
@@ -170,11 +195,9 @@ try{
         log("step-8 forest dialog diagnostic:",JSON.stringify(diag))
     }
 
-    const steps=await page.evaluate(()=>{
-        const messages=window.__liveMsgs
-        const readyIndex=messages.map(m=>m.type).lastIndexOf("ready")
-        return messages.slice(readyIndex).filter(m=>m.type==="step")
-    })
+    const steps=await page.evaluate(total=>
+        window.__liveMsgs.filter(m=>m.type==="step").slice(-total),TOTAL_STEPS
+    )
     const driverErrors=await page.evaluate(()=>
         window.__liveMsgs.filter(m=>m.type==="driverError"||m.type==="stepError"))
     ok(driverErrors.length===0,
@@ -190,6 +213,14 @@ try{
         ok((s.peaks??0)>0,`peaks > 0 (got ${s.peaks})`)
         ok(s.attribution?.status==="resolved",
             `attribution resolved (got ${s.attribution?.status})`)
+        const format=n=>new Intl.NumberFormat("en-US").format(n)
+        const peakStep=steps.find(m=>m.index===2)
+        const readoutStep=steps.find(m=>m.index===7)
+        ok(peakStep?.step?.note?.includes(`${format(peakStep.stats.peaks)} peaks retained`),
+            "peak narrative reports the live peak count")
+        ok(readoutStep?.step?.note?.includes(
+            `${format(readoutStep.stats.attribution.covered)}/${format(readoutStep.stats.peaks)} peaks covered`
+        ),"attribution narrative reports live coverage counts")
     }
 
     const tocCount=await page.$$eval(".toc a[data-index]",els=>els.length)

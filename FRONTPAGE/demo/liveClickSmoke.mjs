@@ -20,7 +20,7 @@ const HERE=path.dirname(fileURLToPath(import.meta.url))
 const ROOT=path.resolve(HERE,"..","..")
 const PORT=8124
 const TOTAL=10
-const INTERACTIVE_INDICES=new Set([1,2,4,6]) // delimited, peakPicking, fkmd, attribution
+const INTERACTIVE_INDICES=new Set([1,2,3,4,5,6,8])
 
 const MIME={
     ".html":"text/html",".js":"text/javascript",".mjs":"text/javascript",
@@ -79,17 +79,13 @@ try{
         window.__liveMsgs.some(m=>m.type==="ready"&&!m.dirty)
     ),"ready message",{timeout:120000})
 
-    ok(await page.$eval("#btnModeAuto",el=>el.getAttribute("aria-pressed")==="true"),
-        "default mode is AUTO in the toggle")
-    await page.click("#btnModeClick")
-    await sleep(300)
     ok(await page.$eval("#btnModeClick",el=>el.getAttribute("aria-pressed")==="true"),
-        "clicking “I try myself” toggles the mode button")
+        "default mode is learner-paced in the toggle")
     ok(await page.$eval("#btnAuto",el=>el.textContent.includes("Pause")),
-        "entering “I try myself” starts the tour without another Next-step click")
+        "the guided tour starts automatically and waits for real app actions")
 
     const appFrame=()=>page.frames().find(f=>f.url().includes("index.html?live=1"))
-    log("click tour started automatically...")
+    log("guided tour started; waiting for app gestures...")
 
 
     const simulated=new Set()
@@ -107,6 +103,9 @@ try{
         for(const {index:idx,phase} of state.waiting){
             const key=`${idx}:${phase}`
             if(simulated.has(key)) continue
+            await waitFor(()=>appFrame().evaluate(()=>
+                Boolean(document.getElementById("liveDemoFlare")&&window.__liveGestureTarget)
+            ),`step ${idx} phase ${phase} halo`,{timeout:10000,interval:100})
             const flare=await appFrame().evaluate(()=>({
                 exists:Boolean(document.getElementById("liveDemoFlare")),
                 hasTarget:Boolean(window.__liveGestureTarget),
@@ -119,6 +118,10 @@ try{
                 /* prove the skip path: the next-step button turns into “Do it for me” */
                 ok(await page.$eval("#btnStep",el=>el.textContent.includes("Do it for me")),
                     `step ${idx}: button proposes “Do it for me” while waiting`)
+                ok(await page.$eval("#btnPrev",el=>el.disabled)
+                    &&await page.$eval("#btnModeClick",el=>el.disabled)
+                    &&await page.$eval("#toc",el=>el.classList.contains("busy")),
+                "navigation and mode controls are locked during a running gesture")
                 await page.click("#btnStep")
             }else if(idx===2&&phase===1){
                 /* Drag the real source output into the canvas to open the compatible-node menu. */
@@ -167,6 +170,11 @@ try{
                 })
             }else if(idx===4){
                 /* the F-KMD reference formula: real input + Enter, like a visitor */
+                const fieldVisible=await appFrame().evaluate(()=>{
+                    const rect=window.__liveGestureTarget?.getBoundingClientRect()
+                    return Boolean(rect&&rect.height>0&&rect.top>=0&&rect.bottom<=window.innerHeight)
+                })
+                ok(fieldVisible,"F-KMD formula field stays within the visible app frame")
                 await appFrame().evaluate(()=>{
                     const flow=globalThis.Attributor.channel.get("mainFlow")
                     const fkmd=[...flow.nodeSet].find(n=>n.constructor.name==="FKMDNode")
@@ -206,12 +214,19 @@ try{
     const peakPhases=waiting.filter(m=>m.index===2).map(m=>m.phase)
     ok(peakPhases.length===2&&peakPhases[0]===1&&peakPhases[1]===2,
         `Peak Picking used drag and menu-selection phases (${JSON.stringify(peakPhases)})`)
-    ok(doneSm.length===4&&doneSm.every(i=>INTERACTIVE_INDICES.has(i)),
-        `every awaited gesture had its real consequence (got ${JSON.stringify(doneSm)})`)
+    ok(doneSm.length===INTERACTIVE_INDICES.size-1
+        &&doneSm.every(i=>INTERACTIVE_INDICES.has(i)&&i!==1),
+        `completed gestures are acknowledged only when performed (got ${JSON.stringify(doneSm)})`)
+    const fallbacks=msgs.filter(m=>m.type==="gestureFallback")
+    ok(fallbacks.length===1&&fallbacks[0].index===1,
+        `skipping a gesture is reported as a pilot fallback (got ${JSON.stringify(fallbacks.map(m=>m.index))})`)
     ok(errors.length===0,`no driver/step errors (${errors.map(e=>e.message).join(" | ")||"none"})`)
     ok(stepCount===TOTAL,`pilot completed ${stepCount} steps`)
     ok(await appFrame().evaluate(()=>!document.getElementById("liveDemoFlare")),
         "halo removed after the last gesture")
+    ok(await appFrame().evaluate(()=>
+        document.querySelectorAll("#liveDemoFlareStyles").length===1
+    ),"gesture styling is installed only once")
     ok(await page.$eval("#stageStatus",el=>["done","finished"].includes(el.textContent.trim())),
         `stage finished (got ${await page.$eval("#stageStatus",el=>el.textContent.trim())})`)
 

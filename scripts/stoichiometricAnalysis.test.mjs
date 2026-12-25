@@ -114,6 +114,36 @@ if(!fitData||fitData.x.length!==2||fitData.y.join(",")!=="7,10"||fitData.x.join(
     throw new Error(`rank-one repeat indices or intensities were extracted incorrectly: ${JSON.stringify(fitData)}`)
 }
 console.log("rank-one groups expose repeat indices, target intensities and mass conversion")
+const fitPoints2D=new Function(`return function(level,group){${extractMethod("fitPointsForGroup2D")}}`)()
+const secondLevel=recomputeContext.projectionLevels[1]
+const fitGrid=fitPoints2D.call(recomputeContext,secondLevel,secondLevel.groups[0])
+/* La position absolue de la grille dépend du représentant du quotient (où le
+   treillis admet le point); ce qui compte, c'est la GRAMMAIRE: trois cellules,
+   une décalée de +CH2=(1,0), une de +O=(0,1) par rapport à la première, et les
+   intensités sommées par case. */
+if(!fitGrid||fitGrid.xi.length!==3||fitGrid.xj.length!==3||fitGrid.y.length!==3){
+    throw new Error(`the rank-two grid was not produced: ${JSON.stringify(fitGrid)}`)
+}
+const cells=Array.from({length:3},(_,index)=>({i:fitGrid.xi[index],j:fitGrid.xj[index],y:fitGrid.y[index]}))
+const base=cells.find(cell=>
+    cell.i===Math.min(...cells.map(candidate=>candidate.i))
+    &&cell.j===Math.min(...cells.map(candidate=>candidate.j)))
+const ch2Cell=cells.find(cell=>cell.i===base.i+1&&cell.j===base.j)
+const oxygenCell=cells.find(cell=>cell.i===base.i&&cell.j===base.j+1)
+if(!ch2Cell||!oxygenCell){
+    throw new Error(`the rank-two grid must be the +CH2/+O lattice neighbours: ${JSON.stringify(fitGrid)}`)
+}
+if(base.y!==7||ch2Cell.y!==10||oxygenCell.y!==15){
+    throw new Error(`the per-cell intensity sums are wrong: ${JSON.stringify(cells)}`)
+}
+if(!(fitGrid.iMin===Math.min(...fitGrid.xi)&&fitGrid.iMax===Math.max(...fitGrid.xi)
+    &&fitGrid.jMin===Math.min(...fitGrid.xj)&&fitGrid.jMax===Math.max(...fitGrid.xj))){
+    throw new Error(`the rank-two grid bounds are inconsistent: ${JSON.stringify(fitGrid)}`)
+}
+if(!(fitGrid.m0>0)||!(fitGrid.massUnit>0)){
+    throw new Error(`the rank-two mass conversion is wrong: ${JSON.stringify(fitGrid)}`)
+}
+console.log("rank-two groups expose their integer (i,j) grid and sums per cell")
 
 /* The cubes' per-rank camera choices must survive a saved session and the
    periodic rebuild of the rank panels: without them, reopening a project

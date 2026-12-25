@@ -1,0 +1,153 @@
+/* =====================================================================
+   distributionFit2DKernel.js — le kernel 2D des groupes de rang 2.
+
+   Un groupe de rang 2 vit sur une GRILLE (i,j) : chaque formule du groupe
+   est reproducible par deux indices entiers le long des deux vecteurs du
+   niveau. On suppose que l'intensité se factorise — deux dimensions de
+   répétition indépendantes — donc que la surface est le PRODUIT de deux
+   distributions univariées, une par axe. Modèle initial : produit de deux
+   Flory-Schulz (shapes `a` sur i, `b` sur j), même langage que le 1D.
+
+   I(i,j) = A·(1-a)·a^(i-1) · (1-b)·b^(j-1)      (number)
+   I(i,j) = A·i·j·(1-a)·a^(i-1) · (1-b)·b^(j-1)  (mass)
+
+   Le reste est le jumeau du kernel 1D : Levenberg-Marquardt pondéré
+   (unit / Poisson / Neyman), Jacobien par dérivées finies, bornes.
+   ===================================================================== */
+
+/* La valeur prédite d'une case (i,j) — le PRODUIT des deux marginales.
+   `i` et `j` sont les indices 1-based du groupe. options:
+   {distribution:"number"|"mass", massWeighted}. */
+export function evaluateDistribution2D(model,i,j,params,options={}){
+    const [amplitude=0,shapeA=0,shapeB=0]=params
+    if(model!=="flory_schulz_2d") throw new TypeError(`Unknown 2D distribution model: ${model}`)
+    if(i<1||j<1||!(amplitude>=0)||!(shapeA>0&&shapeA<1)||!(shapeB>0&&shapeB<1)) return 0
+    const pA=(1-shapeA)*Math.pow(shapeA,i-1)
+    const pB=(1-shapeB)*Math.pow(shapeB,j-1)
+    const weight=options.massWeighted===true||options.distribution==="mass"
+        ?i*j:1
+    return amplitude*weight*pA*pB
+}
+
+/* Poids de variance — l'homologue exact de varianceWeight du kernel 1D. */
+export function varianceWeight2D(mode,prediction,observed){
+    if(mode==="unit") return 1
+    const variance=mode==="neyman"?observed:prediction
+    return 1/Math.max(Number.isFinite(variance)?variance:0,1e-12)
+}
+
+const solveLinear=(matrix,rhs,size)=>{
+    for(let pivot=0;pivot<size;pivot++){
+        let best=pivot
+        for(let row=pivot+1;row<size;row++){
+            if(Math.abs(matrix[row*size+pivot])>Math.abs(matrix[best*size+pivot])) best=row
+        }
+        if(Math.abs(matrix[best*size+pivot])<1e-18) return false
+        if(best!==pivot){
+            for(let column=pivot;column<size;column++){
+                [matrix[pivot*size+column],matrix[best*size+column]]=
+                    [matrix[best*size+column],matrix[pivot*size+column]]
+            }
+            ;[rhs[pivot],rhs[best]]=[rhs[best],rhs[pivot]]
+        }
+        const diagonal=matrix[pivot*size+pivot]
+        for(let column=pivot;column<size;column++) matrix[pivot*size+column]/=diagonal
+        rhs[pivot]/=diagonal
+        for(let row=0;row<size;row++){
+            if(row===pivot) continue
+            const factor=matrix[row*size+pivot]
+            for(let column=pivot;column<size;column++) matrix[row*size+column]-=factor*matrix[pivot*size+column]
+            rhs[row]-=factor*rhs[pivot]
+        }
+    }
+    return true
+}
+
+export function fitDistribution2DKernelJS(payload){
+    const {xi,xj,y,model,initial,lower,upper,options={}}=payload
+    const count=initial.length
+    const parameters=Array.from(initial,(value,index)=>Math.max(lower[index],Math.min(upper[index],value)))
+    const trialParameters=Array.from(parameters)
+    const predictions=new Float64Array(y.length)
+    const trialPredictions=new Float64Array(y.length)
+    const jacobian=new Float64Array(y.length*count)
+    const normal=new Float64Array(count*count)
+    const gradient=new Float64Array(count)
+    const delta=new Float64Array(count)
+    const varianceMode=options.variance??"poisson"
+    const evaluate=(i,j,params)=>evaluateDistribution2D(model,i,j,params,options)
+    const sseFor=(params,output,length)=>{
+        let total=0
+        for(let index=0;index<length;index++){
+            const prediction=evaluate(xi[index],xj[index],params)
+            output[index]=prediction
+            const residual=prediction-y[index]
+            total+=varianceWeight2D(varianceMode,prediction,y[index])*residual**2
+        }
+        return total
+    }
+    let sse=sseFor(parameters,predictions,y.length)
+    let lambda=1e-3
+    let converged=false
+    let iterations=0
+    const length=y.length
+    for(let iteration=0;iteration<Math.max(1,Math.min(1000,payload.maxIterations??300));iteration++){
+        iterations=iteration+1
+        for(let parameter=0;parameter<count;parameter++){
+            const step=Math.max(Math.abs(parameters[parameter])*1e-5,1e-7)
+            trialParameters.splice(0,count,...parameters)
+            trialParameters[parameter]=Math.min(parameters[parameter]+step,upper[parameter])
+            if(trialParameters[parameter]===parameters[parameter]){
+                trialParameters[parameter]=Math.max(parameters[parameter]-step,lower[parameter])
+            }
+            const actualStep=trialParameters[parameter]-parameters[parameter]
+            if(actualStep===0) continue
+            for(let index=0;index<length;index++){
+                jacobian[index*count+parameter]=
+                    (evaluate(xi[index],xj[index],trialParameters)-predictions[index])/actualStep
+            }
+        }
+        normal.fill(0)
+        gradient.fill(0)
+        for(let index=0;index<length;index++){
+            const weight=varianceWeight2D(varianceMode,predictions[index],y[index])
+            const residual=y[index]-predictions[index]
+            for(let a=0;a<count;a++){
+                const ja=jacobian[index*count+a]
+                gradient[a]+=weight*ja*residual
+                for(let b=0;b<count;b++) normal[a*count+b]+=weight*ja*jacobian[index*count+b]
+            }
+        }
+        const gradientNorm=Math.max(...gradient.map(value=>Math.abs(value)))
+        if(gradientNorm<1e-10){converged=true;break}
+        for(let index=0;index<count;index++){
+            normal[index*count+index]+=lambda*(Math.abs(normal[index*count+index])+1e-9)
+            delta[index]=gradient[index]
+        }
+        if(!solveLinear(normal,delta,count)){
+            lambda*=10
+            if(lambda>1e15) break
+            continue
+        }
+        for(let index=0;index<count;index++){
+            trialParameters[index]=Math.max(lower[index],Math.min(upper[index],parameters[index]+delta[index]))
+        }
+        const trialSse=sseFor(trialParameters,trialPredictions,length)
+        if(Number.isFinite(trialSse)&&trialSse<sse){
+            const improvement=sse-trialSse
+            parameters.splice(0,count,...trialParameters)
+            predictions.set(trialPredictions)
+            sse=trialSse
+            lambda=Math.max(lambda*0.3,1e-12)
+            if(improvement<=1e-12*(1+sse)||Math.max(...delta.map(value=>Math.abs(value)))<1e-8){
+                converged=true
+                break
+            }
+        }else{
+            lambda*=10
+            if(lambda>1e15) break
+        }
+    }
+    sse=sseFor(parameters,predictions,length)
+    return {parameters,yPred:predictions,sse,converged,iterations}
+}

@@ -10,6 +10,7 @@ import {growForest} from "./forest.js"
    copie dériverait du noyau sans que rien ne le dise. */
 import {fitGmm2d,unpackGmm2dFlat} from "./emGmm.js"
 import {fitDistributionKernelJS} from "./distributionFitKernel.js"
+import {fitDistribution2DKernelJS} from "./distributionFit2DKernel.js"
 /* L'import mzML en deux étages: le noyau Rust (mzml_parse) scanne le XML et
    décode la base64 — le jumeau octet à octet de scripts/mzmlParse.js — puis
    finishSpectra décode les nombres en Float64Array. CE décodage n'existe
@@ -604,6 +605,37 @@ async houghTransform({core,params}){
         }catch(error){
             console.warn("[kernelWorker] rust distribution fit unavailable, JS fallback:",error)
             return fitDistributionKernelJS({x,y,model,initial,lower,upper,options,maxIterations})
+        }
+    },
+    async distributionFit2D({xi,xj,y,model,initial,lower,upper,options={},maxIterations=300}){
+        /* Le kernel 2D des groupes de rang 2 n'a PAS encore de noyau Rust
+           dédié : le repli JS est donc le seul chemin pour l'instant — et c'est
+           lui l'ORACLE de parité. Si un `distribution_fit_2d` apparaît un jour
+           dans le pkg, ce blason l'appelle et retombe sur le repli sinon. */
+        try{
+            await ensureWasm()
+            if(typeof rust.distribution_fit_2d!=="function"){
+                throw new Error("rust distribution_fit_2d is missing (stale pkg build?)")
+            }
+            const result=rust.distribution_fit_2d(
+                Float64Array.from(xi),Float64Array.from(xj),Float64Array.from(y),model,
+                Float64Array.from(initial),Float64Array.from(lower),Float64Array.from(upper),
+                options.variance??"poisson",maxIterations
+            )
+            try{
+                return {
+                    parameters:toFloat64(result.parameters),
+                    yPred:toFloat64(result.y_pred),
+                    sse:result.sse,
+                    converged:result.converged,
+                    iterations:result.iterations
+                }
+            }finally{
+                result.free()
+            }
+        }catch(error){
+            console.warn("[kernelWorker] rust 2D distribution fit unavailable, JS fallback:",error)
+            return fitDistribution2DKernelJS({xi,xj,y,model,initial,lower,upper,options,maxIterations})
         }
     },
     async calibrationApply({x,coeffs,mode}){

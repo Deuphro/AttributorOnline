@@ -221,13 +221,16 @@ export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null,order=null
 }
 
 /* ---------------------------------------------------------------------
-   Les ranks superieurs n'ont pas de fit pour l'instant; le nuage y est une
-   serie de TRANCHES DE SURFACE, une par groupe, empilees sur z dans l'ordre
-   des groupes. C'est la generalisation naturelle du cascade: on a deux
-   dimensions libres par classe, donc chaque groupe devient un tapis au lieu
-   d'une courbe.
+   Les ranks superieurs vivent sur une GRILLE (i,j) de repetition: chaque
+   groupe devient un TAPIS (la generalisation du cascade, deux dimensions
+   libres par classe). Un fit 2D, quand le groupe en a un, ajoute une
+   SURFACE du modele par-dessus le tapis, echantillonnee par le noeud
+   (`fitSurfaceForGroup` renvoie deja {nx, ny, core} avec x=i, y=j, z=hauteur
+   en intensites ORIGINALES, non normalisees) - ce module reste PUR: il ne
+   sait pas echantillonner, il ne fait que lire la grille qu'on lui donne, a
+   la meme echelle et sur le meme zOffset que le tapis observe.
    --------------------------------------------------------------------- */
-export function buildRankStackTraces(level,{rank=1,order=null,normalize=false}={}){
+export function buildRankStackTraces(level,{rank=1,order=null,normalize=false,fitSurfaceForGroup=()=>null}={}){
     if(!level?.groups) return []
     const traces=[]
     const ordered=order??rankGroupOrder(level)
@@ -284,6 +287,36 @@ export function buildRankStackTraces(level,{rank=1,order=null,normalize=false}={
                 opacity:0.8
             }
         }))
+        /* LA SURFACE DU FIT 2D: la grille du modele, echantillonnee par le
+           noeud, monte au-dessus du tapis. Meme scale (normalisee ou pas),
+           meme heightRange, zOffset legerement decale pour que la nappe du
+           modele reste lisible quand elle epouse la forme observee. */
+        const fitSurface=fitSurfaceForGroup?.(group)??null
+        if(fitSurface&&fitSurface.nx>1&&fitSurface.ny>1&&fitSurface.core){
+            const {nx:fsNx,ny:fsNy,core:fsCore}=fitSurface
+            const fitWave=new Wave(fsNx,fsNy,3)
+            fitWave.labels=["repeat index i","repeat index j",`group ${z}`]
+            for(let iy=0;iy<fsNy;iy++){
+                for(let ix=0;ix<fsNx;ix++){
+                    const cell=iy*fsNx+ix
+                    fitWave.core[fitWave.index(ix,iy,0)]=fsCore[cell]
+                    fitWave.core[fitWave.index(ix,iy,1)]=fsCore[fsNx*fsNy+cell]
+                    fitWave.core[fitWave.index(ix,iy,2)]=fsCore[2*fsNx*fsNy+cell]/(normalize?Math.max(groupMax,Number.MIN_VALUE):1)
+                }
+            }
+            traces.push(new SurfaceTrace({
+                id:`stack/rank${rank}/g${z}/fit`,
+                title:`rank ${rank} - group ${z} fit 2D`,
+                wave:fitWave,
+                options:{
+                    colormap:"viridis",
+                    height,
+                    heightRange:normalize?[0,1]:[0,globalMax],
+                    zOffset:(z-1)*zStep+0.02,
+                    opacity:0.55
+                }
+            }))
+        }
     }
     return traces
 }

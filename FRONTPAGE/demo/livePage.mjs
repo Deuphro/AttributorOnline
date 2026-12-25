@@ -25,13 +25,19 @@ const els={
     btnRestart:$("btnRestart"),selSpeed:$("selSpeed"),
     btnModeAuto:$("btnModeAuto"),btnModeClick:$("btnModeClick"),
 }
-const state={total:0,current:-1,steps:[],speedMs:750,mode:"auto",ready:false,navigationTarget:null}
+const state={total:0,current:-1,steps:[],speedMs:1400,mode:"click",ready:false,navigationTarget:null}
 let pending=false
 let running=false
 let waitingForGesture=false
 
 function send(cmd,patch={}){
-    frame.contentWindow?.postMessage?.({channel:POST,cmd,...patch},"*")
+    if(location.protocol==="file:") return
+    const targetOrigin=new URL(frame.src,location.href).origin
+    if(targetOrigin!==location.origin){
+        banner("The live demo must be served from the same origin as its app frame.","error")
+        return
+    }
+    frame.contentWindow?.postMessage?.({channel:POST,cmd,...patch},targetOrigin)
 }
 function banner(text,kind){
     els.banner.textContent=text
@@ -46,15 +52,22 @@ function setRunning(run){
 function refreshStepLabel(){
     els.btnStep.textContent=waitingForGesture
         ?"⚡ Do it for me"
-        :state.mode==="click"?"Start guided step":"Next step →"
+        :state.current<0?"Start guided step":"Next step →"
 }
 function refreshControls(){
-    els.btnPrev.disabled=pending||state.current<=0
+    const navigationDisabled=pending||running
+    els.btnPrev.disabled=!state.ready||pending||running||state.current<=0
     els.btnStep.disabled=!state.ready||(pending||running)&&!waitingForGesture
         ||state.current>=state.total-1&&!waitingForGesture
-    els.btnAuto.disabled=!state.ready
-    els.btnModeAuto.disabled=!state.ready
-    els.btnModeClick.disabled=!state.ready
+    els.btnAuto.disabled=!state.ready||pending&&!running
+    els.btnModeAuto.disabled=!state.ready||pending||running
+    els.btnModeClick.disabled=!state.ready||pending||running
+    els.toc.classList.toggle("busy",navigationDisabled)
+    for(const link of els.tocLinks??[]){
+        link.tabIndex=navigationDisabled?-1:0
+        link.setAttribute("aria-disabled",String(navigationDisabled))
+    }
+    for(const button of els.chapterButtons??[]) button.disabled=navigationDisabled
     refreshStepLabel()
 }
 
@@ -72,7 +85,7 @@ function renderToc({chapters,steps}){
     els.toc.appendChild(head)
     const guide=document.createElement("p")
     guide.className="toc-guide"
-    guide.textContent="Select a chapter or step to jump there. Earlier steps are replayed automatically."
+    guide.textContent="Select a chapter or step to jump there. Earlier steps are rebuilt automatically; use Next step to learn each action."
     els.toc.appendChild(guide)
     for(const chapter of chapterDetails){
         const items=groups.get(chapter.title)??[]
@@ -162,8 +175,7 @@ function stepOnce(){
     send("step")
 }
 function gotoStep(index){
-    if(index<0||index>=state.total||pending||index===state.current) return
-    if(running) setAuto(false)
+    if(index<0||index>=state.total||pending||running||index===state.current) return
     if(index<state.current){
         state.current=-1
         state.ready=false
@@ -190,7 +202,6 @@ function setMode(mode){
     els.btnModeClick.setAttribute("aria-pressed",mode==="click")
     send("setMode",{mode})
     refreshControls()
-    if(mode==="click"&&state.ready&&!running) setAuto(true)
 }
 function setAuto(on){
     setRunning(on)
@@ -209,13 +220,18 @@ els.selSpeed.addEventListener("change",()=>{
 
 /* ----------------------------------------------------------- messages */
 window.addEventListener("message",event=>{
+    if(event.source!==frame.contentWindow||event.origin!==new URL(frame.src,location.href).origin) return
     const msg=event.data
-    if(!msg||typeof msg!=="object"||!msg.type) return
+    if(!msg||typeof msg!=="object"||msg.channel!==POST||!msg.type) return
     switch(msg.type){
         case "ready":{
             state.ready=true
             state.total=msg.total
             state.steps=msg.steps
+            if(Number.isFinite(msg.speed)&&msg.speed>0){
+                state.speedMs=msg.speed
+                els.selSpeed.value=String(msg.speed)
+            }
             renderToc({chapters:msg.chapters??[...new Set(msg.steps.map(s=>s.chapter))],steps:msg.steps})
             els.total.textContent=`${msg.total} steps`
             els.status.textContent=msg.dirty?"replay":"fresh"
@@ -229,6 +245,8 @@ window.addEventListener("message",event=>{
                 pending=true
                 refreshControls()
                 send("stepTo",{index:state.navigationTarget})
+            }else if(state.mode==="click"){
+                setAuto(true)
             }
             refreshToc()
             renderProgress()
@@ -249,9 +267,17 @@ window.addEventListener("message",event=>{
             const phaseLabel=msg.phaseCount>1?` ${msg.phase}/${msg.phaseCount}`:""
             els.stageStatus.textContent=`your turn${phaseLabel}`
             els.stageStatus.className="stage-status turn"
-            banner(`👆 ${msg.hint||"Your turn"} — the real control you need is highlighted in the app.`)
+            banner(`👆 ${msg.hint||"Your turn"} — the real control is highlighted. If you do nothing for ${Math.round((msg.timeout??90000)/1000)} seconds, the demo will complete this step for you.`)
             refreshControls()
             keepCurrentStepInView()
+            break
+        }
+        case "gestureFallback":{
+            waitingForGesture=false
+            els.stageStatus.className="stage-status"
+            els.stageStatus.textContent="pilot completing step"
+            banner("No gesture was completed; the demo is finishing this step for you.")
+            refreshControls()
             break
         }
         case "gestureDone":{
@@ -270,6 +296,8 @@ window.addEventListener("message",event=>{
             break
         }
         case "step":{
+            const completingNavigation=state.navigationTarget!==null
+                &&msg.index>=state.navigationTarget
             state.current=msg.index
             const continuingNavigation=state.navigationTarget!==null&&msg.index<state.navigationTarget
             pending=continuingNavigation
@@ -283,6 +311,9 @@ window.addEventListener("message",event=>{
             els.stageStatus.className="stage-status"
             banner("")
             refreshControls()
+            if(completingNavigation&&state.mode==="click"&&state.current<state.total-1){
+                setAuto(true)
+            }
             break
         }
         case "done":{
@@ -291,6 +322,7 @@ window.addEventListener("message",event=>{
             pending=false
             setRunning(false)
             els.stageStatus.textContent="finished"
+            els.stageStatus.className="stage-status"
             renderProgress()
             refreshToc()
             refreshControls()
@@ -299,30 +331,43 @@ window.addEventListener("message",event=>{
         case "stepError":
         case "driverError":{
             banner(`The driver reported a problem: ${msg.message}`,"error")
-            els.stageStatus.textContent="error"
-            els.stageStatus.className="stage-status err"
             pending=false
+            waitingForGesture=false
             state.navigationTarget=null
             setRunning(false)
+            els.stageStatus.textContent="error"
+            els.stageStatus.className="stage-status err"
             refreshControls()
             break
         }
         case "needReload":{
             banner("Replay is not possible after the fact — reload the page to restart.","error")
-            els.stageStatus.textContent="needs reload"
             pending=false
+            waitingForGesture=false
             state.navigationTarget=null
             setRunning(false)
+            els.stageStatus.textContent="needs reload"
+            els.stageStatus.className="stage-status err"
             refreshControls()
             break
         }
         case "alreadyDone":{
             setRunning(false)
             els.stageStatus.textContent="finished"
+            els.stageStatus.className="stage-status"
+            pending=false
+            waitingForGesture=false
             refreshControls()
             break
         }
     }
 })
+
+if(location.protocol==="file:"){
+    els.ovTitle.textContent="Serve this demo over HTTP"
+    els.ovText.textContent="The live app and its guided driver need a shared web origin. Open FRONTPAGE/demo/live.html from the project's local web server instead of file://."
+    els.stageStatus.textContent="HTTP required"
+    banner("The live demo cannot communicate with its app frame from file://. Open it through the project's web server.","error")
+}
 
 

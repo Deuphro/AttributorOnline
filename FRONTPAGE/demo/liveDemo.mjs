@@ -33,7 +33,10 @@ const VERBOSE=false
 const log=(...a)=>VERBOSE&&console.log("[liveDemo]",...a)
 
 const POST="attributor-live-demo"
-const send=(message)=>parent.postMessage({...message,channel:POST},location.origin)
+const send=(message)=>{
+    if(location.protocol==="file:") return
+    parent.postMessage({...message,channel:POST},location.origin)
+}
 const say=(type,patch={})=>send({type,...patch})
 
 /* -------------------------------------------------------------- app */
@@ -68,7 +71,7 @@ const waitFor=(check,label,{wait=60000,interval=120}={})=>new Promise((resolve,r
 })
 const waitForStatus=(cls,wanted)=>waitFor(
     ()=>statusOf(cls)===wanted,
-    `${cls}.status==="${wanted}" (is "${statusOf(cls)}")`
+    `${cls}.status==="${wanted}"`
 )
 const pause=(ms)=>new Promise(resolve=>setTimeout(resolve,ms))
 
@@ -93,14 +96,17 @@ let mode="auto"
 let gesture=null
 
 const flare={
+    style:null,
     root:null,
     tag:null,
     drop:null,
     menuHighlight:null,
     ensure(){
         if(this.root?.isConnected) return this.root
-        const style=document.createElement("style")
-        style.textContent=`
+        if(!this.style?.isConnected){
+            this.style=document.createElement("style")
+            this.style.id="liveDemoFlareStyles"
+            this.style.textContent=`
 #liveDemoFlare{position:fixed;z-index:2147483000;pointer-events:none;
   border:3px solid #7de0a3;border-radius:8px;box-shadow:0 0 0 0 rgba(125,224,163,.65);
   animation:liveDemoPulse 1s ease-out infinite;
@@ -124,11 +130,12 @@ const flare={
 .node-menu .liveDemoHighlighted::after{content:" ← choose this";color:#caffdf;font-size:.82em;font-weight:700}
 @keyframes liveDemoPulse{0%{box-shadow:0 0 0 0 rgba(125,224,163,.7)}
   70%{box-shadow:0 0 0 18px rgba(125,224,163,0)}100%{box-shadow:0 0 0 0 rgba(125,224,163,0)}}`
-        style.textContent+=`
+        this.style.textContent+=`
 @keyframes liveDemoDropPulse{from{box-shadow:0 0 8px rgba(125,224,163,.35)}to{box-shadow:0 0 20px rgba(125,224,163,.8)}}
 @keyframes liveDemoMenuPulse{from{box-shadow:inset 0 0 0 2px rgba(125,224,163,.2),0 0 6px rgba(125,224,163,.4)}
   to{box-shadow:inset 0 0 0 2px rgba(125,224,163,.55),0 0 16px rgba(125,224,163,.9)}}`
-        document.head.appendChild(style)
+            document.head.appendChild(this.style)
+        }
         const root=document.createElement("div")
         root.id="liveDemoFlare"
         this.tag=document.createElement("span")
@@ -150,7 +157,8 @@ const flare={
         this.menuHighlight=null
     },
     updateDropTarget(){
-        const point=gesture?.dropTarget?.()
+        let point=null
+        try{point=gesture?.dropTarget?.()}catch{}
         if(!point||!Number.isFinite(point.x)||!Number.isFinite(point.y)||!this.drop) {
             if(this.drop) this.drop.style.display="none"
             return
@@ -184,15 +192,18 @@ const flare={
         const tagBelow=rect.top<this.tag.getBoundingClientRect().height+20
         this.tag.style.top=tagBelow?`${box.height+8}px`:"auto"
         this.tag.style.bottom=tagBelow?"auto":"calc(100% + 8px)"
+        window.__liveGestureTarget=el
         this.updateDropTarget()
         /* expose the target to the external harness (liveSmoke) */
-        window.__liveGestureTarget=el
     },
     update(){
         if(!gesture?.target) return
         try{
             const t=gesture.target()
-            if(t?.isConnected) this.place(t)
+            if(t?.isConnected){
+                if(!this.root?.isConnected) this.ensure()
+                this.place(t)
+            }
         }catch{/* the menu re-rendered mid-wait: retry next probe */}
     },
     hide(){
@@ -213,7 +224,7 @@ const flare={
    A gesture may be one phase (an existing app control) or several phases
    (for example: drag an output to open a menu, then choose a compatible node).
    Each phase exposes its own real target and completion evidence. */
-const waitForGesture=async (phase)=>{
+const waitForGesture=async (phase,waitingInfo)=>{
     if(typeof phase.prep==="function") await phase.prep()
     return new Promise(resolve=>{
         const started=Date.now()
@@ -234,7 +245,13 @@ const waitForGesture=async (phase)=>{
             // exposed so the page can offer "do it for me"
             skip:()=>settle("cancelled"),
         }
-        try{flare.ensure();const t=phase.target();if(t)flare.place(t)}catch{}
+        try{
+            const t=phase.target()
+            if(t){flare.ensure();flare.place(t)}
+        }catch{}
+        say("waiting",{
+            ...waitingInfo,hint:phase.hint??"",timeout:wait,
+        })
         const probe=()=>{
             if(settled) return
             let ok=false
@@ -251,18 +268,29 @@ const waitForGesture=async (phase)=>{
 /* ---------------------------------------------------------- auto / speed */
 let delay=DEMO.speed??900
 let motor=null // null = idle (step by step)
+let activeTask=null
+const runExclusive=async(task)=>{
+    if(activeTask) return false
+    activeTask=(async()=>{
+        try{await task()}
+        finally{activeTask=null}
+    })()
+    await activeTask
+    return true
+}
 const newMotor=()=>({
     running:false,
     timer:null,
     pause(){this.running=false;this.timer&&clearTimeout(this.timer);this.timer=null},
-    resume(){if(motor!==this||this.running)return; this.schedule(nextIndexAfter(currentIndex))},
+    resume(){if(motor!==this||this.running||activeTask)return; this.schedule(nextIndexAfter(currentIndex))},
     schedule(index){
         if(index==null){this.running=false;say("alreadyDone");return}
         this.running=true
         this.timer=setTimeout(async()=>{
             this.timer=null
             try{
-                await runStep(index)
+                const acquired=await runExclusive(()=>runStep(index))
+                if(!acquired){this.running=false;return}
                 if(!this.running) return
                 const next=nextIndexAfter(index)
                 if(next==null){this.running=false;say("done",{flow:finalReport()})}
@@ -270,7 +298,7 @@ const newMotor=()=>({
             }catch(error){
                 this.running=false
                 motor=null
-                say("driverError",{message:error.message??String(error)})
+                reportDriverError(error)
             }
         },delay)
     },
@@ -294,18 +322,39 @@ const nextIndexAfter=(index)=>{
    one place that reads back from the RUNNING app. */
 const statsNow=()=>statsForFlow(flowOf())
 const chapterNameOf=(step)=>CHAPTER_NAMES[(step.narrative?.chapter??1)-1]??""
+const formatCount=(value)=>new Intl.NumberFormat("en-US").format(value??0)
+const narrativeText=(text,stats)=>{
+    if(!stats) return text
+    const peaks=formatCount(stats.peaks)
+    const pairs=formatCount(stats.pairs)
+    const formulas=formatCount(stats.attribution?.formulas)
+    const covered=formatCount(stats.attribution?.covered)
+    return text
+        .replace(/\d[\d,]*\/8,377 peaks covered/g,`${covered}/${peaks} peaks covered`)
+        .replace(/8,377/g,peaks)
+        .replace(/15,073/g,pairs)
+        .replace(/536 formula\(s\)/g,`${formulas} formula(s)`)
+        .replace(/536 formulas/g,`${formulas} formulas`)
+}
 const describeStep=(step,stats)=>({
     index:step.index,
     chapter:chapterNameOf(step),
     title:step.title,
     kind:step.kind,
-    lead:(step.narrative?.text??"").replace(/\s+/g," ").trim(),
-    note:step.narrative?.note??"",
+    lead:narrativeText((step.narrative?.text??"").replace(/\s+/g," ").trim(),stats),
+    note:narrativeText(step.narrative?.note??"",stats),
     live:liveLine(step,stats),
-    callouts:(step.narrative?.callouts??[]).map(c=>c.text),
-    annotations:(step.narrative?.annotations??[]).filter(Boolean),
+    callouts:(step.narrative?.callouts??[]).map(c=>narrativeText(c.text,stats)),
+    annotations:(step.narrative?.annotations??[])
+        .filter(Boolean).map(a=>narrativeText(a,stats)),
     stats,
 })
+
+const reportedStepErrors=new WeakSet()
+const reportDriverError=(error)=>{
+    if(error&&typeof error==="object"&&reportedStepErrors.has(error)) return
+    say("driverError",{message:error?.message??String(error)})
+}
 
 /* ------------------------------------------------------------ step exec */
 const builders={
@@ -355,7 +404,7 @@ const builders={
                                auto mode act() itself. finish() runs in both.
    The click evidence is the SAME check auto mode's builders use, so the two
    paths share one definition of "the step is really done". */
-const runStep=async (index)=>{
+const runStep=async (index,{forceAuto=false}={})=>{
     const step=findStep(index)
     if(!step){throw new Error(`step ${index} is not in the scenario`)}
     if(index<currentIndex){
@@ -369,22 +418,25 @@ const runStep=async (index)=>{
         const interactive=!!b&&typeof b==="object"&&typeof b.prep==="function"
         if(interactive){
             await b.prep()
-            if(mode==="click"){
+            if(mode==="click"&&!forceAuto){
                 const phases=b.gesture?.phases??(b.gesture?[b.gesture]:[])
                 let takeOver=false
                 for(let phaseIndex=0;phaseIndex<phases.length;phaseIndex++){
                     const phase=phases[phaseIndex]
-                    say("waiting",{
-                        index,title:step.title,hint:phase.hint??"",
+                    const outcome=await waitForGesture(phase,{
+                        index,title:step.title,
                         phase:phaseIndex+1,phaseCount:phases.length,
                     })
-                    const outcome=await waitForGesture(phase)
                     /* A timeout or skip transfers the rest of the step to the
                        driver; act() must therefore tolerate a partial gesture. */
-                    if(outcome!=="done"){takeOver=true;break}
+                    if(outcome!=="done"){
+                        takeOver=true
+                        say("gestureFallback",{index,outcome})
+                        break
+                    }
                 }
                 if(takeOver||!phases.length) await b.act()
-                if(phases.length) say("gestureDone",{index})
+                else if(phases.length) say("gestureDone",{index})
             }else{
                 await b.act()
             }
@@ -397,6 +449,7 @@ const runStep=async (index)=>{
         const stats=statsNow()
         say("step",{index,title:step.title,step:describeStep(step,stats),stats})
     }catch(error){
+        if(error&&typeof error==="object") reportedStepErrors.add(error)
         say("stepError",{index,title:step.title,message:error.message??String(error)})
         throw error
     }
@@ -412,6 +465,7 @@ const start=async()=>{
         currentIndex=-1
         say("ready",{
             total:STEPS.length,
+            speed:DEMO.speed,
             steps:STEPS.map(({index,title,kind,narrative})=>({index,title,kind,chapter:chapterNameOf({narrative})})),
             chapters:CHAPTERS,
             flow:seriesBaseline(),
@@ -430,11 +484,13 @@ const seriesBaseline=()=>({
 
 /* ----------------------------------------------------------- command bus */
 const onMessage=(event)=>{
-    if(event.source!==parent){return}
+    if(event.source!==parent||event.origin!==location.origin){return}
+    if(!event.data||typeof event.data!=="object"){return}
     const {channel,...cmd}=event.data
     if(channel!==POST){return}
     log("command",cmd)
     if(cmd.cmd==="play"){
+        if(activeTask) return
         if(!motor) motor=newMotor()
         motor.resume()
         return
@@ -442,32 +498,33 @@ const onMessage=(event)=>{
     if(cmd.cmd==="pause"||cmd.cmd==="step"){
         if(motor){motor.pause();motor=null}
         if(cmd.cmd==="step"){
-            const index=nextIndexAfter(currentIndex)??0
-            runStep(index)
+            if(activeTask) return
+            const index=nextIndexAfter(currentIndex)
+            if(index===null){say("alreadyDone");return}
+            runExclusive(()=>runStep(index))
                 .then(()=>{
                     if(nextIndexAfter(index)==null) say("done",{flow:finalReport()})
                 })
-                .catch(()=>{})
+                .catch(reportDriverError)
         }
         return
     }
     if(cmd.cmd==="stepTo"){
         if(motor){motor.pause();motor=null}
+        if(activeTask) return
         const target=Number(cmd.index)
-        if(!Number.isFinite(target)){return}
-        if(target<=currentIndex){say("needReload");return}
+        if(!Number.isInteger(target)||!findStep(target)){return}
+        if(target<currentIndex){say("needReload");return}
+        if(target===currentIndex){say("alreadyDone");return}
         const runThrough=async()=>{
             let index=nextIndexAfter(currentIndex)
             while(index!==null&&index<=target){
-                await runStep(index)
+                await runStep(index,{forceAuto:true})
                 index=nextIndexAfter(index)
             }
             if(nextIndexAfter(currentIndex)==null) say("done",{flow:finalReport()})
         }
-        runThrough()
-            .catch(()=>{
-                /* runStep already reports the concrete failure to the page */
-            })
+        runExclusive(runThrough).catch(reportDriverError)
         return
     }
     if(cmd.cmd==="speed"){
@@ -478,6 +535,7 @@ const onMessage=(event)=>{
     if(cmd.cmd==="setMode"){
         const wanted=cmd.mode==="click"?"click":"auto"
         if(wanted===mode) return
+        if(activeTask&&!gesture) return
         /* switching back to auto while a gesture waits: the pilot stops
            waiting and performs the gesture itself, right now */
         if(mode==="click"&&gesture){gesture.skip()}
@@ -498,7 +556,7 @@ const finalReport=()=>{
     return {nodes,links:flow.linkList?.length??0,stats:statsNow()}
 }
 
-/* auto-play unless the page already took command */
+/* Let the host attach its command handler before announcing readiness. */
 setTimeout(()=>{
     window.addEventListener("message",onMessage)
     start()

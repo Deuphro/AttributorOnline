@@ -12,8 +12,9 @@ ok(Array.isArray(QUALITY_METRICS)&&QUALITY_METRICS.length>=7,"quality metric tab
 ok(Array.isArray(GROUP_COLUMNS)&&GROUP_COLUMNS.length>=4,"base columns must exist")
 const rows=rankTableRows({groups:[{key:"g1"}],rank:1},{fitByGroupKey:new Map(),qualityMetric:"rmse"})
 ok(Array.isArray(rows),"rankTableRows must return an array")
+ok("flory_schulz_2d" in (await import("./rankTable.js")).MODEL_PARAMETERS,"the 2D model must have a parameter list")
 passes++
-console.log("  ok   rankTable module: columns, metrics, rows")
+console.log("  ok   rankTable module: columns, metrics, rows, 2D model")
 
 const {buildCascadeTraces,buildRankStackTraces}=await import("./cascadeTraces.js")
 const {rankGroupOrder,groupIndex,groupRepeatIndices}=await import("./cascade.js")
@@ -28,6 +29,16 @@ ok(groupRepeatIndices({vectors:[[0,0,1]],groups:[{representative:[0,0,0]}]},{rep
     "repeat indices should count along the generator")
 passes++
 console.log("  ok   cascade module: order, slices, repeat indices")
+
+const {fitDistribution2D,sampleSurface2D}=await import("../distributionFit2D.js")
+ok(typeof fitDistribution2D==="function"&&typeof sampleSurface2D==="function",
+    "the 2D distribution fit module must export its fitter and surface sampler")
+const {evaluateDistribution2D}=await import("../distributionFit2DKernel.js")
+ok(typeof evaluateDistribution2D==="function","the 2D kernel must export its evaluator")
+const sample=sampleSurface2D({parameterVector:Float64Array.from([10,0.5,0.5]),options:{}},{iMin:1,iMax:2,jMin:1,jMax:2,samples:3})
+ok(sample.nx===3&&sample.ny===3&&sample.core.length===27,"the dense surface grid must be square and carry x/y/z columns")
+passes++
+console.log("  ok   distributionFit2D module: fitter, kernel, dense surface grid")
 
 const {VirtualSortTable}=await import("../nodes/VirtualSortTable.js")
 ok(typeof VirtualSortTable==="function","VirtualSortTable must be exported")

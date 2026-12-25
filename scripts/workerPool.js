@@ -23,6 +23,7 @@ import {growForest} from "./forest.js"
 //Le repli local de l'EM est le module de référence, comme le worker l'importe.
 import {fitGmm2d} from "./emGmm.js"
 import {fitDistributionKernelJS} from "./distributionFitKernel.js"
+import {fitDistribution2DKernelJS} from "./distributionFit2DKernel.js"
 /* L'import mzML sans worker: le scanner XML et la base64 vivent dans le jumeau
    JS pur (parseMzmlRaw), strictement identique au noyau Rust (les deux sont
    testés octet à octet par mzmlParseParity.test.mjs). Le décodage numérique
@@ -343,6 +344,9 @@ function runKernelLocally(kernel,payload){
     }
     if(kernel==="distributionFit"){
         return fitDistributionKernelJS(payload)
+    }
+    if(kernel==="distributionFit2D"){
+        return fitDistribution2DKernelJS(payload)
     }
     throw new Error(`unknown kernel "${kernel}"`)
 }
