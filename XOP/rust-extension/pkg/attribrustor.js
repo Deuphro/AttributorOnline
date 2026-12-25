@@ -36,6 +36,65 @@ export class CalibrationFitResult {
 }
 if (Symbol.dispose) CalibrationFitResult.prototype[Symbol.dispose] = CalibrationFitResult.prototype.free;
 
+export class DistributionFit2DResult {
+    static __wrap(ptr) {
+        const obj = Object.create(DistributionFit2DResult.prototype);
+        obj.__wbg_ptr = ptr;
+        DistributionFit2DResultFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        DistributionFit2DResultFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_distributionfit2dresult_free(ptr, 0);
+    }
+    /**
+     * @returns {boolean}
+     */
+    get converged() {
+        const ret = wasm.distributionfit2dresult_converged(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get iterations() {
+        const ret = wasm.distributionfit2dresult_iterations(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {Float64Array}
+     */
+    get parameters() {
+        const ret = wasm.distributionfit2dresult_parameters(this.__wbg_ptr);
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    get sse() {
+        const ret = wasm.distributionfit2dresult_sse(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {Float64Array}
+     */
+    get y_pred() {
+        const ret = wasm.distributionfit2dresult_y_pred(this.__wbg_ptr);
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+}
+if (Symbol.dispose) DistributionFit2DResult.prototype[Symbol.dispose] = DistributionFit2DResult.prototype.free;
+
 export class DistributionFitResult {
     static __wrap(ptr) {
         const obj = Object.create(DistributionFitResult.prototype);
@@ -1218,6 +1277,43 @@ export function distribution_fit(x, y, model_name, initial, lower, upper, m0, ma
 }
 
 /**
+ * @param {Float64Array} xi
+ * @param {Float64Array} xj
+ * @param {Float64Array} y
+ * @param {string} model_name
+ * @param {Float64Array} initial
+ * @param {Float64Array} lower
+ * @param {Float64Array} upper
+ * @param {boolean} mass_weighted
+ * @param {string} variance_mode
+ * @param {number} max_iterations
+ * @returns {DistributionFit2DResult}
+ */
+export function distribution_fit_2d(xi, xj, y, model_name, initial, lower, upper, mass_weighted, variance_mode, max_iterations) {
+    const ptr0 = passArrayF64ToWasm0(xi, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArrayF64ToWasm0(xj, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ptr2 = passArrayF64ToWasm0(y, wasm.__wbindgen_malloc);
+    const len2 = WASM_VECTOR_LEN;
+    const ptr3 = passStringToWasm0(model_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len3 = WASM_VECTOR_LEN;
+    const ptr4 = passArrayF64ToWasm0(initial, wasm.__wbindgen_malloc);
+    const len4 = WASM_VECTOR_LEN;
+    const ptr5 = passArrayF64ToWasm0(lower, wasm.__wbindgen_malloc);
+    const len5 = WASM_VECTOR_LEN;
+    const ptr6 = passArrayF64ToWasm0(upper, wasm.__wbindgen_malloc);
+    const len6 = WASM_VECTOR_LEN;
+    const ptr7 = passStringToWasm0(variance_mode, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len7 = WASM_VECTOR_LEN;
+    const ret = wasm.distribution_fit_2d(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, mass_weighted, ptr7, len7, max_iterations);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return DistributionFit2DResult.__wrap(ret[0]);
+}
+
+/**
  * Applies the F-KMD transform to a canonical core.
  *
  * Returns a FLAT, non-interleaved `[x'0..x'N, y'0..y'N]` — the same layout the
@@ -1906,6 +2002,9 @@ function __wbg_get_imports() {
 const CalibrationFitResultFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_calibrationfitresult_free(ptr, 1));
+const DistributionFit2DResultFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_distributionfit2dresult_free(ptr, 1));
 const DistributionFitResultFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_distributionfitresult_free(ptr, 1));

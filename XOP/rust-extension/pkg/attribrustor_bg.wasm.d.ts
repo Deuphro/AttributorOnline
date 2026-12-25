@@ -2,6 +2,7 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const __wbg_calibrationfitresult_free: (a: number, b: number) => void;
+export const __wbg_distributionfit2dresult_free: (a: number, b: number) => void;
 export const __wbg_distributionfitresult_free: (a: number, b: number) => void;
 export const __wbg_forest_free: (a: number, b: number) => void;
 export const __wbg_persistenceanalysis_free: (a: number, b: number) => void;
@@ -29,6 +30,12 @@ export const compute: (a: number, b: number) => number;
 export const crible_heap: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
 export const crible_mixed_radix: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: any) => [number, number, number, number];
 export const distribution_fit: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number) => [number, number, number];
+export const distribution_fit_2d: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number) => [number, number, number];
+export const distributionfit2dresult_converged: (a: number) => number;
+export const distributionfit2dresult_iterations: (a: number) => number;
+export const distributionfit2dresult_parameters: (a: number) => [number, number];
+export const distributionfit2dresult_sse: (a: number) => number;
+export const distributionfit2dresult_y_pred: (a: number) => [number, number];
 export const distributionfitresult_converged: (a: number) => number;
 export const distributionfitresult_iterations: (a: number) => number;
 export const distributionfitresult_parameters: (a: number) => [number, number];

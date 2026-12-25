@@ -488,6 +488,280 @@ fn fit_distribution(
     })
 }
 
+/* ---------------------------------------------------------------------------
+   RANK-2 GRID FIT — product of two Flory-Schulz marginals.
+   A rank-2 group lives on a (i,j) grid: each formula repeats along two
+   generating vectors, so its intensity is assumed to factor into a product of
+   two independent univariate distributions. This is the Rust twin of
+   scripts/distributionFit2DKernel.js (evaluateDistribution2D +
+   fitDistribution2DKernelJS): same model, same weighted LM, same bounds.
+   --------------------------------------------------------------------------- */
+
+#[wasm_bindgen]
+pub struct DistributionFit2DResult {
+    parameters: Vec<f64>,
+    y_pred: Vec<f64>,
+    sse: f64,
+    converged: bool,
+    iterations: usize,
+}
+
+#[wasm_bindgen]
+impl DistributionFit2DResult {
+    #[wasm_bindgen(getter)]
+    pub fn parameters(&self) -> Vec<f64> {
+        self.parameters.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn y_pred(&self) -> Vec<f64> {
+        self.y_pred.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn sse(&self) -> f64 {
+        self.sse
+    }
+    #[wasm_bindgen(getter)]
+    pub fn converged(&self) -> bool {
+        self.converged
+    }
+    #[wasm_bindgen(getter)]
+    pub fn iterations(&self) -> usize {
+        self.iterations
+    }
+}
+
+fn evaluate_2d(i: f64, j: f64, params: &[f64], mass_weighted: bool) -> f64 {
+    let amplitude = params[0].max(0.0);
+    let shape_a = params[1];
+    let shape_b = params[2];
+    if i < 1.0 || j < 1.0 || !(shape_a > 0.0 && shape_a < 1.0) || !(shape_b > 0.0 && shape_b < 1.0) {
+        return 0.0;
+    }
+    let p_a = (1.0 - shape_a) * ((i - 1.0) * shape_a.ln()).exp();
+    let p_b = (1.0 - shape_b) * ((j - 1.0) * shape_b.ln()).exp();
+    let weight = if mass_weighted { i * j } else { 1.0 };
+    amplitude * weight * p_a * p_b
+}
+
+fn sum_squares_2d(
+    xi: &[f64],
+    xj: &[f64],
+    y: &[f64],
+    params: &[f64],
+    mass_weighted: bool,
+    variance: Variance,
+    predictions: &mut [f64],
+) -> f64 {
+    let mut sse = 0.0;
+    for index in 0..xi.len() {
+        let prediction = evaluate_2d(xi[index], xj[index], params, mass_weighted);
+        predictions[index] = prediction;
+        let weight = variance.weight(prediction, y[index]);
+        let residual = prediction - y[index];
+        sse += weight * residual * residual;
+    }
+    sse
+}
+
+#[wasm_bindgen]
+pub fn distribution_fit_2d(
+    xi: &[f64],
+    xj: &[f64],
+    y: &[f64],
+    model_name: &str,
+    initial: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    mass_weighted: bool,
+    variance_mode: &str,
+    max_iterations: usize,
+) -> Result<DistributionFit2DResult, JsValue> {
+    fit_distribution_2d(
+        xi,
+        xj,
+        y,
+        model_name,
+        initial,
+        lower,
+        upper,
+        mass_weighted,
+        variance_mode,
+        max_iterations,
+    )
+    .map_err(JsValue::from_str)
+}
+
+fn fit_distribution_2d(
+    xi: &[f64],
+    xj: &[f64],
+    y: &[f64],
+    model_name: &str,
+    initial: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    mass_weighted: bool,
+    variance_mode: &str,
+    max_iterations: usize,
+) -> Result<DistributionFit2DResult, &'static str> {
+    if model_name != "flory_schulz_2d" {
+        return Err("unknown 2D distribution model");
+    }
+    let variance = Variance::parse(variance_mode).ok_or("unknown variance mode")?;
+    let count = 3;
+    if xi.len() != xj.len()
+        || xi.len() != y.len()
+        || xi.len() < count
+        || initial.len() != count
+        || lower.len() != count
+        || upper.len() != count
+    {
+        return Err("fit arrays must have matching lengths and enough points/parameters");
+    }
+    if xi
+        .iter()
+        .chain(xj.iter())
+        .chain(y.iter())
+        .any(|value| !value.is_finite())
+        || initial
+            .iter()
+            .chain(lower.iter())
+            .chain(upper.iter())
+            .any(|value| !value.is_finite())
+        || lower.iter().zip(upper).any(|(lo, hi)| lo >= hi)
+    {
+        return Err("fit inputs and bounds must be finite and ordered");
+    }
+
+    let mut params: Vec<f64> = initial
+        .iter()
+        .enumerate()
+        .map(|(index, value)| value.max(lower[index]).min(upper[index]))
+        .collect();
+    let mut trial_params = params.clone();
+    let mut predictions = vec![0.0; xi.len()];
+    let mut trial_predictions = vec![0.0; xi.len()];
+    let mut jacobian = vec![0.0; xi.len() * count];
+    let mut normal = vec![0.0; count * count];
+    let mut gradient = vec![0.0; count];
+    let mut delta = vec![0.0; count];
+    let mut lambda = 1e-3;
+    let mut sse = sum_squares_2d(
+        xi,
+        xj,
+        y,
+        &params,
+        mass_weighted,
+        variance,
+        &mut predictions,
+    );
+    let mut converged = false;
+    let mut iterations = 0;
+
+    for iteration in 0..max_iterations.max(1).min(1000) {
+        iterations = iteration + 1;
+        for parameter in 0..count {
+            let step = (params[parameter].abs() * 1e-5).max(1e-7);
+            trial_params.copy_from_slice(&params);
+            trial_params[parameter] = (params[parameter] + step).min(upper[parameter]);
+            let mut actual_step = trial_params[parameter] - params[parameter];
+            if actual_step == 0.0 {
+                trial_params[parameter] = (params[parameter] - step).max(lower[parameter]);
+                actual_step = trial_params[parameter] - params[parameter];
+            }
+            if actual_step == 0.0 {
+                continue;
+            }
+            for index in 0..xi.len() {
+                let shifted = evaluate_2d(xi[index], xj[index], &trial_params, mass_weighted);
+                jacobian[index * count + parameter] = (shifted - predictions[index]) / actual_step;
+            }
+        }
+        normal.fill(0.0);
+        gradient.fill(0.0);
+        for index in 0..xi.len() {
+            let weight = variance.weight(predictions[index], y[index]);
+            let residual = y[index] - predictions[index];
+            for a in 0..count {
+                let ja = jacobian[index * count + a];
+                gradient[a] += weight * ja * residual;
+                for b in 0..count {
+                    normal[a * count + b] += weight * ja * jacobian[index * count + b];
+                }
+            }
+        }
+        let gradient_norm = gradient
+            .iter()
+            .fold(0.0_f64, |norm, value| norm.max(value.abs()));
+        if gradient_norm < 1e-10 {
+            converged = true;
+            break;
+        }
+        for index in 0..count {
+            normal[index * count + index] += lambda * (normal[index * count + index].abs() + 1e-9);
+        }
+        delta.copy_from_slice(&gradient);
+        if !solve_linear(&mut normal, &mut delta, count) {
+            lambda *= 10.0;
+            if lambda > 1e15 {
+                break;
+            }
+            continue;
+        }
+        for index in 0..count {
+            trial_params[index] = (params[index] + delta[index])
+                .max(lower[index])
+                .min(upper[index]);
+        }
+        let trial_sse = sum_squares_2d(
+            xi,
+            xj,
+            y,
+            &trial_params,
+            mass_weighted,
+            variance,
+            &mut trial_predictions,
+        );
+        if trial_sse.is_finite() && trial_sse < sse {
+            let improvement = sse - trial_sse;
+            params.copy_from_slice(&trial_params);
+            predictions.copy_from_slice(&trial_predictions);
+            sse = trial_sse;
+            lambda = (lambda * 0.3).max(1e-12);
+            if improvement <= 1e-12 * (1.0 + sse)
+                || delta
+                    .iter()
+                    .fold(0.0_f64, |norm, value| norm.max(value.abs()))
+                    < 1e-8
+            {
+                converged = true;
+                break;
+            }
+        } else {
+            lambda *= 10.0;
+            if lambda > 1e15 {
+                break;
+            }
+        }
+    }
+
+    sse = sum_squares_2d(
+        xi,
+        xj,
+        y,
+        &params,
+        mass_weighted,
+        variance,
+        &mut predictions,
+    );
+    Ok(DistributionFit2DResult {
+        parameters: params,
+        y_pred: predictions,
+        sse,
+        converged,
+        iterations,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -851,5 +1125,119 @@ mod tests {
             "unit χ²red={unit_chi2_red}"
         );
         assert!(unit.parameters[1] > 0.0);
+    }
+
+    #[test]
+    fn fits_flory_schulz_2d_exactly() {
+        // a 3×3 grid of an exact product-of-two-Flory-Schulz surface
+        let a: f64 = 0.72;
+        let b: f64 = 0.85;
+        let amplitude = 40.0;
+        let mut xi = vec![];
+        let mut xj = vec![];
+        let mut y = vec![];
+        for i in 1..=3i64 {
+            for j in 1..=3i64 {
+                xi.push(i as f64);
+                xj.push(j as f64);
+                y.push(amplitude * (1.0 - a) * a.powf(i as f64 - 1.0)
+                    * (1.0 - b) * b.powf(j as f64 - 1.0));
+            }
+        }
+        let result = fit_distribution_2d(
+            &xi,
+            &xj,
+            &y,
+            "flory_schulz_2d",
+            &[1.0, 0.5, 0.5],
+            &[0.0, 1e-6, 1e-6],
+            &[1e6, 1.0 - 1e-8, 1.0 - 1e-8],
+            false,
+            "unit",
+            500,
+        )
+        .unwrap();
+        assert!(
+            (result.parameters[0] - amplitude).abs() < 1e-4,
+            "fit amplitude={}",
+            result.parameters[0]
+        );
+        assert!(
+            (result.parameters[1] - a).abs() < 1e-4,
+            "fit a={}",
+            result.parameters[1]
+        );
+        assert!(
+            (result.parameters[2] - b).abs() < 1e-4,
+            "fit b={}",
+            result.parameters[2]
+        );
+        assert!(result.sse < 1e-10, "SSE={}", result.sse);
+        assert!(result.y_pred.iter().all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn rejects_bad_2d_arrays_and_unknown_models() {
+        assert!(fit_distribution_2d(
+            &[1.0],
+            &[1.0, 2.0],
+            &[1.0],
+            "flory_schulz_2d",
+            &[1.0, 0.5, 0.5],
+            &[0.0, 1e-6, 1e-6],
+            &[100.0, 0.99, 0.99],
+            false,
+            "unit",
+            100,
+        )
+        .is_err());
+        assert!(fit_distribution_2d(
+            &[1.0, 1.0, 1.0],
+            &[1.0, 2.0, 1.0],
+            &[1.0, 1.0, 1.0],
+            "wesslau",
+            &[1.0, 0.5, 0.5],
+            &[0.0, 1e-6, 1e-6],
+            &[100.0, 0.99, 0.99],
+            false,
+            "unit",
+            100,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn fits_mass_weighted_2d() {
+        // mass-weighted surface: amplitude·i·j·(1-a)a^(i-1)·(1-b)b^(j-1)
+        let a: f64 = 0.6;
+        let b: f64 = 0.7;
+        let amplitude = 2.0;
+        let mut xi = vec![];
+        let mut xj = vec![];
+        let mut y = vec![];
+        for i in 1..=4i64 {
+            for j in 1..=3i64 {
+                xi.push(i as f64);
+                xj.push(j as f64);
+                y.push(amplitude * (i as f64) * (j as f64)
+                    * (1.0 - a) * a.powf(i as f64 - 1.0)
+                    * (1.0 - b) * b.powf(j as f64 - 1.0));
+            }
+        }
+        let result = fit_distribution_2d(
+            &xi,
+            &xj,
+            &y,
+            "flory_schulz_2d",
+            &[1.0, 0.5, 0.5],
+            &[0.0, 1e-6, 1e-6],
+            &[1e6, 1.0 - 1e-8, 1.0 - 1e-8],
+            true,
+            "unit",
+            500,
+        )
+        .unwrap();
+        assert!((result.parameters[2] - b).abs() < 1e-4, "fit b={}", result.parameters[2]);
+        assert!(result.sse < 1e-8, "SSE={}", result.sse);
     }
 }

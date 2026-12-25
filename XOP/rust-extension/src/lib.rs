@@ -37,7 +37,9 @@ pub use attribution::{crible_heap, STRIDE};
 pub use forest::{forest_grow, Forest, EDGE_STRIDE};
 pub use fkmd::fkmd;
 pub use calibration::{calibration_fit, calibration_apply, CalibrationFitResult};
-pub use distribution_fit::{distribution_fit, DistributionFitResult};
+pub use distribution_fit::{
+    distribution_fit, distribution_fit_2d, DistributionFit2DResult, DistributionFitResult,
+};
 pub use persistence::{
     classify_persistence_0d, persistent_homology_0d_waves, PersistenceAnalysis,
     PersistenceClassification,

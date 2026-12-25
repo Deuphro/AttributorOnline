@@ -608,10 +608,9 @@ async houghTransform({core,params}){
         }
     },
     async distributionFit2D({xi,xj,y,model,initial,lower,upper,options={},maxIterations=300}){
-        /* Le kernel 2D des groupes de rang 2 n'a PAS encore de noyau Rust
-           dédié : le repli JS est donc le seul chemin pour l'instant — et c'est
-           lui l'ORACLE de parité. Si un `distribution_fit_2d` apparaît un jour
-           dans le pkg, ce blason l'appelle et retombe sur le repli sinon. */
+        /* Le kernel 2D des groupes de rang 2 vit dans le pkg
+           (distribution_fit_2d, produit de deux Flory-Schulz). Ce blason
+           l'appelle et retombe sur le repli JS s'il est obsolète. */
         try{
             await ensureWasm()
             if(typeof rust.distribution_fit_2d!=="function"){
@@ -620,7 +619,7 @@ async houghTransform({core,params}){
             const result=rust.distribution_fit_2d(
                 Float64Array.from(xi),Float64Array.from(xj),Float64Array.from(y),model,
                 Float64Array.from(initial),Float64Array.from(lower),Float64Array.from(upper),
-                options.variance??"poisson",maxIterations
+                options.massWeighted===true,options.variance??"poisson",maxIterations
             )
             try{
                 return {
