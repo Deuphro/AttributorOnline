@@ -163,6 +163,71 @@ await test("getState reports ports and free indexes", async () => {
     eq(link.toIndex, 0)
 })
 
+await test("configureNode applies supported Trimmer settings and records undo", async () => {
+    const f = flow()
+    class TrimmerNode {
+        constructor() {
+            this.title = "Trimmer"
+            this.constructor = TrimmerNode
+            this.parameters = { method: "passthrough", lowBound: null, highBound: null, logY: true }
+            this.inputs = [[0]]
+            this.outputs = [[0]]
+            this.trimSettingsSnapshot = () => ({ ...this.parameters, methodParams: {} })
+            this.restoreTrimSettings = (snapshot) => { Object.assign(this.parameters, snapshot) }
+            this.recordTrimSettings = () => {}
+        }
+    }
+    const trimmer = new TrimmerNode()
+    f.nodeSet.add(trimmer)
+    const result = await bridge.configureNode({
+        node: "Trimmer",
+        settings: { lowBound: 10, highBound: 20, logY: false }
+    })
+    eq(result.ok, true, JSON.stringify(result))
+    eq(trimmer.parameters.lowBound, 10)
+    eq(trimmer.parameters.highBound, 20)
+    eq(trimmer.parameters.logY, false)
+
+    const invalid = await bridge.configureNode({
+        node: "Trimmer",
+        settings: { lowBound: 30 }
+    })
+    eq(invalid.ok, false, "crossing the existing upper bound is refused")
+})
+
+await test("configureNode refuses unsupported node classes and settings", async () => {
+    const f = flow()
+    f.nodeSet.add(mockNode("Peak Picking"))
+    const result = await bridge.configureNode({ node: "Peak Picking", settings: { method: "passthrough" } })
+    eq(result.ok, false)
+    ok(/not a supported setting/.test(result.error))
+})
+
+await test("configureNode applies supported Sankey options and recomputes", async () => {
+    const f = flow()
+    class SankeyNode {
+        constructor() {
+            this.title = "Sankey"
+            this.constructor = SankeyNode
+            this.parameters = { sortMode: "mass", sortOrder: "asc", groupMode: "elements", linkValue: "mass" }
+            this.inputs = [[0]]
+            this.outputs = []
+            this.renderAccordion = () => {}
+            this.resolveAndPropagate = async () => { this.recomputed = true }
+        }
+    }
+    const sankey = new SankeyNode()
+    f.nodeSet.add(sankey)
+    const result = await bridge.configureNode({
+        node: "Sankey",
+        settings: { sortMode: "intensity", linkValue: "count" }
+    })
+    eq(result.ok, true, JSON.stringify(result))
+    eq(sankey.parameters.sortMode, "intensity")
+    eq(sankey.parameters.linkValue, "count")
+    eq(sankey.recomputed, true)
+})
+
 /* --- connect: precise refusals -------------------------------------------- */
 
 await test("connect explains a missing output port", async () => {

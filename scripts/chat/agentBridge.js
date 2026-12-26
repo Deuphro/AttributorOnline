@@ -32,6 +32,23 @@ const TOOL_TITLES = {
   thermoRaw: "Thermo Raw"
 };
 
+const CONFIGURABLE_BY_NODE = {
+  TrimmerNode: new Set(["method", "lowBound", "highBound", "logY"]),
+  SankeyNode: new Set(["sortMode", "sortOrder", "groupMode", "linkValue"])
+};
+
+function validNodeSetting(nodeType, name, value) {
+  if (!CONFIGURABLE_BY_NODE[nodeType]?.has(name)) return false;
+  if (name === "method") return ["passthrough", "madResidual", "intensityThreshold"].includes(value);
+  if (name === "lowBound" || name === "highBound") return value === null || (typeof value === "number" && Number.isFinite(value));
+  if (name === "logY") return typeof value === "boolean";
+  if (name === "sortMode") return ["mass", "intensity", "name"].includes(value);
+  if (name === "sortOrder") return ["asc", "desc"].includes(value);
+  if (name === "groupMode") return ["elements", "formula"].includes(value);
+  if (name === "linkValue") return ["mass", "count", "intensity"].includes(value);
+  return false;
+}
+
 async function requireFlow() {
   const app = globalThis.Attributor;
   if (!app || !app.channel) {
@@ -133,6 +150,67 @@ const AgentBridge = {
       });
     }
     return { ok: true, result: { nodes, links } };
+  },
+
+  async configureNode({ node: title, settings } = {}) {
+    const flow = await requireFlow();
+    let target;
+    try {
+      target = findNode(flow, title);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const nodeType = target.constructor?.name;
+    const updates = settings && typeof settings === "object" && !Array.isArray(settings)
+      ? Object.entries(settings)
+      : [];
+    if (!updates.length) {
+      return { ok: false, error: "settings must contain at least one supported setting." };
+    }
+    for (const [name, value] of updates) {
+      if (!validNodeSetting(nodeType, name, value)) {
+        return {
+          ok: false,
+          error: `"${name}" is not a supported setting for ${nodeType || "this node"}. Supported nodes: Trimmer and Sankey.`
+        };
+      }
+    }
+
+    if (nodeType === "TrimmerNode") {
+      const before = target.trimSettingsSnapshot();
+      const after = { ...before, ...settings, methodParams: { ...before.methodParams } };
+      if (
+        Number.isFinite(after.lowBound) &&
+        Number.isFinite(after.highBound) &&
+        after.lowBound > after.highBound
+      ) {
+        return { ok: false, error: "lowBound cannot be greater than highBound." };
+      }
+      await target.restoreTrimSettings(after);
+      target.recordTrimSettings(before, `Configure ${target.title}`);
+      return {
+        ok: true,
+        result: { title: target.title, settings: Object.fromEntries(updates) }
+      };
+    }
+
+    const before = Object.fromEntries(updates.map(([name]) => [name, target.parameters[name]]));
+    const apply = async (values) => {
+      Object.assign(target.parameters, values);
+      target.renderAccordion();
+      await target.resolveAndPropagate();
+    };
+    await apply(settings);
+    const after = Object.fromEntries(updates.map(([name, value]) => [name, value]));
+    flow.origin?.history?.record?.({
+      label: `Configure ${target.title}`,
+      undo: () => apply(before),
+      redo: () => apply(after)
+    });
+    return {
+      ok: true,
+      result: { title: target.title, settings: after }
+    };
   },
 
   /* Crée un nœud par le vrai CustomEvent des menus (`createNode`),

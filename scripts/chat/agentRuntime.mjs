@@ -14,8 +14,13 @@ import { agentSystemPrompt, extractJson, validateAction, summarizeAction, compac
 
 const MAX_HISTORY_MESSAGES = 40;
 const MAX_AGENT_LOOP_MESSAGES = 30;
+const FLOW_ACTION_REQUEST = /\b(create|build|add|connect|wire|configure|set|change|resolve|run|arrange|cree|creer|construis|construire|ajoute|connecte|relie|regle|parametre|resous|lance|organise)\b/i;
 
-export function createAgentRuntime({ client, bridge, name = "AItributor", maxTurns = 12, history = [] } = {}) {
+function isFlowActionRequest(question) {
+  return FLOW_ACTION_REQUEST.test(String(question).normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+}
+
+export function createAgentRuntime({ client, bridge, retrieveDocs = null, name = "AItributor", maxTurns = 12, history = [] } = {}) {
   if (!client || typeof client.chat !== "function") {
     throw new Error("agentRuntime requires a ModelClient (createModelClient)");
   }
@@ -57,7 +62,35 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
     const question = String(text || "").trim();
     if (!question) return { answer: null };
 
-    const system = agentSystemPrompt(name);
+    let sources = null;
+    let system = agentSystemPrompt(name);
+    if (typeof retrieveDocs === "function") {
+      let docs;
+      try {
+        docs = await retrieveDocs(question);
+      } catch (error) {
+        return {
+          answer: `Documentation search error: ${String(error?.message ?? error)}`,
+          error: true
+        };
+      }
+      if (docs?.attributorSpecific && !docs?.context && !isFlowActionRequest(question)) {
+        return {
+          answer: "The Attributor documentation does not cover this point.",
+          sources: [],
+          error: true
+        };
+      }
+      if (docs?.context) {
+        sources = Array.isArray(docs.sources) ? docs.sources : [];
+        system +=
+          "\n\nDOCUMENTATION RULES:\nFor Attributor-specific facts, use only the documentation excerpts below. If they do not cover the requested detail, say so instead of guessing. For general topics, answer normally. You may still use flow tools to inspect or operate on the user's actual flow.\n\n" +
+          docs.context;
+      } else {
+        system +=
+          "\n\nDOCUMENTATION RULES:\nNo relevant Attributor documentation excerpt was found for this question. Do not invent Attributor-specific facts; say the documentation does not cover them. You may still use flow tools to inspect or operate on the user's actual flow, and answer general-topic questions normally.";
+      }
+    }
     const loop = []; // le working set des tours d'outils, ré-écrit à chaque étape
     const maxTurnsBound = Math.max(1, maxTurns);
 
@@ -95,7 +128,7 @@ export function createAgentRuntime({ client, bridge, name = "AItributor", maxTur
         const answer = obj.answer.trim();
         history.push({ role: "user", content: question });
         history.push({ role: "assistant", content: answer });
-        return { answer };
+        return { answer, sources };
       }
 
       if (typeof obj.action === "string" && obj.action.trim()) {

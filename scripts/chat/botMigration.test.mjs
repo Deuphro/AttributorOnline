@@ -143,4 +143,39 @@ await test("AiBot.askAgent propose getState, attend le verdict, puis conclut", a
   }
 });
 
+await test("AiBot.askAgent ajoute les extraits RAG et retourne les citations", async () => {
+  const ep = await makeEndpoint(['{"answer":"The Trimmer cuts the signal to selected bounds."}']);
+  try {
+    const { AiBot } = require("../../chat/bot.js");
+    const bot = new AiBot({
+      baseUrl: `http://127.0.0.1:${ep.port}`,
+      model: "modele-de-test",
+      useDocs: true
+    });
+    const out = await bot.askAgent("How do I trim signal bounds?");
+    ok(out.sources?.some((source) => source.node === "trimmer"), "la réponse cite la carte Trimmer");
+    const prompt = ep.requests[0].body.messages[0].content;
+    ok(prompt.includes('Node "trimmer"'), "l'extrait est joint au prompt");
+  } finally {
+    ep.server.close();
+  }
+});
+
+await test("AiBot refuse une question Attributor sans source avant l'appel modèle", async () => {
+  const ep = await makeEndpoint(['{"answer":"unsupported guess"}']);
+  try {
+    const { AiBot } = require("../../chat/bot.js");
+    const bot = new AiBot({
+      baseUrl: `http://127.0.0.1:${ep.port}`,
+      model: "modele-de-test",
+      useDocs: true
+    });
+    const out = await bot.ask("What is Attributor's release schedule for annual maintenance windows?");
+    ok(/does not cover/.test(out.answer));
+    eq(ep.requests.length, 0, "aucun appel au modèle sans extrait pour cette question");
+  } finally {
+    ep.server.close();
+  }
+});
+
 process.exit(failures.length ? 1 : 0);

@@ -37,8 +37,28 @@ export const NODE_TYPES = {
   thermoRaw: "Thermo Raw"
 };
 
+const CONFIGURABLE_SETTINGS = {
+  method: { type: "enum", values: ["passthrough", "madResidual", "intensityThreshold"] },
+  lowBound: { type: "numberOrNull" },
+  highBound: { type: "numberOrNull" },
+  logY: { type: "boolean" },
+  sortMode: { type: "enum", values: ["mass", "intensity", "name"] },
+  sortOrder: { type: "enum", values: ["asc", "desc"] },
+  groupMode: { type: "enum", values: ["elements", "formula"] },
+  linkValue: { type: "enum", values: ["mass", "count", "intensity"] }
+};
+
 export function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function validSettingValue(name, value) {
+  const setting = CONFIGURABLE_SETTINGS[name];
+  if (!setting) return false;
+  if (setting.type === "enum") return setting.values.includes(value);
+  if (setting.type === "boolean") return typeof value === "boolean";
+  if (setting.type === "numberOrNull") return value === null || isFiniteNumber(value);
+  return false;
 }
 
 function checkString(value, { min = 0, max = 200 } = {}) {
@@ -86,7 +106,7 @@ export const TOOLS = {
         return `unknown type: "${String(args.type)}". Available types: ${Object.keys(NODE_TYPES).join(", ")}`;
       }
       return (
-        checkString(args.title, { min: 0, max: 120 }) ||
+        (args.title !== undefined && checkString(args.title, { min: 0, max: 120 })) ||
         (args.x !== undefined && !isFiniteNumber(args.x) ? "x must be a number" : null) ||
         (args.y !== undefined && !isFiniteNumber(args.y) ? "y must be a number" : null) ||
         null
@@ -94,6 +114,29 @@ export const TOOLS = {
     },
     summarize(args) {
       return `Create a node "${NODE_TYPES[args.type]}"${args.title ? ` titled "${args.title}"` : ""}`;
+    }
+  },
+  configureNode: {
+    description:
+      "Changes explicitly supported settings on an existing node. For Trimmer: method (passthrough, madResidual, intensityThreshold), lowBound, highBound, logY. For Sankey: sortMode (mass, intensity, name), sortOrder (asc, desc), groupMode (elements, formula), linkValue (mass, count, intensity). Only the listed settings are accepted; values are validated and the node is recomputed.",
+    args: {
+      node: "string — exact title of the Trimmer or Sankey node",
+      settings: "object — one or more explicitly supported setting names and values"
+    },
+    validate(args) {
+      if (checkString(args.node, { min: 1, max: 120 })) return "node must be a non-empty title";
+      if (!args.settings || typeof args.settings !== "object" || Array.isArray(args.settings)) {
+        return "settings must be an object";
+      }
+      const entries = Object.entries(args.settings);
+      if (!entries.length || entries.length > 8) return "settings must contain between 1 and 8 entries";
+      for (const [name, value] of entries) {
+        if (!validSettingValue(name, value)) return `unsupported setting or invalid value: "${name}"`;
+      }
+      return null;
+    },
+    summarize(args) {
+      return `Configure "${args.node}" (${Object.keys(args.settings).join(", ")})`;
     }
   },
   connect: {
@@ -149,6 +192,10 @@ export function validateAction(action, args) {
   if (!args || typeof args !== "object" || Array.isArray(args)) {
     return { ok: false, error: "args must be an object" };
   }
+  const unexpected = Object.keys(args).find((key) => !Object.prototype.hasOwnProperty.call(tool.args, key));
+  if (unexpected) {
+    return { ok: false, error: `unexpected argument "${unexpected}" for action "${action}"` };
+  }
   const error = tool.validate(args);
   if (error) {
     return { ok: false, error: `action "${action}": ${error}` };
@@ -191,7 +238,7 @@ RULES:
 3. BUILD FIRST, WIRE NEXT: never propose "connect" to a node that does not exist yet. For an n-node pipeline, first create the n nodes (createNode), then link them (connect), then resolve.
 4. SELF-REPAIR: if an action fails (e.g. "No node named X"), read the error in the result and fix it ON THE NEXT TURN: propose creating the missing node, then propose again the connection that had failed.
 5. NEVER CONCLUDE WHILE THE REQUESTED PIPELINE IS NOT BUILT: no {"answer"} while the requested nodes do not exist and are not wired (connect) in the requested direction. After every failure, your next turn MUST be a repair action, not a summary.
-6. Take the result into account to decide what to do next: create nodes, wire them, resolve them (resolve), then tidy the view with arrange.
+6. Take the result into account to decide what to do next: create nodes, configure supported Trimmer or Sankey settings with configureNode, wire them, resolve them (resolve), then tidy the view with arrange.
 7. Each proposal is submitted to the user's approval before execution. Do not describe what you would do: act through successive proposals.
 8. When the goal is reached, answer in English with a summary of what you built (node titles, links, results).
 9. DUPLICATES FORBIDDEN: if createNode is refused because the node already exists, NEVER recreate it — connect the existing node with its exact title (getState), or invent a distinct title (e.g. "X 2") only if a second copy is truly needed.

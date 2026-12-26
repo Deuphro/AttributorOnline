@@ -265,6 +265,10 @@ export class ChatNode extends Node{
         if(this._thinkingLine){
             this._thinkingLine.remove()
         }
+        this._chatBusy=true
+        if(this.inputField){
+            this.inputField.disabled=true
+        }
         const line=CE("div",{className:"chat-line thinking"},[])
         line.append(new OrbiSpinner(32,16),CE("span",{},[label]))
         this.log.appendChild(line)
@@ -273,10 +277,18 @@ export class ChatNode extends Node{
     }
     endThinking(){
         if(!this._thinkingLine){
+            this._chatBusy=false
+            if(this.inputField){
+                this.inputField.disabled=false
+            }
             return
         }
         this._thinkingLine.remove()
         this._thinkingLine=null
+        this._chatBusy=false
+        if(this.inputField){
+            this.inputField.disabled=false
+        }
     }
     /* Sources returned by the doc-aware AI: shown as a collapsible block under
        the answer so the user can verify what the model was given. */
@@ -462,9 +474,10 @@ export class ChatNode extends Node{
             return this._byokRuntime
         }
         const b=this.parameters.byok
-        const [relayClient,agentRuntime]=await Promise.all([
+        const [relayClient,agentRuntime,knowledgeClient]=await Promise.all([
             import("../chat/relayClient.mjs"),
-            import("../chat/agentRuntime.mjs")
+            import("../chat/agentRuntime.mjs"),
+            import("../chat/knowledgeClient.mjs")
         ])
         /* La connexion passe par notre relais serveur (pas de CORS, n'importe
            quel endpoint, la clé jamais stockée). Le runtime et les cartes de
@@ -476,9 +489,11 @@ export class ChatNode extends Node{
             model:b.model||"",
             timeoutMs:120000
         })
+        const knowledge=knowledgeClient.createKnowledgeClient()
         this._byokRuntime=agentRuntime.createAgentRuntime({
             client,
-            bridge:globalThis.AgentBridge
+            bridge:globalThis.AgentBridge,
+            retrieveDocs:knowledge.retrieve
         })
         return this._byokRuntime
     }
@@ -498,6 +513,9 @@ export class ChatNode extends Node{
                 this.append(result.answer,"system")
             }else{
                 this.append(`AItributor : ${result.answer}`)
+            }
+            if(result.sources?.length){
+                this.renderSources(result.sources)
             }
         }catch(error){
             this.append(`Error: ${error?.message??error}`,"system")
@@ -769,6 +787,10 @@ export class ChatNode extends Node{
     send(){
         const text=this.inputField.value.trim()
         if(!text){
+            return
+        }
+        if(this._chatBusy){
+            this.append("Wait for the AI to finish before sending another message.","system")
             return
         }
         /* BYOK routes locally: the direct-AI mode talks to the user's own

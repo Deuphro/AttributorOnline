@@ -142,6 +142,27 @@ await test("entrées manquantes → 400", async () => {
   }
 });
 
+await test("méthode interdit et corps trop volumineux sont rejetés", async () => {
+  const relay = await startRelay();
+  try {
+    const get = await fetch(relayUrl(relay.port), { method: "GET" });
+    eq(get.status, 405);
+
+    const huge = await fetch(relayUrl(relay.port), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: "http://localhost:11434/v1",
+        model: "m",
+        messages: [{ role: "user", content: "x".repeat(1024 * 1024) }]
+      })
+    });
+    eq(huge.status, 413);
+  } finally {
+    relay.server.close();
+  }
+});
+
 await test("erreur du provider (401) traduite, pas de retry, la clé ne fuit jamais dans la réponse", async () => {
   const llm = await startFakeLlm(() => ({
     status: 401,

@@ -1,7 +1,7 @@
 # Chantier « Chat AI de pilotage » — état de reprise
 
-> ✍️ Fichier de reprise rédigé avant une pause. Tout le code est COMMITTÉ et le
-> working tree est PROPRE (HEAD = origin/main). Rien à craindre de F5 / git pull.
+> ✍️ Note de reprise mise à jour pour le chantier actuel. Vérifier `git status`
+> avant toute reprise : le travail en cours peut être non committé.
 
 **Contexte** : on fait évoluer le chat AI d'Attributor en **agent de pilotage** :
 l'utilisateur décrit ce qu'il veut, l'IA propose des actions (`createNode`,
@@ -43,6 +43,7 @@ serveur. Voir §6 « Pile des chemins ».
 | **Bonus** | Gestion du **200 vide** (retry + repli JSON + message clair) | ✅ Fait |
 | **Bonus** | **Compaction de contexte** (fin du « au bout de quelques commandes ») | ✅ Fait |
 | **B** | `getState` par nœud (`summarizeState()` par classe) | ✅ Fait |
+| **E** | RAG testé, citations Direct AI, abstention sourcée et configuration limitée Trimmer/Sankey | ✅ Fait |
 | **C** | Nœud de pilotage AI dédié (à part de ChatNode) | ⏳ **RESTE À FAIRE** |
 | **D** | Serveur MCP desktop (agents externes) | ⏳ **RESTE À FAIRE** |
 
@@ -54,9 +55,11 @@ serveur. Voir §6 « Pile des chemins ».
 | Fichier | Rôle |
 |---|---|
 | `scripts/chat/modelClient.mjs` | Client `/v1/chat/completions` (ESM pur, Node + navigateur). Bearer optionnel, retries/backoff, timeout `AbortController`, fallback JSON si `response_format` refusé, **200 à contenu vide → retry**, erreurs typées (`ModelClientError`: status/cors/timeout). |
-| `scripts/chat/agentContract.mjs` | Le **contrat** (miroir ESM de `chat/tools.js` + `chat/prompts.js`) : `NODE_TYPES`, `TOOLS` (5 actions validées), `validateAction`, `summarizeAction`, `agentSystemPrompt`, `extractJson`, **`compactContext`**. |
-| `scripts/chat/agentRuntime.mjs` | Boucle agent **navigateur** (miroir de `bot.js agentLoop`) : validation → `onPropose()` → pont → feedback réparateur. Utilise `compactContext`. |
+| `scripts/chat/agentContract.mjs` | Le **contrat** (miroir ESM de `chat/tools.js` + `chat/prompts.js`) : `NODE_TYPES`, `TOOLS` (6 actions validées), `validateAction`, `summarizeAction`, `agentSystemPrompt`, `extractJson`, **`compactContext`**. |
+| `scripts/chat/agentRuntime.mjs` | Boucle agent **navigateur** (miroir de `bot.js agentLoop`) : retrieval documentaire, validation → `onPropose()` → pont → feedback réparateur. Utilise `compactContext`. |
 | `scripts/chat/relayClient.mjs` | Client HTTP du relais, même interface que `modelClient.chat()` (interchangeable). |
+| `scripts/chat/knowledgeClient.mjs` | Client navigateur pour `POST /api/knowledge/search`, renvoie contexte RAG + citations sans exposer de chemin serveur. |
+| `chat/knowledge.js` | Indexation BM25 FRONTPAGE, expansion FR→EN normalisée, retrieval avec citations, endpoint documentaire et abstention identifiable pour les questions Attributor sans résultat. |
 | `chat/relay.js` | **Relais serveur** : reçoit `{baseUrl,apiKey,model,messages,tools?,jsonMode?}`, appelle l'endpoint, **laisse le ModelClient gérer 200 vide / retries**. **Allowlist d'hôtes** (Albert/OpenAI/localhost), rate limit par IP, la clé ne fuit jamais dans les réponses/erreurs. |
 | Tests | `scripts/chat/{modelClient,agentContract,agentRuntime,botMigration,relay,relayClient}.test.mjs` — cf. §7. |
 
@@ -67,11 +70,12 @@ serveur. Voir §6 « Pile des chemins ».
 | `chat/server.js` | Diffuse `bot_thinking` quand le bot prend en charge un message ; réponses bot marquées `isBot:true` (succès ET erreur). |
 | `scripts/nodes/ChatNode.js` | Bouton « Direct AI » + panneau endpoint/modèle/clé (clé en localStorage `attributor.byok.key.v1`, jamais dans la session). `send()` route vers le local quand BYOK actif. Spinner « réfléchit » (`OrbiSpinner` de `scripts/app/Spinners.js`, réutilisé — pas de nouveau visuel). Gère `bot_thinking` / `isBot`. |
 | `styles/main.css` | Styles panneau BYOK + ligne `.chat-line.thinking`. |
-| `index.js` | MIME `.mjs` (indispensable), route `POST /api/llm/relay`. |
+| `index.js` | MIME `.mjs` (indispensable), routes `POST /api/llm/relay` et `POST /api/knowledge/search`. |
 | `scripts/chat/agentContract.test.mjs` | Garde anti-dérive : relit `chat/tools.js`/`chat/prompts.js`, compare TOOLS/NODE_TYPES/descriptions. **Si le registre serveur change, il faut mettre à jour le contrat ET le test.** |
 | `scripts/core/index.js` | **Chantier B** : `Node.summarizeState()` par défaut → `{ params:{}, result:{} }`. Les sous-classes l'écrasent ; le pont n'a jamais à traiter un `summary` optionnel d'un nœud sur deux. |
 | `scripts/nodes/*.js` (22 classes) | **Chantier B** : `summarizeState()` par classe — fichier chargé, réglages clés, métriques du dernier résultat. Toujours compact (`{params, result}`), jamais le payload. |
 | `scripts/chat/agentBridge.js` | **Chantier B** : `getState` agrège `node.summarizeState()` dans `summary` de chaque nœud, rubrique la description dans `freeInputs/freeOutputs`. |
+| `scripts/chat/agentBridge.js` | `configureNode` n’accepte que des paramètres explicitement validés pour Trimmer et Sankey ; le calcul est relancé et l’historique d’annulation est conservé. |
 | `chat/tools.js` + `scripts/chat/agentContract.mjs` | **Chantier B** : description `getState` mentionne le `summary` (parité conservée, testée). |
 | `chat/prompts.js` + `scripts/chat/agentContract.mjs` | **Chantier B** : règle 1 → « … et le `summary` de chaque nœud » (\`summary\` échappé dans le template). |
 | `scripts/nodeState.test.mjs` | **Chantier B** : garde `summarizeState` atteint sur chaque classe enregistrée + forme `{params, result}` vérifiée sur celles qui l'écrasent. |
@@ -102,9 +106,10 @@ serveur. Voir §6 « Pile des chemins ».
    session).
 3. Toggle **Enable** → les messages partent **au serveur** (`POST /api/llm/relay`)
    qui relaie vers l'endpoint avec la clé de l'utilisateur. Plus de CORS.
-4. L'agent propose des actions → cartes **▶ Exécuter / ✕ Refuser** → le pont
+4. Chaque question passe aussi par `POST /api/knowledge/search` ; l’extrait pertinent est inclus dans le prompt et les sources sont affichées sous la réponse.
+5. L'agent propose des actions → cartes **▶ Exécuter / ✕ Refuser** → le pont
    (`AgentBridge`) exécute sur le flow. Le résultat revient dans le contexte.
-5. Le petit **spinner orbitrap** s'affiche pendant la réflexion du modèle.
+6. Le petit **spinner orbitrap** s'affiche pendant la réflexion du modèle.
 
 **Salle publique / privées (room `ai`)** : le bot serveur (`bot.js`) parle au
 modèle configuré par env. `bot_thinking` → spinner → réponse `isBot:true`.
@@ -117,6 +122,7 @@ modèle configuré par env. `bot_thinking` → spinner → réponse `isBot:true`
 NAVIGATEUR                                SERVEUR NODE
 ChatNode.send()
   └─ byokActive() ?  →  agentRuntime.ask()        ← boucle agent dans le NAVIGATEUR
+        ├─ knowledgeClient.retrieve() ──POST /api/knowledge/search──► chat/knowledge.js
         └─ relayClient.chat()  ──POST /api/llm/relay──►  chat/relay.js
                                                           └─ modelClient.chat()  ──►  endpoint utilisateur
   └─ sinon (room)  →  WebSocket →  chat/server.js  →  bot.js.ask()/askAgent()
@@ -141,12 +147,13 @@ Aucun ne dépend d'un LLM réel (faux endpoint HTTP scripté dans le processus).
 | Test | Couvre |
 |---|---|
 | `modelClient.test.mjs` | buildEndpoint, Bearer optionnel, corps `/v1`, tool_calls, retry 500, pas de retry 401, fallback JSON, **200 vide → retry puis erreur claire**, échec réseau → erreur cors. |
-| `agentContract.test.mjs` | Parité exacte contrat vs `chat/tools.js`+`chat/prompts.js` (les 5 actions, types, descriptions), validateur, summarize, extractJson, **compactContext**. |
-| `agentRuntime.test.mjs` | Boucle navigateur : approuvé → exécute ; refusé → n'exécute pas ; échec → feedback réparateur ; JSON absurde → insiste puis plafond ; exception → message sans boucle infinie. |
-| `botMigration.test.mjs` | **Vrai AiBot CJS → ModelClient partagé** : `ask`, env lues à l'import, fallback OLLAMA_URL, `askAgent` (propose → verdict). |
+| `agentContract.test.mjs` | Parité exacte contrat vs `chat/tools.js`+`chat/prompts.js` (les 6 actions, types, descriptions), validateur, summarize, extractJson, **compactContext**. |
+| `knowledge.test.mjs` / `knowledgeClient.test.mjs` | Chunking, recherche FR→EN, couverture, hors-sujet, API de recherche et citations côté navigateur. |
+| `agentRuntime.test.mjs` | Boucle navigateur : RAG, abstention Attributor sans source, approuvé → exécute ; refusé → n'exécute pas ; échec → feedback réparateur ; plafond ; exception. |
+| `botMigration.test.mjs` | **Vrai AiBot CJS → ModelClient partagé** : `ask`, env lues à l'import, fallback OLLAMA_URL, `askAgent`, retrieval et abstention. |
 | `relay.test.mjs` | Relais : clé utilisateur relayée (Bearer+model), tools+jsonMode, allowlist (hors-liste refusé), 401 sans retry NI fuite de clé, erreur provider traduite, rate limit 429 par IP. |
 | `relayClient.test.mjs` | Client du relais : même interface que modèle, erreur HTTP → message clair, sans messages → erreur. |
-| `agentBridge.test.mjs` | Pont navigateur (pré-existant, toujours vert). |
+| `agentBridge.test.mjs` | Pont navigateur, configuration limitée Trimmer/Sankey et refus des paramètres non autorisés. |
 
 Régressions vérifiées : `nodeWiring` 32/32, `nodeState` 119/119 (dont les gardes
 `summarizeState` ajoutées au Chantier B), `sessionStore` 58/58, `forestNode` 32/0
@@ -161,8 +168,7 @@ Régressions vérifiées : `nodeWiring` 32/32, `nodeState` 119/119 (dont les gar
 - **Albert (OpenGateRAG/DINUM)** : passerelle OpenAI-compatible, **CORS bloqué**
   → doit passer par le relais serveur. Réponse parfois `200` à contenu vide
   (cold start / surcharge modèle) → maintenant retry automatique + repli.
-- **`createNode` exige un `title`** malgré la prose « optionnel » (quirk
-  historique de `checkString`, reproduit à l'identique dans le contrat).
+- `configureNode` ne prend actuellement en charge que Trimmer et Sankey ; les autres nœuds restent configurables par leur UI, pas par l’agent.
 - **Fenêtres de contexte étroites** (ex. équivalents Llama 8k) : la compaction
   aide pour 4-5 actions. Depuis le Chantier B, `getState` renvoie un `summary`
   compact par nœud (`{params, result}` — jamais le payload), donc un très gros

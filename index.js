@@ -156,6 +156,10 @@ const server = http.createServer((req, res) => {
         }
     }else if(req.method === 'POST'){
         console.log(req.url)
+        if(req.url.split('?')[0] === '/api/knowledge/search'){
+            require('./chat/knowledge.js').handleSearch(req,res)
+            return
+        }
         if(req.url.startsWith('/api/llm/relay')){
             /* Relais LLM : chaque utilisateur amène url+clé+modèle, notre
                serveur relaie vers l'endpoint. Évite le CORS navigateur, la clé

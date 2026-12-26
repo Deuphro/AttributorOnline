@@ -147,6 +147,54 @@ await test("une exception du modèle est rendue à l'utilisateur sans boucle inf
   ok(out.error === true, "le drapeau error est posé");
 });
 
+await test("le RAG Direct AI injecte les extraits et retourne les sources", async () => {
+  let sentMessages;
+  const runtime = createAgentRuntime({
+    client: {
+      chat: async ({ messages }) => {
+        sentMessages = messages;
+        return { content: '{"answer":"Le Trimmer coupe le signal."}' };
+      }
+    },
+    bridge: fakeBridge().bridge,
+    retrieveDocs: async () => ({
+      context: 'Node "trimmer": Trim a signal around selected bounds.',
+      sources: [{ node: "trimmer", title: "Trimmer", anchor: "#node-trimmer", coverage: 100 }]
+    })
+  });
+  const out = await runtime.ask("Que fait le Trimmer ?");
+  ok(sentMessages[0].content.includes('Node "trimmer"'), "l'extrait est dans le prompt");
+  eq(out.sources[0].node, "trimmer");
+});
+
+await test("sans résultat RAG, la boucle reçoit la règle de ne pas inventer Attributor", async () => {
+  let systemPrompt;
+  const runtime = createAgentRuntime({
+    client: {
+      chat: async ({ messages }) => {
+        systemPrompt = messages[0].content;
+        return { content: '{"answer":"La documentation Attributor ne couvre pas ce point."}' };
+      }
+    },
+    bridge: fakeBridge().bridge,
+    retrieveDocs: async () => ({ context: null, sources: [] })
+  });
+  await runtime.ask("Quel est le calendrier des versions d'Attributor ?");
+  ok(systemPrompt.includes("No relevant Attributor documentation excerpt"));
+});
+
+await test("sans source, une question factuelle Attributor est refusée avant l'appel modèle", async () => {
+  let calls = 0;
+  const runtime = createAgentRuntime({
+    client: { chat: async () => { calls++; return { content: '{"answer":"invented"}' }; } },
+    bridge: fakeBridge().bridge,
+    retrieveDocs: async () => ({ context: null, sources: [], attributorSpecific: true })
+  });
+  const out = await runtime.ask("What release schedule does Attributor follow?");
+  ok(/does not cover/.test(out.answer));
+  eq(calls, 0, "l'appel modèle est évité pour une question factuelle sans source");
+});
+
 await test("la boucle compacte réellement l'historique envoyé quand il grandit", async () => {
   /* Un client qui RECONNAÎT le résumé de contexte (le drapeau de compaction) et
      qui compte les messages qu'on lui envoie. On force assez de tours d'outils

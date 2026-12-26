@@ -34,8 +34,28 @@ const NODE_TYPES = {
   thermoRaw: "Thermo Raw"
 };
 
+const CONFIGURABLE_SETTINGS = {
+  method: { type: "enum", values: ["passthrough", "madResidual", "intensityThreshold"] },
+  lowBound: { type: "numberOrNull" },
+  highBound: { type: "numberOrNull" },
+  logY: { type: "boolean" },
+  sortMode: { type: "enum", values: ["mass", "intensity", "name"] },
+  sortOrder: { type: "enum", values: ["asc", "desc"] },
+  groupMode: { type: "enum", values: ["elements", "formula"] },
+  linkValue: { type: "enum", values: ["mass", "count", "intensity"] }
+};
+
 function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function validSettingValue(name, value) {
+  const setting = CONFIGURABLE_SETTINGS[name];
+  if (!setting) return false;
+  if (setting.type === "enum") return setting.values.includes(value);
+  if (setting.type === "boolean") return typeof value === "boolean";
+  if (setting.type === "numberOrNull") return value === null || isFiniteNumber(value);
+  return false;
 }
 
 function checkString(value, { min = 0, max = 200 } = {}) {
@@ -82,7 +102,7 @@ const TOOLS = {
         return `unknown type: "${String(args.type)}". Available types: ${Object.keys(NODE_TYPES).join(", ")}`;
       }
       return (
-        checkString(args.title, { min: 0, max: 120 }) ||
+        (args.title !== undefined && checkString(args.title, { min: 0, max: 120 })) ||
         (args.x !== undefined && !isFiniteNumber(args.x) ? "x must be a number" : null) ||
         (args.y !== undefined && !isFiniteNumber(args.y) ? "y must be a number" : null) ||
         null
@@ -90,6 +110,29 @@ const TOOLS = {
     },
     summarize(args) {
       return `Create a node "${NODE_TYPES[args.type]}"${args.title ? ` titled "${args.title}"` : ""}`;
+    }
+  },
+  configureNode: {
+    description:
+      "Changes explicitly supported settings on an existing node. For Trimmer: method (passthrough, madResidual, intensityThreshold), lowBound, highBound, logY. For Sankey: sortMode (mass, intensity, name), sortOrder (asc, desc), groupMode (elements, formula), linkValue (mass, count, intensity). Only the listed settings are accepted; values are validated and the node is recomputed.",
+    args: {
+      node: "string — exact title of the Trimmer or Sankey node",
+      settings: "object — one or more explicitly supported setting names and values"
+    },
+    validate(args) {
+      if (checkString(args.node, { min: 1, max: 120 })) return "node must be a non-empty title";
+      if (!args.settings || typeof args.settings !== "object" || Array.isArray(args.settings)) {
+        return "settings must be an object";
+      }
+      const entries = Object.entries(args.settings);
+      if (!entries.length || entries.length > 8) return "settings must contain between 1 and 8 entries";
+      for (const [name, value] of entries) {
+        if (!validSettingValue(name, value)) return `unsupported setting or invalid value: "${name}"`;
+      }
+      return null;
+    },
+    summarize(args) {
+      return `Configure "${args.node}" (${Object.keys(args.settings).join(", ")})`;
     }
   },
   connect: {
@@ -144,6 +187,10 @@ function validateAction(action, args) {
   }
   if (!args || typeof args !== "object" || Array.isArray(args)) {
     return { ok: false, error: "args must be an object" };
+  }
+  const unexpected = Object.keys(args).find((key) => !Object.prototype.hasOwnProperty.call(tool.args, key));
+  if (unexpected) {
+    return { ok: false, error: `unexpected argument "${unexpected}" for action "${action}"` };
   }
   const error = tool.validate(args);
   if (error) {

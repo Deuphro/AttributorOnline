@@ -10,6 +10,7 @@
    (ou l'inverse), le test rougit. */
 
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
@@ -25,6 +26,8 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverTools = readFileSync(path.join(here, "..", "..", "chat", "tools.js"), "utf8");
 const serverPrompts = readFileSync(path.join(here, "..", "..", "chat", "prompts.js"), "utf8");
+const require = createRequire(import.meta.url);
+const { agentSystemPrompt: serverAgentSystemPrompt } = require("../../chat/prompts.js");
 
 const failures = [];
 const test = async (name, fn) => {
@@ -72,9 +75,10 @@ await test("les types de nœuds du contrat copient EXACTEMENT le registre serveu
 
 await test("le prompt serveur et le contrat listent les mêmes actions", () => {
   const contractDesc = toolsDescription();
+  const generatedServerPrompt = serverAgentSystemPrompt("test");
   for (const name of Object.keys(TOOLS)) {
     ok(contractDesc.includes(name), `la description du contrat oublie l'action ${name}`);
-    ok(serverPrompts.includes(name), `le prompt serveur oublie l'action ${name}`);
+    ok(generatedServerPrompt.includes(name), `le prompt serveur oublie l'action ${name}`);
   }
   ok(serverPrompts.includes("RESPONSE FORMAT"), "le prompt serveur garde son format JSON");
 });
@@ -84,11 +88,11 @@ await test("validateAction feuilles identiques (action inconnue, type inconnu, a
   eq(validateAction("createNode", { type: "nope" }).ok, false);
   eq(validateAction("createNode", null).ok, false);
   eq(validateAction("connect", { from: "A", to: "B", out: 0, in: 0 }).ok, true);
-  /* Miroir exact du serveur : sans titre, createNode échoue à la validation
-     (le champ est déclaré optionnel dans la prose, mais checkString refuse
-     undefined — un quirk historique que le contrat reproduit fidèlement). */
-  eq(validateAction("createNode", { type: "peakPicking" }).ok, false);
+  eq(validateAction("createNode", { type: "peakPicking" }).ok, true);
   eq(validateAction("createNode", { type: "peakPicking", title: "Peak" }).ok, true);
+  eq(validateAction("connect", { from: "A", to: "B", extra: true }).ok, false);
+  eq(validateAction("configureNode", { node: "Sankey", settings: { sortMode: "mass" } }).ok, true);
+  eq(validateAction("configureNode", { node: "Sankey", settings: { arbitrary: "value" } }).ok, false);
   eq(validateAction("getState", {}).ok, true);
 });
 

@@ -193,9 +193,10 @@ function broadcastUsers(room) {
    only — every user has their own graphe, and nobody else's must move. */
 async function letAiAnswer(room, text, socket) {
   if (!room.bot) return;
+  socket.aiBusy = true;
   /* Tell the room the bot is on it: the client shows its orbitrap "thinking"
      spinner and folds it away when the bot's own message (isBot) arrives. */
-  broadcast(room, { type: "bot_thinking" });
+  send(socket, { type: "bot_thinking" });
   let result = null;
   try {
     if (ENABLE_AGENT) {
@@ -207,9 +208,11 @@ async function letAiAnswer(room, text, socket) {
     }
   } catch (error) {
     console.error(`[Chat] Ollama error in #${room.id}:`, error.message);
-    broadcast(room, { type: "message", message: { user: BOT_NAME, text: "Sorry, I had a problem answering.", time: Date.now(), isBot: true } });
+    send(socket, { type: "message", message: { user: BOT_NAME, text: "Sorry, I had a problem answering.", time: Date.now(), isBot: true } });
+    socket.aiBusy = false;
     return;
   }
+  socket.aiBusy = false;
   /* The room can be gone by now: the user quit while the model was thinking.
      The answer is dropped rather than posted to whoever came next. */
   if (!result || !result.answer || !rooms.has(room.id) || !room.bot) return;
@@ -394,6 +397,10 @@ function attachChatServer(server) {
       if (data.type === "message") {
         const roomId = socket.roomId;
         if (!roomId || !socket.user) return;
+        if (socket.aiBusy) {
+          send(socket, { type: "error", text: "The AI is already answering. Wait for its response before sending another message." });
+          return;
+        }
 
         const room = rooms.get(roomId);
         if (!room) return;
@@ -418,6 +425,10 @@ function attachChatServer(server) {
         const id = String(data.id || "");
         const entry = pendingProposals.get(id);
         if (!entry) return;
+        if (entry.socket !== socket) {
+          send(socket, { type: "error", text: "This action belongs to another chat session." });
+          return;
+        }
         clearTimeout(entry.timer);
         pendingProposals.delete(id);
         entry.resolve({

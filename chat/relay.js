@@ -111,8 +111,20 @@ function rateLimit(ip) {
 function readBody(req) {
   return new Promise((resolve) => {
     const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    let size = 0;
+    const limit = 1024 * 1024;
+    let rejected = false;
+    req.on("data", (c) => {
+      if (rejected) return;
+      size += c.length;
+      if (size > limit) {
+        rejected = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(rejected ? null : Buffer.concat(chunks).toString("utf8")));
     req.on("error", () => resolve(""));
   });
 }
@@ -123,6 +135,11 @@ function sendJson(res, status, obj) {
 }
 
 async function handleRelay(req, res, { config = {} } = {}) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return sendJson(res, 405, { error: { message: "Method Not Allowed." } });
+  }
+
   if (String(req.headers["content-type"] || "").indexOf("application/json") === -1) {
     return sendJson(res, 400, { error: { message: "Content-Type must be application/json." } });
   }
@@ -138,7 +155,11 @@ async function handleRelay(req, res, { config = {} } = {}) {
 
   let body;
   try {
-    body = JSON.parse(await readBody(req));
+    const raw = await readBody(req);
+    if (raw === null) {
+      return sendJson(res, 413, { error: { message: "Request body too large." } });
+    }
+    body = JSON.parse(raw);
   } catch {
     return sendJson(res, 400, { error: { message: "Invalid JSON body." } });
   }

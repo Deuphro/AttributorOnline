@@ -14,10 +14,9 @@
    synonyms we need. Term scoring with a French->English bridge answers "comment
    je détecte mes pics" correctly and instantly.
 
-   And a hard rule: nothing outside these chunks is ever handed to the model.
-   If the documentation does not cover it, the AI says so. An assistant that
-   invents a parameter that does not exist is worse than one that admits it
-   cannot answer. */
+   and a grounding rule: nothing outside these chunks is handed to the model as
+   Attributor documentation. If an Attributor-specific question has no matching
+   source, the caller abstains rather than inventing a feature or parameter. */
 
 const fs = require("fs");
 const path = require("path");
@@ -25,6 +24,7 @@ const path = require("path");
 /* ---- tunables ------------------------------------------------------------ */
 
 const TOP_K = 3;
+const MAX_EXCERPT_CHARS = 1800;
 /* How much of the question's vocabulary a chunk must cover to count as an
    answer. Coverage, not raw score: a BM25 score means nothing on its own,
    while "the chunk covers half of what you asked" is checkable. */
@@ -259,6 +259,32 @@ function tokenize(text) {
   return tokens;
 }
 
+const NORMALIZED_FRENCH_TERMS = new Map();
+for (const [term, translations] of Object.entries(FRENCH_TERMS)) {
+  const key = fold(term).toLowerCase();
+  const merged = NORMALIZED_FRENCH_TERMS.get(key) || [];
+  for (const translation of translations) {
+    if (!merged.includes(translation)) merged.push(translation);
+  }
+  NORMALIZED_FRENCH_TERMS.set(key, merged);
+}
+
+const APP_REFERENCES = [
+  "attributor", "attributoronline", "peak picking", "peakpicking", "trimmer",
+  "f-kmd", "fkmd", "hough transform", "calibration", "formula collection",
+  "attribution", "isotopic mask", "sankey", "mass calculator", "mzml",
+  "data collection", "thermo raw", "bruker baf", "stoichiometric analysis",
+  "matching center", "simple xy plot"
+];
+
+function isAttributorSpecific(question) {
+  const normalized = ` ${fold(decodeEntities(String(question))).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+  return APP_REFERENCES.some((reference) => {
+    const term = ` ${fold(reference).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+    return normalized.includes(term);
+  });
+}
+
 /* A concept is one word of the question and every English form it might be
    written under in the documentation. Coverage is counted per concept, not per
    token: a French question has tokens that appear in NO English card, and
@@ -271,7 +297,12 @@ function tokenize(text) {
    English forms, and a question the documentation says nothing about still
    leaves most of its concepts uncovered. */
 function queryConcepts(question) {
-  const tokens = tokenize(question);
+  let tokens = tokenize(question);
+  /* The product name appears across the whole page; it should only drive
+     retrieval when it is the user's whole substantive query. */
+  if (tokens.includes("attributor") && tokens.some((token) => token !== "attributor")) {
+    tokens = tokens.filter((token) => token !== "attributor");
+  }
   const concepts = [];
   const byToken = new Map();
   for (const token of tokens) {
@@ -281,7 +312,7 @@ function queryConcepts(question) {
     concepts.push(concept);
   }
   for (const concept of concepts) {
-    concept.translations = FRENCH_TERMS[concept.tokens[0]] || [];
+    concept.translations = NORMALIZED_FRENCH_TERMS.get(concept.tokens[0]) || [];
   }
   return concepts;
 }
@@ -588,7 +619,9 @@ function toContext(results, question) {
       `FRONTPAGE anchor: ${chunk.anchor || "#"}`,
       `matched ${Math.round(coverage * 100)}% of the question`
     ].join(" — ");
-    const body = chunk.text.length > 2600 ? `${chunk.text.slice(0, 2600)}…` : chunk.text;
+    const body = chunk.text.length > MAX_EXCERPT_CHARS
+      ? `${chunk.text.slice(0, MAX_EXCERPT_CHARS)}…`
+      : chunk.text;
     return `${header}\n${body}`;
   });
 
@@ -605,16 +638,96 @@ function toContext(results, question) {
   ].join("\n");
 }
 
+function toSources(results) {
+  return results.map(({ chunk, coverage }) => ({
+    node: chunk.node,
+    title: chunk.title,
+    anchor: chunk.anchor,
+    coverage: Math.round(coverage * 100)
+  }));
+}
+
+function retrieve(question) {
+  const store = get();
+  const attributorSpecific = isAttributorSpecific(question);
+  if (!store) {
+    return { available: false, context: null, sources: [], attributorSpecific };
+  }
+  const results = store.index.search(question);
+  return {
+    available: true,
+    context: results ? toContext(results, question) : null,
+    sources: results ? toSources(results) : [],
+    attributorSpecific
+  };
+}
+
+function handleSearch(req, res) {
+  let responded = false;
+  const send = (status, body) => {
+    if (responded) return;
+    responded = true;
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return send(405, { error: "Method Not Allowed." });
+  }
+  if (!String(req.headers["content-type"] || "").includes("application/json")) {
+    return send(400, { error: "Content-Type must be application/json." });
+  }
+  const chunks = [];
+  let size = 0;
+  let tooLarge = false;
+  req.on("data", (chunk) => {
+    size += chunk.length;
+    if (size > 16 * 1024) {
+      tooLarge = true;
+      chunks.length = 0;
+      return;
+    }
+    if (!tooLarge) chunks.push(chunk);
+  });
+  req.on("error", () => send(400, { error: "Could not read request body." }));
+  req.on("end", () => {
+    if (tooLarge) return send(413, { error: "Request body too large." });
+    let body;
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch {
+      return send(400, { error: "Invalid JSON body." });
+    }
+    const question = typeof body?.question === "string" ? body.question.trim() : "";
+    if (!question || question.length > 2000) {
+      return send(400, { error: "question must contain 1 to 2000 characters." });
+    }
+    const result = retrieve(question);
+    if (!result.available) return send(503, { error: "Attributor documentation is unavailable." });
+    return send(200, result);
+  });
+}
+
 module.exports = {
   search(question) {
     const store = get();
     if (!store) return null;
     return store.index.search(question);
   },
+  retrieve,
+  handleSearch,
   context: toContext,
   describe() {
     const store = get();
     return store ? { file: store.file, chunks: store.index.chunks.length } : null;
   },
-  _internals: { parseChunks, Index, tokenize, queryConcepts, build }
+  _internals: {
+    parseChunks,
+    Index,
+    tokenize,
+    queryConcepts,
+    build,
+    NORMALIZED_FRENCH_TERMS,
+    isAttributorSpecific
+  }
 };

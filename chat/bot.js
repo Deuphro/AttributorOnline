@@ -14,9 +14,8 @@
    has to be told to Ollama that a room exists.
 
    Documentation mode: when enabled, every question is searched against the
-   Attributor FRONTPAGE. If nothing matches (coverage < threshold), the bot
-   refuses to answer rather than hallucinate. When chunks match, they are injected
-   as the ONLY source the model may use. */
+   Attributor FRONTPAGE. Attributor-specific questions without a match are
+   refused; matching excerpts are injected as the documented source of truth. */
 
 const OLLAMA_URL = process.env.OLLAMA_URL || "http://localhost:11434/api/chat";
 /* The endpoint is now OpenAI-compatible (/v1/chat/completions): one protocol
@@ -34,7 +33,7 @@ const AI_API_KEY = process.env.AI_API_KEY || "";
 const DEFAULT_MODEL = process.env.AI_MODEL || process.env.OLLAMA_MODEL || "qwen2.5-coder:3b";
 const BOT_NAME = process.env.AI_BOT_NAME || "AItributor";
 
-const { search, context } = require("./knowledge.js");
+const { retrieve } = require("./knowledge.js");
 const { validateAction, summarizeAction } = require("./tools.js");
 const { agentSystemPrompt, extractJson } = require("./prompts.js");
 
@@ -76,15 +75,21 @@ You are in a chat room, answer naturally without too much formatting.`;
 const DOC_SYSTEM_PROMPT = `You are ${BOT_NAME}, the Attributor documentation assistant.
 You have access to the documentation excerpts below to answer questions about Attributor.
 Use this documentation as the PRIMARY source for questions about Attributor (nodes, parameters, workflows, etc.).
-If the documentation does NOT cover the point, you MAY answer from your general knowledge, but say so clearly.
+If the documentation does NOT cover an Attributor-specific point, say that the documentation does not cover it instead of guessing.
 Never complete or invent an Attributor parameter, node or feature that is not written in the excerpts.
 Answer in the language of the question. Keep node identifiers, parameter names and menu names as they are.`;
 
 const RELAXED_DOC_SYSTEM_PROMPT = `You are ${BOT_NAME}, an AI assistant for Attributor and development in general.
 You have access to the Attributor documentation (excerpts below) AND your general knowledge.
-For questions about Attributor: prefer the provided documentation. If it does not cover the point, complete with your knowledge and say so.
+For Attributor-specific facts: use only the provided documentation. If no relevant excerpt was provided, say that the documentation does not cover the point instead of guessing.
 For other topics (code, science, general): answer normally from your knowledge.
 Be concise, helpful, and answer in English.`;
+
+const FLOW_ACTION_REQUEST = /\b(create|build|add|connect|wire|configure|set|change|resolve|run|arrange|cree|creer|construis|construire|ajoute|connecte|relie|regle|parametre|resous|lance|organise)\b/i;
+const DOCS_ABSTENTION = "The Attributor documentation does not cover this point.";
+function isFlowActionRequest(question) {
+    return FLOW_ACTION_REQUEST.test(String(question).normalize("NFD").replace(/[\u0300-\u036f]/g,""));
+}
 
 class AiBot {
     constructor({name=BOT_NAME,model=DEFAULT_MODEL,baseUrl=DEFAULT_BASE_URL,apiKey=AI_API_KEY,systemPrompt=DEFAULT_SYSTEM_PROMPT,timeout=DEFAULT_TIMEOUT,useDocs=false,strictDocs=false}={}){
@@ -150,21 +155,11 @@ class AiBot {
         if(!question||this.destroyed){
             return { answer: null, sources: null }
         }
-        let docContext = null;
-        let sources = null;
-        let docsFound = false;
-        if(this.useDocs){
-            const results = search(question);
-            if(results){
-                docsFound = true;
-                docContext = context(results, question);
-                sources = results.map(r => ({
-                    node: r.chunk.node,
-                    title: r.chunk.title,
-                    anchor: r.chunk.anchor,
-                    coverage: Math.round(r.coverage * 100)
-                }));
-            }
+        const docs = this.useDocs ? retrieve(question) : null;
+        const docContext = docs?.context ?? null;
+        const sources = docs?.sources.length ? docs.sources : null;
+        if (this.useDocs && docs?.attributorSpecific && !docContext) {
+            return { answer: DOCS_ABSTENTION, sources: null };
         }
         let finalQuestion
         if(docContext){
@@ -240,19 +235,26 @@ class AiBot {
             return {answer:null,sources:null}
         }
         let system=agentSystemPrompt(this.name)
+        let sources=null
         if(this.useDocs){
-            const results=search(asked)
-            if(results){
-                system=`${system}\n\nDocumentation excerpts (use them when the question touches these modules):\n${context(results,asked)}`
+            const docs=retrieve(asked)
+            if(docs?.context){
+                sources=docs.sources
+                system=`${system}\n\nDOCUMENTATION RULES:\nFor Attributor-specific facts, use only the documentation excerpts below. If they do not cover the requested detail, say so instead of guessing. For general topics, answer normally. You may still use flow tools to inspect or operate on the user's actual flow.\n\n${docs.context}`
+            }else{
+                if(docs?.attributorSpecific && !isFlowActionRequest(asked)){
+                    return {answer:DOCS_ABSTENTION,sources:null}
+                }
+                system=`${system}\n\nDOCUMENTATION RULES:\nNo relevant Attributor documentation excerpt was found for this question. Do not invent Attributor-specific facts; say the documentation does not cover them. You may still use flow tools to inspect or operate on the user's actual flow, and answer general-topic questions normally.`
             }
         }
         /* Serialise through the same per-bot queue as ask(): two agent turns
            in the same room must not interleave their working sets. */
-        const run=this.queue.then(()=>this.agentLoop(asked,system,propose))
+        const run=this.queue.then(()=>this.agentLoop(asked,system,propose,sources))
         this.queue=run.catch(()=>null)
         return run
     }
-    async agentLoop(question,system,propose){
+    async agentLoop(question,system,propose,sources=null){
         const loop=[]   // the working set of tool turns, resent at every step
         const maxTurns=MAX_AGENT_TURNS
         for(let turn=0;turn<maxTurns;turn++){
@@ -277,7 +279,7 @@ class AiBot {
                 const answer=obj.answer.trim()
                 this.history.push({role:"user",content:question})
                 this.history.push({role:"assistant",content:answer})
-                return {answer,sources:null}
+                return {answer,sources}
             }
             if(typeof obj.action==="string"&&obj.action.trim()){
                 const action=obj.action.trim()

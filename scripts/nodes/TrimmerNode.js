@@ -912,7 +912,7 @@ export class TrimmerNode extends NodeWithAccordion{
         this.parameters.highBound=snapshot.highBound
         this.parameters.logY=!!snapshot.logY
         this.updateTrimmerControls()
-        this.applyTrimBounds()
+        return this.applyTrimBounds()
     }
     /* One command per DISCRETE act. A drag of a cursor records once, at
        pointerup: its dozens of setTrimBound calls in between are not acts, they
