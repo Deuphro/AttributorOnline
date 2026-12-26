@@ -193,7 +193,7 @@ await test("un échec réseau navigable est remonté comme erreur cors, sans ret
     retryDelaysMs: [1, 1, 1, 1],
     fetchImpl: async () => {
       attempts++;
-      throw new TypeError("Failed to fetch");
+      throw new TypeError("Failed to fetch", { cause: { code: "ECONNRESET" } });
     }
   });
   await client.chat({ messages: [{ role: "user", content: "x" }] }).then(
@@ -203,9 +203,35 @@ await test("un échec réseau navigable est remonté comme erreur cors, sans ret
     (error) => {
       ok(error instanceof ModelClientError, "c'est un ModelClientError");
       ok(error.cors === true, "marqué comme erreur réseau/CORS");
+      eq(error.code, "ECONNRESET", "le code cause est préservé");
+      ok(/ECONNRESET/.test(error.message), "la cause technique est visible");
     }
   );
   eq(attempts, 1);
+});
+
+await test("EAI_AGAIN DNS temporaire est retenté puis peut réussir", async () => {
+  let attempts = 0;
+  const client = createModelClient({
+    baseUrl: "https://fake.invalid/v1",
+    model: "m1",
+    attempts: 2,
+    retryDelaysMs: [1],
+    fetchImpl: async () => {
+      attempts++;
+      if (attempts === 1) {
+        throw new TypeError("fetch failed", { cause: { code: "EAI_AGAIN" } });
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ choices: [{ message: { content: "ok après DNS" } }] })
+      };
+    }
+  });
+  const result = await client.chat({ messages: [{ role: "user", content: "x" }] });
+  eq(attempts, 2);
+  eq(result.content, "ok après DNS");
 });
 
 

@@ -3586,7 +3586,7 @@ input[1]: one optional collection
             to answer rather than invent. In <strong>agent mode</strong>, that bot <em>drives the flow</em>:
             it reads the graph state then proposes a single action at a time (<code>createNode</code>,
             <code>connect</code>, <code>resolve</code>, <code>arrange</code>), each proposal rendered as
-            a card in the log with two buttons — <em>▶ Exécuter</em> and <em>✕ Refuser</em>. Nothing runs
+            a card in the log with two buttons — <em>▶ Run</em> and <em>✕ Reject</em>. Nothing runs
             until you click: the server validates the arguments (<code>chat/tools.js</code>) and the
             browser executes them through <code>AgentBridge</code>, then feeds the outcome — success,
             failure or refusal — back to the bot's loop so it can repair and continue

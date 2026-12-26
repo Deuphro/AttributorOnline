@@ -210,12 +210,16 @@ async function handleRelay(req, res, { config = {} } = {}) {
     sendJson(res, 200, { content: out.content, toolCalls: out.toolCalls, finishReason: out.finishReason });
   } catch (error) {
     const status = error?.status && error.status >= 400 && error.status < 600 ? error.status : null;
+    const relayNetworkFailure = Boolean(error?.cors);
+    const message = relayNetworkFailure
+      ? `The Attributor relay server could not connect to ${check.hostname}${error?.code ? ` (${error.code})` : ""}. Check DNS, outbound HTTPS/TLS, and firewall or proxy rules on the server.`
+      : error?.message || "Relay error.";
     sendJson(res, status || (error?.cors ? 502 : 500), {
       error: {
-        message: error?.message || "Relay error.",
+        message,
         status: error?.status || null,
         retryable: Boolean(error?.retryable),
-        cors: Boolean(error?.cors),
+        cors: relayNetworkFailure ? false : Boolean(error?.cors),
         code: error?.code || null
       }
     });

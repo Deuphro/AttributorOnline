@@ -229,12 +229,20 @@ export function createModelClient({
           }
           throw wrapped;
         }
-        /* Un TypeError nu est typiquement un échec réseau navigable — dont
-           CORS, qui ne se répare pas tout seul : on le remonte, pas de retry. */
-        throw new ModelClientError(
-          `Could not reach ${endpoint} (${error?.message ?? error}). If you are in the browser, check that the endpoint allows CORS requests or use the server relay.`,
-          { cors: true }
+        /* EAI_AGAIN est une erreur DNS temporaire : une nouvelle tentative peut
+           réussir. Les autres échecs réseau (dont CORS dans le navigateur) ne
+           sont pas retentés automatiquement. */
+        const causeCode = error?.cause?.code ?? error?.code ?? null;
+        const wrapped = new ModelClientError(
+          `Could not reach ${endpoint} (${error?.message ?? error}${causeCode ? `; ${causeCode}` : ""}). If you are in the browser, check that the endpoint allows CORS requests or use the server relay.`,
+          { cors: true, code: causeCode || "network-error", retryable: causeCode === "EAI_AGAIN" }
         );
+        if (wrapped.retryable && attempt < attempts - 1) {
+          notifyRetry({ attempt, willRetry: true, error: wrapped });
+          await new Promise((resolve) => setTimeout(resolve, retryDelay(attempt)));
+          continue;
+        }
+        throw wrapped;
       }
     }
     throw new ModelClientError("Maximum number of attempts reached.", { code: "max-attempts" });

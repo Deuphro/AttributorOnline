@@ -186,6 +186,27 @@ await test("erreur du provider (401) traduite, pas de retry, la clé ne fuit jam
   }
 });
 
+await test("un échec réseau sortant indique que la panne est côté serveur, pas CORS navigateur", async () => {
+  const provider = await listen((req, res) => {
+    req.socket.destroy();
+  });
+  const relay = await startRelay();
+  try {
+    const { status, data } = await post(relayUrl(relay.port), {
+      baseUrl: llmUrl(provider.port),
+      model: "m",
+      messages: [{ role: "user", content: "x" }]
+    });
+    eq(status, 502);
+    ok(/relay server could not connect/i.test(data?.error?.message), data?.error?.message);
+    eq(data?.error?.cors, false, "une panne du relais n'est pas une erreur CORS du navigateur");
+    ok(data?.error?.code, "le code réseau est remonté");
+  } finally {
+    provider.server.close();
+    relay.server.close();
+  }
+});
+
 await test("rate limit par IP → 429 dès le plafond atteint", async () => {
   const ip = `test-${Date.now()}`;
   const hits = [];
