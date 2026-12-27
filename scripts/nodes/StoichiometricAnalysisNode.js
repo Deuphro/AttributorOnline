@@ -2464,7 +2464,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const model=CE("select",{},[])
         const models=rank===1
             ?[["wesslau","Weßlau"],["flory_schulz","Flory–Schulz"],["schulz_zimm","Schulz–Zimm"]]
-            :[["flory_schulz_2d","Flory–Schulz 2D"],["wesslau_2d","Weßlau 2D"]]
+            :[["flory_schulz_2d","Flory–Schulz 2D"],["wesslau_2d","Weßlau 2D"],
+                ["bivariate_normal_2d","Bivariate normal 2D"]]
         for(const [value,label] of models){
             model.appendChild(CE("option",{value},[label]))
         }
@@ -2721,8 +2722,9 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const parameters=model==="wesslau"?["alpha","mu","amplitude"]
             :model==="flory_schulz_2d"?["a","b","amplitude"]
                 :model==="wesslau_2d"?["alphaI","muI","alphaJ","muJ","rho","amplitude"]
-                    :model==="flory_schulz"?["a","amplitude"]
-                        :["z","Mn","amplitude"]
+                    :model==="bivariate_normal_2d"?["muI","sigmaI","muJ","sigmaJ","rho","amplitude"]
+                        :model==="flory_schulz"?["a","amplitude"]
+                            :["z","Mn","amplitude"]
         return [...parameters,...this.qualityParameterNames()]
     }
 

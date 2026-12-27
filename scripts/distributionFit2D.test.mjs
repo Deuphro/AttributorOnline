@@ -14,9 +14,12 @@ import {fitDistribution2D,sampleSurface2D} from "./distributionFit2D.js"
 
 let passed=0
 const failures=[]
+const pending=[]
 const test=(name,fn)=>{
-    try{ fn(); passed++; console.log(`  ok   ${name}`) }
-    catch(e){ failures.push(name); console.log(`  FAIL ${name}\n       ${e.message}`) }
+    pending.push((async()=>{
+        try{ await fn(); passed++; console.log(`  ok   ${name}`) }
+        catch(e){ failures.push(name); console.log(`  FAIL ${name}\n       ${e.message}`) }
+    })())
 }
 const ok=(value,msg)=>{ if(!value) throw new Error(msg??"expected a truthy value") }
 const close=(a,b,tol=1e-9,msg)=>{ if(!(Math.abs(a-b)<=tol)) throw new Error(`${msg??`${a} vs ${b}`}`) }
@@ -53,6 +56,24 @@ const exactWesslauGrid=()=>{
         }
     }
     return {xi,xj,y,amplitude,alphaI,muI,alphaJ,muJ,rho}
+}
+
+const exactNormalGrid=()=>{
+    const amplitude=35,muI=3.2,sigmaI=1.1,muJ=2.7,sigmaJ=0.9,rho=0.35
+    const xi=[],xj=[],y=[]
+    const oneMinusRhoSq=1-rho*rho
+    const determinant=sigmaI**2*sigmaJ**2*oneMinusRhoSq
+    for(let i=1;i<=7;i++){
+        for(let j=1;j<=6;j++){
+            xi.push(i);xj.push(j)
+            const dI=i-muI,dJ=j-muJ
+            const quadratic=(sigmaJ**2*dI**2-2*rho*sigmaI*sigmaJ*dI*dJ
+                +sigmaI**2*dJ**2)/(2*determinant)
+            const density=1/(2*Math.PI*sigmaI*sigmaJ*Math.sqrt(oneMinusRhoSq))
+            y.push(amplitude*density*Math.exp(-quadratic))
+        }
+    }
+    return {xi,xj,y,amplitude,muI,sigmaI,muJ,sigmaJ,rho}
 }
 
 console.log("distributionFit2DKernel.js — le produit de deux marginales")
@@ -92,6 +113,27 @@ test("evaluateDistribution2D est une Wesslau 2D bivariée",()=>{
         "alpha must be > 1")
     ok(evaluateDistribution2D("wesslau_2d",2,3,[25,1.3,3,1.4,2.5,1],{})===0,
         "rho must be strictly inside (-1,1)")
+})
+test("evaluateDistribution2D est une normale bivariée et refuse les paramètres invalides",()=>{
+    const params=[35,3.2,1.1,2.7,0.9,0.35]
+    const dI=2-params[1],dJ=3-params[3],rho=params[5]
+    const oneMinusRhoSq=1-rho*rho
+    const determinant=params[2]**2*params[4]**2*oneMinusRhoSq
+    const quadratic=(params[4]**2*dI**2-2*rho*params[2]*params[4]*dI*dJ
+        +params[2]**2*dJ**2)/(2*determinant)
+    const density=1/(2*Math.PI*params[2]*params[4]*Math.sqrt(oneMinusRhoSq))
+    close(evaluateDistribution2D("bivariate_normal_2d",2,3,params,{}),
+        params[0]*density*Math.exp(-quadratic),1e-12,"bivariate normal density")
+    close(evaluateDistribution2D("bivariate_normal_2d",2,3,params,{massWeighted:true}),
+        6*params[0]*density*Math.exp(-quadratic),1e-12,"mass weighting")
+    for(const invalid of [
+        [35,3.2,-1,2.7,0.9,0.35],
+        [35,3.2,1.1,2.7,0,0.35],
+        [35,3.2,1.1,2.7,0.9,1]
+    ]){
+        close(evaluateDistribution2D("bivariate_normal_2d",2,3,invalid,{}),0,0,
+            "nonpositive sigma or invalid rho returns zero")
+    }
 })
 test("varianceWeight2D suit le mode de variance",()=>{
     close(varianceWeight2D("unit",5,99),1,1e-12,"unit always 1")
@@ -159,6 +201,22 @@ test("fitDistribution2D retrouve une Wesslau 2D exacte avec ses defauts",async()
     ok(surface.core.length===5*5*3,"Wesslau surface keeps the requested grid")
     ok(surface.core.every(Number.isFinite),"Wesslau surface is finite")
 })
+test("fitDistribution2D retrouve une normale bivariée exacte",async()=>{
+    const {xi,xj,y,amplitude,muI,sigmaI,muJ,sigmaJ,rho}=exactNormalGrid()
+    const result=await fitDistribution2D(xi,xj,y,{
+        model:"bivariate_normal_2d",variance:"unit",maxIterations:500
+    })
+    close(result.parameters.amplitude,amplitude,0.5,"amplitude")
+    close(result.parameters.muI,muI,2e-2,"muI")
+    close(result.parameters.sigmaI,sigmaI,2e-2,"sigmaI")
+    close(result.parameters.muJ,muJ,2e-2,"muJ")
+    close(result.parameters.sigmaJ,sigmaJ,2e-2,"sigmaJ")
+    close(result.parameters.rho,rho,2e-2,"rho")
+    close(result.rmse,0,1e-7,"exact grid has near-zero RMSE")
+    ok(result.converged,"default bivariate-normal settings converge")
+    const surface=sampleSurface2D(result,{iMin:1,iMax:7,jMin:1,jMax:6,samples:5})
+    ok(surface.core.every(Number.isFinite),"normal surface is finite")
+})
 test("fitDistribution2D refuse les bornes Wesslau invalides",async()=>{
     const {xi,xj,y}=exactWesslauGrid()
     await assert.rejects(
@@ -171,6 +229,17 @@ test("fitDistribution2D refuse les bornes Wesslau invalides",async()=>{
     )
     await assert.rejects(
         fitDistribution2D(xi,xj,y,{model:"wesslau_2d",bounds:{rho:[-1,1]}}),
+        /-1 < rho < 1/
+    )
+})
+test("fitDistribution2D refuse des bornes invalides pour la normale bivariée",async()=>{
+    const {xi,xj,y}=exactNormalGrid()
+    await assert.rejects(
+        fitDistribution2D(xi,xj,y,{model:"bivariate_normal_2d",bounds:{sigmaI:[-1,2]}}),
+        /sigmaI > 0/
+    )
+    await assert.rejects(
+        fitDistribution2D(xi,xj,y,{model:"bivariate_normal_2d",bounds:{rho:[-1,1]}}),
         /-1 < rho < 1/
     )
 })
@@ -204,6 +273,7 @@ test("fitDistribution2D refuse les grilles trop pauvres et les valeurs invalides
     ok(threw,"j=0 is invalid; the cell is dropped and the grid may be rejected")
 })
 
+await Promise.all(pending)
 if(failures.length){
     console.log(`${failures.length}/${passed+failures.length} tests FAILED`)
     process.exit(1)

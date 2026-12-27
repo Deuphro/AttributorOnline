@@ -5,9 +5,13 @@ import {evaluateDistribution2D} from "./distributionFit2DKernel.js"
    1-based) : Flory–Schulz est le produit de deux shapes (a sur i, b sur j) ;
    Wesslau 2D est la log-normale bivariée de Wesslau (alpha/mu par coordonnée
    et corrélation rho du tenseur de covariance latent). */
+// Parameter names for each supported 2‑D model. We add a true bivariate normal
+// (`bivariate_normal_2d`) alongside the existing Flory–Schulz product and the
+// Wesslau log‑normal. The order matches the vector expected by the kernel.
 const MODEL_PARAMETER_NAMES_2D={
     flory_schulz_2d:["amplitude","a","b"],
-    wesslau_2d:["amplitude","alphaI","muI","alphaJ","muJ","rho"]
+    wesslau_2d:["amplitude","alphaI","muI","alphaJ","muJ","rho"],
+    bivariate_normal_2d:["amplitude","muI","sigmaI","muJ","sigmaJ","rho"]
 }
 const VARIANCE_MODES_2D=["unit","poisson","neyman"]
 
@@ -114,6 +118,45 @@ function estimateWesslauCorrelation(xi,xj,y,alphaI,muI,alphaJ,muJ){
     return Math.max(-0.9,Math.min(0.9,rho))
 }
 
+/* Estimate mu and sigma for a (weighted) univariate normal distribution.
+   `coords` are the index values, `values` the intensities. */
+function estimateNormalParams(coords, values) {
+    let weight = 0, sum = 0, sumSq = 0;
+    for (let k = 0; k < coords.length; k++) {
+        const c = coords[k];
+        const v = values[k];
+        if (!(c > 0) || !Number.isFinite(c) || !(v > 0) || !Number.isFinite(v)) continue;
+        weight += v;
+        sum += v * c;
+        sumSq += v * c * c;
+    }
+    if (!(weight > 0)) return { mu: 1, sigma: 1 };
+    const mu = sum / weight;
+    const variance = Math.max(0, sumSq / weight - mu * mu);
+    const sigma = Math.sqrt(variance) || 1;
+    return { mu, sigma };
+}
+
+/* Estimate the correlation rho between two axes for a bivariate normal.
+   Weighted by intensity `y`. */
+function estimateNormalCorrelation(xi, xj, y, muI, sigmaI, muJ, sigmaJ) {
+    let weight = 0, cov = 0;
+    for (let k = 0; k < xi.length; k++) {
+        const i = xi[k];
+        const j = xj[k];
+        const v = y[k];
+        if (!(i > 0) || !(j > 0) || !(v > 0) ||
+            !Number.isFinite(i) || !Number.isFinite(j) || !Number.isFinite(v)) continue;
+        const di = i - muI;
+        const dj = j - muJ;
+        weight += v;
+        cov += v * di * dj;
+    }
+    if (!(weight > 0) || !(sigmaI > 0) || !(sigmaJ > 0)) return 0;
+    const rho = cov / (weight * sigmaI * sigmaJ);
+    return Math.max(-0.9, Math.min(0.9, rho));
+}
+
 function fit2DSettings(model,xi,xj,y,options){
     const variance=options.variance??"poisson"
     if(!VARIANCE_MODES_2D.includes(variance)){
@@ -125,25 +168,45 @@ function fit2DSettings(model,xi,xj,y,options){
     let lower
     let upper
     if(model==="wesslau_2d"){
-        const estimateI=estimateWesslauMarginal(xi,y)
-        const estimateJ=estimateWesslauMarginal(xj,y)
-        const alphaI=estimateI.alpha
-        const muI=estimateI.mu
-        const alphaJ=estimateJ.alpha
-        const muJ=estimateJ.mu
-        const rho=estimateWesslauCorrelation(xi,xj,y,alphaI,muI,alphaJ,muJ)
-        let maxDensity=0
+        const estimateI=estimateWesslauMarginal(xi,y);
+        const estimateJ=estimateWesslauMarginal(xj,y);
+        const alphaI=estimateI.alpha;
+        const muI=estimateI.mu;
+        const alphaJ=estimateJ.alpha;
+        const muJ=estimateJ.mu;
+        const rho=estimateWesslauCorrelation(xi,xj,y,alphaI,muI,alphaJ,muJ);
+        let maxDensity=0;
         for(let k=0;k<xi.length;k++){
             const density=evaluateDistribution2D("wesslau_2d",xi[k],xj[k],
-                [1,alphaI,muI,alphaJ,muJ,rho],{})
-            if(density>maxDensity) maxDensity=density
+                [1,alphaI,muI,alphaJ,muJ,rho],{});
+            if(density>maxDensity) maxDensity=density;
         }
-        const amplitudeInitial=maxDensity>0?maxY/maxDensity:maxY
-        initial=[amplitudeInitial,alphaI,muI,alphaJ,muJ,rho]
-        lower=[0,1.000001,1e-6,1.000001,1e-6,-0.999999]
+        const amplitudeInitial=maxDensity>0?maxY/maxDensity:maxY;
+        initial=[amplitudeInitial,alphaI,muI,alphaJ,muJ,rho];
+        lower=[0,1.000001,1e-6,1.000001,1e-6,-0.999999];
         upper=[Math.max(maxY*1e12+1,amplitudeInitial*20),20,
-            Math.max(muI*20,100),20,Math.max(muJ*20,100),0.999999]
-    }else{
+            Math.max(muI*20,100),20,Math.max(muJ*20,100),0.999999];
+    } else if(model === "bivariate_normal_2d") {
+        // Estimate parameters for a weighted bivariate normal.
+        const estI = estimateNormalParams(xi, y);
+        const estJ = estimateNormalParams(xj, y);
+        const rho = estimateNormalCorrelation(xi, xj, y,
+                                              estI.mu, estI.sigma, estJ.mu, estJ.sigma);
+        // Compute a rough amplitude using the peak of the normal density.
+        const maxDensity = 1/(2*Math.PI*estI.sigma*estJ.sigma*
+                              Math.sqrt(1-rho*rho));
+        const amplitudeInitial = maxDensity > 0 ? maxY / maxDensity : maxY;
+        initial = [amplitudeInitial, estI.mu, Math.max(estI.sigma,1e-6),
+                   estJ.mu, Math.max(estJ.sigma,1e-6), rho];
+        lower = [0,
+                 -1e6, 1e-6,
+                 -1e6, 1e-6,
+                 -0.999999];
+        upper = [Math.max(maxY*1e12+1, amplitudeInitial*20),
+                 1e6, 1e6,
+                 1e6, 1e6,
+                 0.999999];
+    } else {
         const amplitudeInitial=maxY
         const aInitial=estimateMarginalShape(y,xi)
         const bInitial=estimateMarginalShape(y,xj)
@@ -232,6 +295,12 @@ export async function fitDistribution2D(xiValues,xjValues,yValues,{model,...opti
             ||settings.lower[5]<=-1||settings.upper[5]>=1)){
         throw new RangeError(
             "Wesslau 2D bounds require alphaI > 1, muI > 0, alphaJ > 1, muJ > 0 and -1 < rho < 1")
+    }
+    if(model==="bivariate_normal_2d"
+        &&(settings.lower[2]<=0||settings.lower[4]<=0
+            ||settings.lower[5]<=-1||settings.upper[5]>=1)){
+        throw new RangeError(
+            "Bivariate normal 2D bounds require sigmaI > 0, sigmaJ > 0 and -1 < rho < 1")
     }
     if(settings.lower.some((value,index)=>!Number.isFinite(value)||value>=settings.upper[index])
         ||settings.upper.some(value=>!Number.isFinite(value))

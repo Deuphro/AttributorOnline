@@ -489,16 +489,17 @@ fn fit_distribution(
 }
 
 /* ---------------------------------------------------------------------------
-   RANK-2 GRID FIT — product of two univariate marginals.
+   RANK-2 GRID FIT — distribution over two group indices.
    A rank-2 group lives on a (i,j) grid: each formula repeats along two
-   generating vectors, so its intensity is assumed to factor into a product of
-   two independent univariate distributions. Two models are supported:
+   generating vectors. Three models are supported:
    - `flory_schulz_2d`: product of two Flory-Schulz (shapes a on i, b on j);
    - `wesslau_2d`: bivariate log-normal of Wesslau type (alpha_i, mu_i on i,
      alpha_j, mu_j on j, correlation rho). The latent vector (z_i, z_j) has
      means (mu_i, mu_j) and covariance tensor
      [[mu_i, rho*sqrt(mu_i*mu_j)], [rho*sqrt(mu_i*mu_j), mu_j]] (Poisson-limit
      variance convention of the 1D Wesslau, coordinate m0 = 1).
+   - `bivariate_normal_2d`: bivariate normal (mu_i, sigma_i, mu_j, sigma_j,
+     correlation rho).
    This is the Rust twin of scripts/distributionFit2DKernel.js
    (evaluateDistribution2D + fitDistribution2DKernelJS): same models, same
    weighted LM, same bounds.
@@ -508,6 +509,7 @@ fn fit_distribution(
 enum Model2D {
     FlorySchulz,
     Wesslau,
+    BivariateNormal,
 }
 
 impl Model2D {
@@ -515,13 +517,14 @@ impl Model2D {
         match value {
             "flory_schulz_2d" => Some(Self::FlorySchulz),
             "wesslau_2d" => Some(Self::Wesslau),
+            "bivariate_normal_2d" => Some(Self::BivariateNormal),
             _ => None,
         }
     }
     fn parameter_count(self) -> usize {
         match self {
             Self::FlorySchulz => 3,
-            Self::Wesslau => 6,
+            Self::Wesslau | Self::BivariateNormal => 6,
         }
     }
 }
@@ -610,6 +613,36 @@ fn evaluate_2d(model: Model2D, i: f64, j: f64, params: &[f64], mass_weighted: bo
             amplitude
                 / (i * j * log_alpha_i * log_alpha_j * tau * determinant.sqrt())
                 * (-0.5 * quadratic).exp()
+        }
+        Model2D::BivariateNormal => {
+            let mu_i = params[1];
+            let sigma_i = params[2];
+            let mu_j = params[3];
+            let sigma_j = params[4];
+            let rho = params[5];
+            if !(sigma_i > 0.0)
+                || !(sigma_j > 0.0)
+                || !(rho > -1.0 && rho < 1.0)
+            {
+                return 0.0;
+            }
+            let d_i = i - mu_i;
+            let d_j = j - mu_j;
+            let sigma_i_sq = sigma_i * sigma_i;
+            let sigma_j_sq = sigma_j * sigma_j;
+            let one_minus_rho_sq = 1.0 - rho * rho;
+            let determinant = sigma_i_sq * sigma_j_sq * one_minus_rho_sq;
+            if !(determinant > 0.0) || !determinant.is_finite() {
+                return 0.0;
+            }
+            let quadratic = (sigma_j_sq * d_i * d_i
+                - 2.0 * rho * sigma_i * sigma_j * d_i * d_j
+                + sigma_i_sq * d_j * d_j)
+                / (2.0 * determinant);
+            let normalization =
+                1.0 / (2.0 * std::f64::consts::PI * sigma_i * sigma_j * one_minus_rho_sq.sqrt());
+            let weight = if mass_weighted { i * j } else { 1.0 };
+            amplitude * weight * normalization * (-quadratic).exp()
         }
     }
 }
@@ -700,6 +733,14 @@ fn fit_distribution_2d(
         || lower.iter().zip(upper).any(|(lo, hi)| lo >= hi)
     {
         return Err("fit inputs and bounds must be finite and ordered");
+    }
+    if matches!(model, Model2D::BivariateNormal)
+        && (lower[2] <= 0.0
+            || lower[4] <= 0.0
+            || lower[5] <= -1.0
+            || upper[5] >= 1.0)
+    {
+        return Err("bivariate normal bounds require positive sigmas and -1 < rho < 1");
     }
 
     let mut params: Vec<f64> = initial
@@ -1377,5 +1418,82 @@ mod tests {
             evaluate_2d(Model2D::Wesslau, 2.0, 3.0, &[25.0, 1.3, 3.0, 1.4, 2.5, 1.0], false),
             0.0
         );
+    }
+
+    #[test]
+    fn fits_bivariate_normal_2d_exactly() {
+        let amplitude: f64 = 35.0;
+        let mu_i: f64 = 3.2;
+        let sigma_i: f64 = 1.1;
+        let mu_j: f64 = 2.7;
+        let sigma_j: f64 = 0.9;
+        let rho: f64 = 0.35;
+        let params = [amplitude, mu_i, sigma_i, mu_j, sigma_j, rho];
+        let mut xi = vec![];
+        let mut xj = vec![];
+        let mut y = vec![];
+        for i in 1..=7i64 {
+            for j in 1..=6i64 {
+                xi.push(i as f64);
+                xj.push(j as f64);
+                y.push(evaluate_2d(
+                    Model2D::BivariateNormal,
+                    i as f64,
+                    j as f64,
+                    &params,
+                    false,
+                ));
+            }
+        }
+        let result = fit_distribution_2d(
+            &xi,
+            &xj,
+            &y,
+            "bivariate_normal_2d",
+            &[1.0, 3.0, 1.0, 3.0, 1.0, 0.0],
+            &[0.0, -1e6, 1e-6, -1e6, 1e-6, -0.999999],
+            &[1e9, 1e6, 1e6, 1e6, 1e6, 0.999999],
+            false,
+            "unit",
+            500,
+        )
+        .unwrap();
+        assert!(result.converged, "bivariate normal fit did not converge");
+        for (index, expected) in [amplitude, mu_i, sigma_i, mu_j, sigma_j, rho]
+            .iter()
+            .enumerate()
+        {
+            let scale = expected.abs().max(1.0);
+            assert!(
+                (result.parameters[index] - expected).abs() < 1e-3 * scale,
+                "fit parameter {index}: {} vs {expected}",
+                result.parameters[index]
+            );
+        }
+        assert!(result.sse < 1e-10, "SSE={}", result.sse);
+        assert!(result.y_pred.iter().all(|value| value.is_finite()));
+        assert_eq!(
+            evaluate_2d(
+                Model2D::BivariateNormal,
+                2.0,
+                3.0,
+                &[35.0, 3.2, -1.1, 2.7, 0.9, 0.35],
+                false
+            ),
+            0.0
+        );
+        assert!(fit_distribution_2d(
+            &xi,
+            &xj,
+            &y,
+            "bivariate_normal_2d",
+            &[1.0, 3.0, 1.0, 3.0, 1.0, 0.0],
+            &[0.0, -1e6, -1.0, -1e6, 1e-6, -0.999999],
+            &[1e9, 1e6, 1e6, 1e6, 1e6, 0.999999],
+            false,
+            "unit",
+            500,
+        )
+        .is_err());
     }
 }

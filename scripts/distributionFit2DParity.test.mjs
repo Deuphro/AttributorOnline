@@ -61,6 +61,27 @@ const WESSLAU_INITIAL=Float64Array.from([1,1.2,3.5,1.25,3,0.5])
 const WESSLAU_LOWER=Float64Array.from([0,1.000001,1e-6,1.000001,1e-6,-0.999999])
 const WESSLAU_UPPER=Float64Array.from([1e9,20,1000,20,1000,0.999999])
 
+const normalParams=[35,3.2,1.1,2.7,0.9,0.35]
+const normalXi=[],normalXj=[],normalY=[]
+const normalOneMinusRhoSq=1-normalParams[5]**2
+const normalDeterminant=normalParams[2]**2*normalParams[4]**2*normalOneMinusRhoSq
+for(let i=1;i<=7;i++){
+    for(let j=1;j<=6;j++){
+        normalXi.push(i)
+        normalXj.push(j)
+        const dI=i-normalParams[1],dJ=j-normalParams[3]
+        const quadratic=(normalParams[4]**2*dI**2
+            -2*normalParams[5]*normalParams[2]*normalParams[4]*dI*dJ
+            +normalParams[2]**2*dJ**2)/(2*normalDeterminant)
+        const density=1/(2*Math.PI*normalParams[2]*normalParams[4]
+            *Math.sqrt(normalOneMinusRhoSq))
+        normalY.push(normalParams[0]*density*Math.exp(-quadratic))
+    }
+}
+const NORMAL_INITIAL=Float64Array.from([1,3,1,3,1,0])
+const NORMAL_LOWER=Float64Array.from([0,-1e6,1e-6,-1e6,1e-6,-0.999999])
+const NORMAL_UPPER=Float64Array.from([1e9,1e6,1e6,1e6,1e6,0.999999])
+
 for(const mode of ["unit","poisson","neyman"]){
     test(`distribution_fit_2d parity (${mode}) on an exact surface`,()=>{
         const rust=throughRust(mode)
@@ -119,6 +140,28 @@ for(const mode of ["unit","poisson","neyman"]){
         }
     })
 }
+
+test("distribution_fit_2d parity on an exact bivariate normal surface",()=>{
+    const rust=throughRust("unit",false,null,"bivariate_normal_2d",
+        NORMAL_INITIAL,NORMAL_LOWER,NORMAL_UPPER,normalXi,normalXj,normalY)
+    const js=throughJS("unit",false,null,"bivariate_normal_2d",
+        NORMAL_INITIAL,NORMAL_LOWER,NORMAL_UPPER,normalXi,normalXj,normalY)
+    assert.equal(rust.parameters.length,6)
+    assert.equal(rust.parameters.length,js.parameters.length)
+    for(let i=0;i<rust.parameters.length;i++){
+        const scale=Math.max(Math.abs(rust.parameters[i]),1)
+        assert.ok(Math.abs(rust.parameters[i]-js.parameters[i])<1e-4*scale,
+            `normal parameter ${i}: rust ${rust.parameters[i]} vs js ${js.parameters[i]}`)
+    }
+    const sseScale=Math.max(rust.sse,js.sse,1)
+    assert.ok(Math.abs(rust.sse-js.sse)<1e-3*sseScale,
+        `normal sse: rust ${rust.sse} vs js ${js.sse}`)
+    for(let i=0;i<rust.yPred.length;i++){
+        const scale=Math.max(Math.abs(rust.yPred[i])+Math.abs(js.yPred[i]),1)
+        assert.ok(Math.abs(rust.yPred[i]-js.yPred[i])<1e-3*scale,
+            `normal yPred[${i}]: rust ${rust.yPred[i]} vs js ${js.yPred[i]}`)
+    }
+})
 
 test("both circuits reject unknown models and ragged arrays",()=>{
     assert.throws(()=>distribution_fit_2d(
