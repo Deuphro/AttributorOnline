@@ -30,6 +30,11 @@ const AXIS_VIEW_ANGLES={
    appliqué À CHAUD sur les matériaux montés (Plot3DWebGL.setTraceOpacities),
    donc aucun rebuild, et le relief reste discernable sous le dim. */
 const RANK_DIM_OPACITY=0.25
+/* Les marqueurs de surlignage des cubes de rang sont plus petits que ceux du
+   nuage stœchiométrique (rayon 8 px) : dans un cube de tiges/surfaces denses,
+   des cercles de 8 px masquent le relief qu'ils désignent. 2.5 px = 3.2×
+   plus petit, lisible sans recouvrir les voisins. */
+const RANK_HIGHLIGHT_RADIUS=2.5
 
 /* One hue per quotient class, walked by the golden angle so neighbouring class
    numbers are never neighbouring colours. The classes are not ordered in any
@@ -514,10 +519,13 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const order=this.rankSortOrder(rank)
         const normalized=this.rankCubeView(rank).normalize===true
         const globalMax=rank>1?rankStackGlobalMax(level):1
+        const isolatedKey=rank>1?(this.rankIsolationKey(rank)):null
         const candidates=[]
         for(let p=0;p<level.groups.length;p++){
             const group=level.groups[order[p]]
             const z=p+1
+            if(isolatedKey!=null&&group.key!==isolatedKey) continue
+            const isolated=isolatedKey!=null
             const xs=groupRepeatIndices(level,group)
             const coords2D=rank>1?groupRepeatIndices2D(level,group):null
             const groupMax=rank>1?groupNormalizationScale(group,null):1
@@ -525,7 +533,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 const formula=group.formulas[i]
                 const rawIntensity=Number(formula?.intensity)||0
                 const stackedHeight=rank>1
-                    ?rankStackHeightValue(rawIntensity,{normalize:normalized,groupMax,globalMax,z})
+                    ?rankStackHeightValue(rawIntensity,{normalize:normalized,groupMax,globalMax,z,isolated})
                     :z
                 candidates.push({
                     x:rank>1?(coords2D?.[i]?.i??xs?.[i]??i+1):(xs?.[i]??i),
@@ -649,9 +657,17 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 table?.setHoveredRow(best.group.key)
                 this.publishGroupHover(best.level,best.group,best.rank)
             }else{
-                this._cubeHover=null
-                table?.clearHoveredRow()
-                this.publishHover(null)
+                /* En vue isolée le tapis occupe le cube : ne pas laisser le
+                   moindre interstice de pick défaire l'isolation sous le
+                   curseur (le groupe reviendrait puis se ré-isolerait en
+                   boucle). On ne rend la main qu'à la sortie du conteneur. */
+                const isolated=this.rankIsolatedGroup?.(rank)
+                const keep=isolated&&this._cubeHover?.group?.key===isolated.key
+                if(!keep){
+                    this._cubeHover=null
+                    table?.clearHoveredRow()
+                    this.publishHover(null)
+                }
             }
             this.refreshPlotHighlight()
         }
@@ -1005,7 +1021,12 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             })
             if(normalizeButton){
                 const normalized=!!view.normalize
+                const isolated=!!view.isolated
                 normalizeButton.textContent=normalized?"Norm.":"Raw"
+                normalizeButton.disabled=isolated
+                normalizeButton.title=isolated
+                    ?"Isolated view always scales the group to its own maximum"
+                    :"Normalize each group and its fit to its own maximum"
                 normalizeButton.setAttribute("aria-pressed",String(normalized))
                 stylize(normalizeButton,{
                     borderColor:normalized?"rgba(172,255,47,0.8)":"",
@@ -1133,7 +1154,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     }
 
     /* Rank cubes — a panel per quotient rank, each holding its own Plot3DWebGL
-       (the cascade for rank 1, the stacked surfaces for rank 2+). The panels
+       (the cascade for rank 1, the stacked stems for rank 2+). The panels
        are collapsible independently so several ranks can be inspected at the
        same time; the paint is deferred until the panel is unfolded. */
     renderRankCubePanels(){
@@ -1155,7 +1176,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         if(!ranks.length) return
         for(const rank of ranks){
             const entry={rank,panel:null,host:null,plot:null,built:false,folds:rank>1,hoverDispose:null}
-            entry.panel=this.discreetAccordion(`Rank ${rank} — ${rank===1?"cascade":"stacked surfaces"}`,{
+            entry.panel=this.discreetAccordion(`Rank ${rank} — ${rank===1?"cascade":"stacked stems"}`,{
                 folded:entry.folds,
                 column:true,
                 onUnfold:()=>{
@@ -1187,6 +1208,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
     ensureRankCube(entry){
         if(entry.plot) return entry
         entry.plot=new Plot3DWebGL([],`Rank ${entry.rank}`,this.origin,entry.host)
+        entry.plot.highlightRadius=RANK_HIGHLIGHT_RADIUS
         entry.plot.axisLabels=entry.rank===1
             ?{x:"repeat index",y:"intensity",z:"group number"}
             :{x:"repeat index i",y:"intensity + group",z:"repeat index j"}
@@ -1196,7 +1218,8 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 return {
                     orthographic:!!entry.plot._orthographic,
                     axis:view?.axis??null,
-                    normalize:view?.normalize===true
+                    normalize:view?.normalize===true,
+                    isolated:entry.rank>1&&this.rankIsolationKey(entry.rank)!=null
                 }
             },
             toggleOrtho:()=>this.toggleRankOrthographic(entry),
@@ -1265,10 +1288,17 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const order=this.rankSortOrder(rank)
         const normalize=this.rankCubeView(rank).normalize===true
         const fitByGroupKey=this.fitMapForRank(rank)
+        /* ISOLATION DES RANGS 2+ : un groupe ciblé (survol du rang ou unique
+           épingle) est seul affiché, sans offset d'empilement et à pleine
+           amplitude d'intensité — la distribution redevient lisible au lieu
+           d'être écrasée dans une bande de 0.28. */
+        const isolatedGroup=rank>1?this.rankIsolatedGroup(rank):null
+        entry.isolatedKey=isolatedGroup?.key??null
         const traces=level
             ?rank===1
                 ?buildCascadeTraces(level,{rank:1,order,normalize,fitForGroup:group=>fitByGroupKey.get(group.key)??null})
                 :buildRankStackTraces(level,{rank,order,normalize,
+                    isolatedKey:entry.isolatedKey,
                     fitSurfaceForGroup:group=>this.fitSurfaceForGroup(rank,level,group)})
             :[]
         /* Le rang 1 vit dans un PAVÉ, pas dans le cube : x et z sont des axes
@@ -1280,19 +1310,22 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         entry.plot.boxExtent=rank===1&&level
             ?cascadeBoxExtent(level)
             :{x:1,y:1,z:1}
-        entry.plot.setTraces(traces)
         entry.plot.axisLabels=rank===1
             ?{x:"repeat index",y:normalize?"intensity (norm.)":"intensity",z:"group number"}
             :{x:"repeat index i",
-                y:normalize?"intensity + group (norm.)":"intensity + group",
+                y:entry.isolatedKey
+                    ?"intensity (isolated)"
+                    :(normalize?"intensity + group (norm.)":"intensity + group"),
                 z:"repeat index j"}
+        entry.plot.setTraces(traces)
         /* un setTraces recrée les matériaux : ré-applique le dim du focus
            (hover/coche) sur les traces fraîchement montées */
         this.applyRankCubeDim()
+        entry.toolbar?.sync?.()
     }
 
     /* Refresh every rank cube that exists — the model or the fits changed, so
-       the cascade polylines and the stacked surfaces must follow. */
+       the cascade polylines and the stacked stems must follow. */
     refreshRankCubes(){
         for(const entry of this.rankCubes??[]) this.refreshRankCube(entry)
     }
@@ -3850,6 +3883,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         const z=groupIndex(level.groups.indexOf(group),order)
         const normalized=this.rankCubeView(rank).normalize===true
         if(rank>1){
+            const isolated=this.rankIsolationKey(rank)===group.key
             const coords2D=groupRepeatIndices2D(level,group)
             const xs=groupRepeatIndices(level,group)
             const groupMax=groupNormalizationScale(group,null)
@@ -3858,7 +3892,7 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                 const intensity=Number(formula.intensity)||0
                 return {
                     x:coords2D?.[index]?.i??xs?.[index]??index+1,
-                    y:rankStackHeightValue(intensity,{normalize:normalized,groupMax,globalMax,z}),
+                    y:rankStackHeightValue(intensity,{normalize:normalized,groupMax,globalMax,z,isolated}),
                     z:coords2D?.[index]?.j??1,
                     color
                 }
@@ -3889,17 +3923,60 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
         return {points,lines,planes:[]}
     }
 
+    /* ISOLATION DES RANGS 2+ : le groupe survolé du rang, sinon l'UNIQUE
+       groupe épinglé ; sans cible unique, la pile normale reste affichée.
+       L'isolation est un MODE du cube de stack (pas un cube séparé) : le
+       groupe ciblé est seul tracé, sans offset d'empilement et à pleine
+       amplitude d'intensité, donc sa distribution redevient lisible au lieu
+       d'être écrasée dans une bande de RANK_STACK_HEIGHT. */
+    rankIsolatedGroup(rank){
+        if(!(rank>1)) return null
+        const level=this.rankLevel(rank)
+        if(!level?.groups?.length) return null
+        const hover=this.hoverGroupForRank(rank)
+        if(hover&&level.groups.includes(hover)) return hover
+        return this.singlePinnedGroup(rank)
+    }
+
+    rankIsolationKey(rank){
+        return this.rankIsolatedGroup(rank)?.key??null
+    }
+
+    singlePinnedGroup(rank){
+        const keys=this.pinnedKeys(rank)
+        if(keys.length!==1) return null
+        return this.rankLevel(rank)?.groups?.find(group=>group.key===keys[0])??null
+    }
+
+    /* À chaque changement de cible d'isolation, on reconstruit les traces du
+       cube : height/heightRange/zOffset entrent dans le fingerprint 3D, donc
+       la bascule pile↔isolé ré-upload proprement les buffers. Le cube garde
+       ses angles ; seules ses bornes changent, et axisWorld étend le groupe
+       isolé à tout le cube — pas de clic « Focus » nécessaire. */
+    syncRankCubeIsolation(){
+        for(const entry of this.rankCubes??[]){
+            if(!entry.plot||!(entry.rank>1)) continue
+            const key=this.rankIsolationKey(entry.rank)
+            if((entry.isolatedKey??null)===key) continue
+            this.refreshRankCube(entry)
+        }
+    }
+
     /* One colour source drives every cube: the groups of a rank that are
        PINNED stay highlighted wherever they live, and the group being hovered
        is brought forward IN ADDITION — the lock must survive the hover. The
        cubes are different projections of one cloud, so a selection must read
        identically in all of them. */
     refreshRankCubeHighlights(group,hoverLevel=null){
+        this.syncRankCubeIsolation()
         const colorFor=this.highlightColorLookup()
         for(const entry of this.rankCubes??[]){
             if(!entry.plot) continue
             const level=this.rankLevel(entry.rank)
-            const targets=this.rankHighlightTargets(level,entry.rank,group,hoverLevel)
+            const isolated=entry.rank>1?this.rankIsolatedGroup(entry.rank):null
+            const targets=isolated
+                ?[isolated]
+                :this.rankHighlightTargets(level,entry.rank,group,hoverLevel)
             if(!targets.length){
                 entry.plot.setHighlight([],[],[])
                 entry.plot.setHud([])

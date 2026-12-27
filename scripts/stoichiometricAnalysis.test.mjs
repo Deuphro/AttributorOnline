@@ -335,3 +335,158 @@ if(!unpinnedMessages.length
     throw new Error(`setAllPinned(false) must publish every unpin: ${JSON.stringify(unpinnedMessages)}`)
 }
 console.log("pins publish source-aware messages and clearing publishes detachments")
+
+/* ISOLATION DES RANGS 2+ : la cible est le groupe survolé du rang, sinon
+   l'UNIQUE groupe épinglé ; sans cible unique, pas d'isolation. */
+const level2={rank:2,groups:[
+    {key:"gA",formulas:[{intensity:90,stoichiometry:[0,1,1]}]},
+    {key:"gB",formulas:[{intensity:10,stoichiometry:[0,1,2]}]}
+]}
+const isolatedBody=methodBody(source,"rankIsolatedGroup")
+const rankIsolatedGroup=new Function(`return function(rank){${isolatedBody}}`)()
+const isoCtx={
+    rankLevel:()=>level2,
+    hoverGroupForRank:()=>null,
+    singlePinnedGroup:()=>level2.groups[0]
+}
+if(rankIsolatedGroup.call(isoCtx,1)!==null){
+    throw new Error("rank 1 is never isolated: it is the cascade, not a stack")
+}
+if(rankIsolatedGroup.call(isoCtx,2)!==level2.groups[0]){
+    throw new Error("a unique pin must isolate its group")
+}
+isoCtx.hoverGroupForRank=()=>level2.groups[1]
+if(rankIsolatedGroup.call(isoCtx,2)!==level2.groups[1]){
+    throw new Error("the hovered group of the rank wins over the pinned one")
+}
+isoCtx.hoverGroupForRank=()=>({key:"other"})
+if(rankIsolatedGroup.call(isoCtx,2)!==level2.groups[0]){
+    throw new Error("a hover from another level must not isolate here")
+}
+isoCtx.hoverGroupForRank=()=>null
+isoCtx.singlePinnedGroup=()=>null
+if(rankIsolatedGroup.call(isoCtx,2)!==null){
+    throw new Error("no unique focus target must leave the normal stack")
+}
+console.log("a hovered or uniquely pinned group is the isolation target, only for rank 2+")
+
+/* L'unicité de l'épingle : une seule épingle → une cible, sinon aucune. */
+const singlePinnedBody=methodBody(source,"singlePinnedGroup")
+const singlePinned=new Function(`return function(rank){${singlePinnedBody}}`)()
+const pinnedCtx={
+    rankLevel:()=>level2,
+    pinnedKeys:()=>["gB"]
+}
+const pinned=singlePinned.call(pinnedCtx,2)
+if(!pinned||pinned.key!=="gB"){
+    throw new Error(`a unique pin must resolve to its group, got ${JSON.stringify(pinned)}`)
+}
+pinnedCtx.pinnedKeys=()=>["gA","gB"]
+if(singlePinned.call(pinnedCtx,2)!==null){
+    throw new Error("two pins are not a single target: isolation must decline")
+}
+console.log("a single pinned group is the isolation fallback, and only a single one")
+
+/* La synchro ne reconstruit le cube que lorsque la cible change vraiment. */
+const syncIsoBody=methodBody(source,"syncRankCubeIsolation")
+const syncIso=new Function(`return function(){${syncIsoBody}}`)()
+const isoEntries=[
+    {rank:1,plot:{},isolatedKey:null},
+    {rank:2,plot:{},isolatedKey:null},
+    {rank:2,plot:{},isolatedKey:"gA"}
+]
+const refreshed=[]
+const isoSyncCtx={
+    rankCubes:isoEntries,
+    rankIsolationKey:rank=>rank===2?"gA":null,
+    refreshRankCube(entry){
+        refreshed.push(entry)
+        entry.isolatedKey=isoSyncCtx.rankIsolationKey(entry.rank)
+    }
+}
+syncIso.call(isoSyncCtx)
+if(refreshed.length!==1||refreshed[0]!==isoEntries[1]){
+    throw new Error(`only the stale rank-2 cube must rebuild, got ${refreshed.length} rebuild(s)`)
+}
+syncIso.call(isoSyncCtx)
+if(refreshed.length!==1){
+    throw new Error("an unchanged isolation target must not rebuild the cube again")
+}
+isoSyncCtx.rankIsolationKey=()=>null
+syncIso.call(isoSyncCtx)
+if(refreshed.length!==3||isoEntries[1].isolatedKey!==null||isoEntries[2].isolatedKey!==null){
+    throw new Error("releasing isolation must rebuild the cubes that were isolated")
+}
+console.log("the rank cube rebuilds only when the isolation target changes")
+
+/* Le mapping de highlight suit l'isolation : y plein plutôt que bande empilée. */
+const highlightBody=methodBody(source,"rankCubeHighlight")
+let seenHeightOptions=null
+const isolatedHighlight=new Function(
+    "groupIndex","groupRepeatIndices","groupRepeatIndices2D",
+    "rankStackGlobalMax","groupNormalizationScale","rankStackHeightValue",
+    `return function(level,group,rank,color){${highlightBody}}`
+)(
+    ()=>1,
+    ()=>[1],
+    ()=>({i:1,j:1}),
+    ()=>100,
+    ()=>90,
+    (value,options)=>{ seenHeightOptions=options; return options.isolated?0.5:0.1 }
+)
+const highlightCtx={
+    rankSortOrder:()=>[0],
+    rankCubeView:()=>({normalize:false}),
+    rankIsolationKey:rank=>rank===2?"gA":null
+}
+isolatedHighlight.call(highlightCtx,level2,level2.groups[0],2,"#fff")
+if(!seenHeightOptions?.isolated){
+    throw new Error("a highlighted group must use the isolated mapping while it is isolated")
+}
+isolatedHighlight.call(highlightCtx,level2,level2.groups[1],2,"#fff")
+if(seenHeightOptions?.isolated){
+    throw new Error("a group outside the isolation must not use the isolated mapping")
+}
+console.log("the highlight mapping follows the isolated group")
+
+/* Le pick ne propose que le groupe isolé, à la même hauteur pleine. */
+const pickBody=methodBody(source,"buildCubePickCandidates")
+const pickCandidates=new Function(
+    "groupRepeatIndices","groupRepeatIndices2D","rankStackGlobalMax",
+    "groupNormalizationScale","rankStackHeightValue",
+    `return function(rank){${pickBody}}`
+)(
+    ()=>[1],
+    ()=>({i:1,j:1}),
+    ()=>100,
+    ()=>90,
+    (value,options)=>options.isolated?0.5:0.1
+)
+const pickCtx={
+    rankLevel:()=>level2,
+    rankSortOrder:()=>[0,1],
+    rankCubeView:()=>({normalize:false}),
+    rankIsolationKey:rank=>rank===2?"gA":null
+}
+const announced=pickCandidates.call(pickCtx,2)
+if(announced.length!==level2.groups[0].formulas.length
+    ||announced.some(candidate=>candidate.group.key!=="gA")
+    ||announced[0].y!==0.5){
+    throw new Error(`the pick must follow the isolated surface only, got ${JSON.stringify(announced)}`)
+}
+console.log("cube picking follows the isolated surface and its full-amplitude mapping")
+
+/* Les cercles de surlignage des cubes de rang sont au moins 3x plus petits
+   que ceux du nuage (rayon 8 px). */
+const radiusMatch=/const RANK_HIGHLIGHT_RADIUS=([0-9.]+)/.exec(source)
+if(!radiusMatch){
+    throw new Error("RANK_HIGHLIGHT_RADIUS must be declared in the node")
+}
+const rankHighlightRadius=Number(radiusMatch[1])
+if(!(rankHighlightRadius>0&&rankHighlightRadius<=8/3)){
+    throw new Error(`the rank highlight radius must be <= 8/3 px (3x smaller), got ${rankHighlightRadius}`)
+}
+if(!methodBody(source,"ensureRankCube").includes("entry.plot.highlightRadius=RANK_HIGHLIGHT_RADIUS")){
+    throw new Error("every rank cube plot must receive the smaller highlight radius")
+}
+console.log("rank cube highlights are at least 3x smaller than the cloud's")

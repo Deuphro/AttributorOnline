@@ -569,6 +569,9 @@ export class Plot3DWebGL{
            traces (scatter: x/y/z coordinates). Projected on every overlay draw,
            so the halos follow an orbit for free. */
         this.highlightPoints=[]
+        /* Rayon des marqueurs de surlignage en pixels ; les cubes de rang le
+           reduisent pour ne pas masquer les tiges qu'ils designent. */
+        this.highlightRadius=8
         /* Segments ({a:{x,y,z}, b:{x,y,z}}) drawn as a thin glowing ray, in
            the same data coordinates as the points. */
         this.highlightLines=[]
@@ -771,19 +774,36 @@ export class Plot3DWebGL{
        slice under the hovered/pinned group: the focus stays, the neighbours
        step back. */
     setTraceOpacities(multipliers={}){
-        for(const object of this._traces){
-            const id=object?.userData?.traceId
-            if(!id) continue
-            const trace=this.traces.find(trace=>trace?.id===id)
-            if(!trace) continue
-            const nominal=Number.isFinite(trace.options?.opacity)?trace.options.opacity:1
-            const opacity=Math.max(0,Math.min(1,nominal*(multipliers[id]??1)))
-            for(const child of [object,...(object.children??[])]){
-                const materials=Array.isArray(child.material)?child.material:[child.material]
-                for(const material of materials){
-                    if(!material) continue
-                    material.opacity=opacity
-                    if(opacity<1) material.transparent=true
+        const processedIds = new Set()
+        // First pass: apply factor to traces that still exist in this.traces
+        for (const object of this._traces) {
+            const id = object?.userData?.traceId
+            if (!id) continue
+            const trace = this.traces.find(t => t?.id === id)
+            const nominal = trace && Number.isFinite(trace.options?.opacity) ? trace.options.opacity : 1
+            const factor = multipliers[id] ?? 1
+            const opacity = Math.max(0, Math.min(1, nominal * factor))
+            for (const child of [object, ...(object.children ?? [])]) {
+                const materials = Array.isArray(child.material) ? child.material : [child.material]
+                for (const material of materials) {
+                    if (!material) continue
+                    material.opacity = opacity
+                    material.transparent = opacity < 1
+                }
+            }
+            processedIds.add(id)
+        }
+        // Second pass: any trace that disappeared should be reset to default opacity
+        for (const object of this._traces) {
+            const id = object?.userData?.traceId
+            if (!id || processedIds.has(id)) continue
+            // No matching trace – reset to fully opaque (or the original opacity if stored)
+            for (const child of [object, ...(object.children ?? [])]) {
+                const materials = Array.isArray(child.material) ? child.material : [child.material]
+                for (const material of materials) {
+                    if (!material) continue
+                    material.opacity = 1
+                    material.transparent = false
                 }
             }
         }
@@ -840,11 +860,20 @@ export class Plot3DWebGL{
                 const offset=trace.options?.zOffset??0
                 traceYMin=map.place(traceYMin)+offset
                 traceYMax=map.place(traceYMax)+offset
-            }else if(trace instanceof SurfaceTrace&&!directZ){
+            }else if(trace instanceof SurfaceTrace && !directZ){
                 const map=surfaceHeightMap(wave,trace.options??{})
                 const offset=trace.options?.zOffset??0
                 traceZMin=map.place(traceZMin)+offset
                 traceZMax=map.place(traceZMax)+offset
+            }else if(trace instanceof SurfaceTrace && directZ){
+                // Direct‑Z traces may still have a zOffset that shifts the whole
+                // slice along the world Z axis. Apply it here so the bounding box
+                // encloses the displaced geometry.
+                const offset=trace.options?.zOffset??0
+                if(Number.isFinite(offset) && offset!==0){
+                    traceZMin+=offset
+                    traceZMax+=offset
+                }
             }
             if(traceXMin<xMin) xMin=traceXMin
             if(traceXMax>xMax) xMax=traceXMax
@@ -996,7 +1025,14 @@ export class Plot3DWebGL{
            It is asked of ONE vertex rather than of the whole grid: the ramp is
            read at the endpoints once, and a map that is opaque at both ends
            plainly has no alpha in it. */
-        const hasAlpha=directZ?false:(ramp(0).length===4||ramp(1).length===4)
+        // Detect whether the colormap provides an alpha channel. Some ramps only
+        // expose alpha at intermediate values (e.g. a glow that becomes opaque
+        // only after a certain t). Checking just the endpoints could miss that.
+        // We sample a few points (0, 0.5, 1) and consider the ramp to have alpha
+        // if any of them returns four components.
+        const hasAlpha=directZ
+            ?false
+            : (ramp(0).length===4 || ramp(0.5).length===4 || ramp(1).length===4)
         const stride=hasAlpha?4:3
         const world=this.axisWorld()
         const positions=new Float32Array(nx*ny*3)
@@ -1086,7 +1122,6 @@ export class Plot3DWebGL{
         const wave=trace.wave
         const [nx,ny]=wave.dims
         const stride=Math.max(1,Math.trunc(trace.options?.stride??1))
-        const count=Math.ceil(nx/stride)*Math.ceil(ny/stride)
         const world=this.axisWorld()
         /* ONE COLOUR PER POINT. The cloud used to be a single material colour,
            which forced a caller that wanted classes to emit one trace per
@@ -1096,9 +1131,9 @@ export class Plot3DWebGL{
            stride. `_dataRevision` already invalidates the fingerprint on every
            setTraces, so the array need not enter it. */
         const pointColors=Array.isArray(trace.options?.pointColors)?trace.options.pointColors:null
-        const colors=pointColors?new Float32Array(count*3):null
+        const positionsArr=[]
+        const colorsArr=pointColors?[]:null
         const colour=new THREE.Color()
-        const positions=new Float32Array(count*3)
         let written=0
         for(let iy=0;iy<ny;iy+=stride){
             for(let ix=0;ix<nx;ix+=stride){
@@ -1106,22 +1141,18 @@ export class Plot3DWebGL{
                 const y=wave.core[wave.index(ix,iy,1)]
                 const z=wave.core[wave.index(ix,iy,2)]
                 if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z)) continue
-                positions[written*3]=world.x(x)
-                positions[written*3+1]=world.y(y)
-                positions[written*3+2]=world.z(z)
-                if(colors){
+                positionsArr.push(world.x(x),world.y(y),world.z(z))
+                if(colorsArr){
                     const source=iy*nx+ix
                     colour.set(pointColors[source]??"#ffffff")
-                    colors[written*3]=colour.r
-                    colors[written*3+1]=colour.g
-                    colors[written*3+2]=colour.b
+                    colorsArr.push(colour.r,colour.g,colour.b)
                 }
                 written++
             }
         }
+        const positions=new Float32Array(positionsArr)
+        const colors=colorsArr?new Float32Array(colorsArr):null
         const geometry=new THREE.BufferGeometry()
-        //a subarray VIEW on a possibly oversized buffer: the upload takes a
-        //count, so nothing is copied just to trim the tail
         geometry.setAttribute("position",new THREE.BufferAttribute(positions,3))
         if(colors){
             geometry.setAttribute("color",new THREE.BufferAttribute(colors,3))
@@ -1210,15 +1241,17 @@ export class Plot3DWebGL{
             if(colors){
                 colour.set(pointColors?pointColors[segment]??"#ffffff":trace.options?.color??"#ffffff")
                 if(ramp){
-                    /* LOCAL max per segment — a stem's own height, i.e. the
-                       intensity of the data point it stands for, not some
-                       global ceiling of the level. Every stem therefore walks
+                    /* LOCAL span per segment — a stem's own base and top, not
+                       the level's global ceiling. Every stem therefore walks
                        its full gradient: white/1 at its own base, segment
                        colour/0.5 at 30% of its own height, segment colour/0.1
-                       at its own top. Short stems fade just like tall ones. */
-                    const localMax=Math.max(Math.abs(start[1]),Math.abs(end[1]))||1
-                    const sStart=Math.max(0,Math.min(1,start[1]/localMax))
-                    const sEnd=Math.max(0,Math.min(1,end[1]/localMax))
+                       at its own top. Measuring from the segment's base (not
+                       y=0) is what keeps stacked rank-2 stems reading the same
+                       as the rank-1 cascade, whose base happens to be 0. */
+                    const low=Math.min(start[1],end[1])
+                    const span=Math.abs(end[1]-start[1])
+                    const sStart=span>0?Math.max(0,Math.min(1,(start[1]-low)/span)):0
+                    const sEnd=span>0?Math.max(0,Math.min(1,(end[1]-low)/span)):1
                     const cs=rampRGBA(sStart)
                     const ce=rampRGBA(sEnd)
                     colors[written*8]=cs[0]
@@ -1533,6 +1566,17 @@ export class Plot3DWebGL{
         }
         const group=document.createElementNS(ns,"g")
         group.setAttribute("class","gl3d-highlights")
+        const radius=Number.isFinite(this.highlightRadius)&&this.highlightRadius>0
+            ?this.highlightRadius
+            :8
+        const scale=radius/8
+        const glowWidth=Math.max(1,6*scale)
+        const haloWidth=Math.max(0.8,1.4*scale)
+        const blurRadius=Math.max(0.4,2*scale)
+        const shadowSmall=Math.max(0.6,4*scale)
+        const shadowLarge=Math.max(1,8*scale)
+        const plainSmall=Math.max(0.5,3*scale)
+        const plainLarge=Math.max(0.8,6*scale)
         for(const point of points){
             const projected=project(point)
             if(!projected) continue
@@ -1541,26 +1585,26 @@ export class Plot3DWebGL{
                 const glow=document.createElementNS(ns,"circle")
                 glow.setAttribute("cx",projected.x)
                 glow.setAttribute("cy",projected.y)
-                glow.setAttribute("r","8")
+                glow.setAttribute("r",String(radius))
                 glow.setAttribute("fill","none")
                 glow.setAttribute("stroke",color)
                 glow.setAttribute("stroke-opacity","0.55")
-                glow.setAttribute("stroke-width","6")
+                glow.setAttribute("stroke-width",String(glowWidth))
                 glow.setAttribute("vector-effect","non-scaling-stroke")
-                glow.setAttribute("style","filter:blur(2px)")
+                glow.setAttribute("style",`filter:blur(${blurRadius}px)`)
                 group.appendChild(glow)
             }
             const halo=document.createElementNS(ns,"circle")
             halo.setAttribute("cx",projected.x)
             halo.setAttribute("cy",projected.y)
-            halo.setAttribute("r","8")
+            halo.setAttribute("r",String(radius))
             halo.setAttribute("fill","rgba(255,255,255,0.10)")
             halo.setAttribute("stroke","rgba(255,255,255,0.95)")
-            halo.setAttribute("stroke-width","1.4")
+            halo.setAttribute("stroke-width",String(haloWidth))
             halo.setAttribute("vector-effect","non-scaling-stroke")
             halo.setAttribute("style",color
-                ?`filter:drop-shadow(0 0 4px ${withAlpha(color,0.95)}) drop-shadow(0 0 8px ${withAlpha(color,0.5)})`
-                :"filter:drop-shadow(0 0 3px rgba(255,255,255,0.95)) drop-shadow(0 0 6px rgba(160,210,255,0.55))")
+                ?`filter:drop-shadow(0 0 ${shadowSmall}px ${withAlpha(color,0.95)}) drop-shadow(0 0 ${shadowLarge}px ${withAlpha(color,0.5)})`
+                :`filter:drop-shadow(0 0 ${plainSmall}px rgba(255,255,255,0.95)) drop-shadow(0 0 ${plainLarge}px rgba(160,210,255,0.55))`)
             group.appendChild(halo)
         }
         if(group.childNodes.length){

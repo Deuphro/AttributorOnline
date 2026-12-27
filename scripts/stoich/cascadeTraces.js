@@ -222,17 +222,19 @@ export function buildCascadeTraces(level,{rank=1,fitForGroup=()=>null,order=null
 
 /* ---------------------------------------------------------------------
    Les ranks superieurs vivent sur une GRILLE (i,j) de repetition: chaque
-   groupe devient un TAPIS (la generalisation du cascade, deux dimensions
-   libres par classe). Un fit 2D, quand le groupe en a un, ajoute une
-   SURFACE du modele par-dessus le tapis, echantillonnee par le noeud
+   groupe porte UNE TIGE PAR MESURE (de la base de sa bande jusqu'a son
+   intensite, comme la cascade du rang 1). Aucune surface n'est tracee pour
+   les mesures : elle ecraserait la lecture. Un fit 2D, quand le groupe en a
+   un, ajoute la SEULE SURFACE du modele, echantillonnee par le noeud
    (`fitSurfaceForGroup` renvoie deja {nx, ny, core} avec x=i, y=j, z=hauteur
    en intensites ORIGINALES, non normalisees) - ce module reste PUR: il ne
    sait pas echantillonner, il ne fait que lire la grille qu'on lui donne, a
-   la meme echelle et sur le meme zOffset que le tapis observe.
+   la meme echelle et sur le meme zOffset que les tiges observees.
    --------------------------------------------------------------------- */
 export const RANK_STACK_HEIGHT=0.28
 export const RANK_STACK_Z_STEP=0.6
 export const RANK_STACK_FIT_LIFT=0.02
+export const RANK_ISOLATE_HEIGHT=1
 
 export function rankStackGlobalMax(level){
     let globalMax=1
@@ -245,66 +247,81 @@ export function rankStackGlobalMax(level){
     return globalMax
 }
 
-export function rankStackHeightValue(intensity,{level=null,normalize=false,groupMax=1,z=1,fit=false,globalMax=null}={}){
-    const maximum=globalMax??rankStackGlobalMax(level)
-    const scale=normalize
-        ?Math.max(Number(groupMax)||0,Number.MIN_VALUE)
-        :Math.max(Number(maximum)||0,Number.MIN_VALUE)
-    const fraction=Math.min(1,Math.max(0,(Number(intensity)||0)/scale))
+export function rankStackHeightValue(intensity,{level=null,normalize=false,groupMax=1,z=1,fit=false,globalMax=null,isolated=false}={}){
+    const fraction=(()=>{
+        if(isolated){
+            const scale=Math.max(Number(groupMax)||0,Number.MIN_VALUE)
+            return Math.min(1,Math.max(0,(Number(intensity)||0)/scale))
+        }
+        const maximum=globalMax??rankStackGlobalMax(level)
+        const scale=normalize
+            ?Math.max(Number(groupMax)||0,Number.MIN_VALUE)
+            :Math.max(Number(maximum)||0,Number.MIN_VALUE)
+        return Math.min(1,Math.max(0,(Number(intensity)||0)/scale))
+    })()
+    if(isolated){
+        return fraction*RANK_ISOLATE_HEIGHT+(fit?RANK_STACK_FIT_LIFT:0)
+    }
     return fraction*RANK_STACK_HEIGHT+(Math.max(1,Number(z)||1)-1)*RANK_STACK_Z_STEP
         +(fit?RANK_STACK_FIT_LIFT:0)
 }
 
-export function buildRankStackTraces(level,{rank=1,order=null,normalize=false,fitSurfaceForGroup=()=>null}={}){
+/* `isolatedKey` reduit la pile a UN groupe et lui rend TOUTE l'amplitude de
+   l'axe intensite : plus d'offset d'empilement, height=1 au lieu de 0.28, et
+   une echelle propre au groupe (son max) quel que soit `normalize`. Le cube
+   recadre alors naturellement ses bornes sur ce seul groupe. */
+export function buildRankStackTraces(level,{rank=1,order=null,normalize=false,isolatedKey=null,fitSurfaceForGroup=()=>null}={}){
     if(!level?.groups) return []
     const traces=[]
     const ordered=order??rankGroupOrder(level)
     const groups=level.groups
     const globalMax=rankStackGlobalMax(level)
+    const isolated=isolatedKey!=null
     for(let p=0;p<ordered.length;p++){
         const group=groups[ordered[p]]
         const z=p+1
+        if(isolated&&group.key!==isolatedKey) continue
         const formulas=group.formulas??[]
         if(!formulas.length) continue
         const groupMax=sampledGroupScale(formulas,null)
-        const scale=normalize?groupMax:1
+        const height=isolated?RANK_ISOLATE_HEIGHT:RANK_STACK_HEIGHT
+        const heightRange=isolated
+            ?[0,RANK_ISOLATE_HEIGHT]
+            :(normalize?[0,1]:[0,globalMax])
+        const zOffset=isolated?0:(z-1)*RANK_STACK_Z_STEP
         const coords2D=groupRepeatIndices2D(level,group)
         const xs1=coords2D?null:groupRepeatIndices(level,group)
-        const cells=formulas.map((formula,index)=>{
+        const positions=formulas.map((formula,index)=>{
             const ij=coords2D?.[index]??{i:xs1?.[index]??index+1,j:1}
             return {i:ij.i,j:ij.j,intensity:Number(formula.intensity)||0}
         })
-        const iMin=Math.min(...cells.map(cell=>cell.i)),iMax=Math.max(...cells.map(cell=>cell.i))
-        const jMin=Math.min(...cells.map(cell=>cell.j)),jMax=Math.max(...cells.map(cell=>cell.j))
-        const nx=iMax-iMin+1,ny=jMax-jMin+1
-        const bins=new Map()
-        for(const cell of cells){
-            const key=`${cell.i},${cell.j}`
-            bins.set(key,(bins.get(key)??0)+cell.intensity)
+        /* UNE TIGE PAR MESURE, comme la cascade du rang 1 : base de la bande
+           -> intensite de la formule. Segment3DTrace ne passe pas par le
+           height mapping : on ecrit donc directement l'ordonnee empilee en y,
+           a cote de x=i et z=j. */
+        const stemWave=new Wave(positions.length*2,1,3)
+        stemWave.labels=["repeat index i","intensity","repeat index j"]
+        for(let index=0;index<positions.length;index++){
+            const position=positions[index]
+            const top=rankStackHeightValue(position.intensity,{
+                normalize,groupMax,globalMax,z,isolated
+            })
+            stemWave.core[stemWave.index(index*2,0,0)]=position.i
+            stemWave.core[stemWave.index(index*2,0,1)]=zOffset
+            stemWave.core[stemWave.index(index*2,0,2)]=position.j
+            stemWave.core[stemWave.index(index*2+1,0,0)]=position.i
+            stemWave.core[stemWave.index(index*2+1,0,1)]=top
+            stemWave.core[stemWave.index(index*2+1,0,2)]=position.j
         }
-        const wave=new Wave(nx,ny,3)
-        wave.labels=["repeat index i","repeat index j","intensity"]
-        for(let iy=0;iy<ny;iy++){
-            const j=jMin+iy
-            for(let ix=0;ix<nx;ix++){
-                const i=iMin+ix
-                const intensity=(bins.get(`${i},${j}`)??0)/scale
-                wave.core[wave.index(ix,iy,0)]=i
-                wave.core[wave.index(ix,iy,1)]=j
-                wave.core[wave.index(ix,iy,2)]=intensity
-            }
-        }
-        traces.push(new SurfaceTrace({
+        traces.push(new Segment3DTrace({
             id:`stack/rank${rank}/g${z}`,
             title:`rank ${rank} - group ${z}`,
-            wave,
+            wave:stemWave,
             options:{
-                colormap:"coolwarm",
-                height:RANK_STACK_HEIGHT,
-                heightAxis:"y",
-                heightRange:normalize?[0,1]:[0,globalMax],
-                zOffset:(z-1)*RANK_STACK_Z_STEP,
-                opacity:0.8
+                color:cascadeGroupColor(group,z),
+                opacity:0.95,
+                pointColors:group.pointColors??null,
+                ramp:true
             }
         }))
         const fitSurface=fitSurfaceForGroup?.(group)??null
@@ -317,7 +334,7 @@ export function buildRankStackTraces(level,{rank=1,order=null,normalize=false,fi
                     const cell=iy*fsNx+ix
                     fitWave.core[fitWave.index(ix,iy,0)]=fsCore[cell]
                     fitWave.core[fitWave.index(ix,iy,1)]=fsCore[fsNx*fsNy+cell]
-                    fitWave.core[fitWave.index(ix,iy,2)]=fsCore[2*fsNx*fsNy+cell]/(normalize?Math.max(groupMax,Number.MIN_VALUE):1)
+                    fitWave.core[fitWave.index(ix,iy,2)]=fsCore[2*fsNx*fsNy+cell]/(isolated||normalize?Math.max(groupMax,Number.MIN_VALUE):1)
                 }
             }
             traces.push(new SurfaceTrace({
@@ -326,10 +343,10 @@ export function buildRankStackTraces(level,{rank=1,order=null,normalize=false,fi
                 wave:fitWave,
                 options:{
                     colormap:"viridis",
-                    height:RANK_STACK_HEIGHT,
+                    height,
                     heightAxis:"y",
-                    heightRange:normalize?[0,1]:[0,globalMax],
-                    zOffset:(z-1)*RANK_STACK_Z_STEP+RANK_STACK_FIT_LIFT,
+                    heightRange,
+                    zOffset:isolated?RANK_STACK_FIT_LIFT:(z-1)*RANK_STACK_Z_STEP+RANK_STACK_FIT_LIFT,
                     opacity:0.55
                 }
             }))

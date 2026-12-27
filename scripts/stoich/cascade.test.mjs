@@ -14,7 +14,7 @@
 import {Wave,Segment3DTrace,SurfaceTrace} from "../formats.js"
 import {rankGroupOrder,groupIndex,groupRepeatIndices,groupRepeatIndices2D,rankDisplayOrder} from "./cascade.js"
 import {rankTableRows,sortRankRows,QUALITY_METRICS} from "./rankTable.js"
-import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent,groupNormalizationScale} from "./cascadeTraces.js"
+import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent,groupNormalizationScale,rankStackHeightValue,RANK_STACK_HEIGHT,RANK_STACK_Z_STEP,RANK_STACK_FIT_LIFT,RANK_ISOLATE_HEIGHT} from "./cascadeTraces.js"
 import {generalGroupFormula} from "./groupFormula.js"
 import {prettyNotation} from "../nodes/formulaCollectionHelpers.js"
 
@@ -266,20 +266,21 @@ test("buildCascadeTraces normalise chaque groupe et son fit sur son propre maxim
     close(groupNormalizationScale(level.groups[0],fitForGroup(level.groups[0])),90,1e-9,
         "the exported group scale includes both formulas and sampled fit")
 })
-test("buildRankStackTraces normalise chaque tapis a sa propre hauteur",()=>{
+test("buildRankStackTraces normalise chaque tige a son propre maximum",()=>{
     const traces=buildRankStackTraces(rank2Level,{rank:2,normalize:true})
-    const surfaces=traces.filter(trace=>trace instanceof SurfaceTrace)
-    ok(surfaces.length===3,"all rank-2 carpets remain present")
-    for(const surface of surfaces){
-        close(surface.options.heightRange[0],0,1e-12,"normalised range starts at 0")
-        close(surface.options.heightRange[1],1,1e-12,"normalised range ends at 1")
-        const nx=surface.wave.dims[0],ny=surface.wave.dims[1]
-        let top=0
-        for(let ix=0;ix<nx;ix++){
-            for(let iy=0;iy<ny;iy++) top=Math.max(top,surface.wave.core[surface.wave.index(ix,iy,2)])
+    const stems=traces.filter(trace=>trace instanceof Segment3DTrace)
+    ok(stems.length===3,`all rank-2 groups keep their stems, got ${stems.length}`)
+    stems.forEach((stem,index)=>{
+        const base=index*RANK_STACK_Z_STEP
+        let top=base
+        for(let point=0;point<stem.wave.dims[0];point+=2){
+            close(stem.wave.core[stem.wave.index(point,0,1)],base,1e-12,
+                `${stem.id} stem starts on its band floor`)
+            top=Math.max(top,stem.wave.core[stem.wave.index(point+1,0,1)])
         }
-        close(top,1,1e-9,`${surface.id} carpet peaks at 1, got ${top}`)
-    }
+        close(top,base+RANK_STACK_HEIGHT,1e-9,
+            `${stem.id} stems peak at their own group maximum`)
+    })
 })
 test("generalGroupFormula compose representant et motifs cumulatifs",()=>{
     const written=new Map([["N",{}],["H",{}],["C",{}]].map(([symbol])=>[{symbol},{}]))
@@ -290,35 +291,97 @@ test("generalGroupFormula compose representant et motifs cumulatifs",()=>{
         "cumulative patterns get distinct free indices")
     ok(prettyNotation("N4H5(CH2)i")==="N₄H₅(CH₂)i","the HUD renders counts as subscripts")
 })
-test("buildRankStackTraces produit un tapis par groupe pour les rangs superieurs",()=>{
-    const traces=buildRankStackTraces(rank2Level,{rank:2})
-    const surfaces=traces.filter(trace=>trace instanceof SurfaceTrace)
-    ok(surfaces.length===3,`rank 2 stack has one carpet per group, got ${surfaces.length}`)
-    const first=surfaces[0]
-    ok(first.options.zOffset===0&&first.options.heightRange[1]===90,
-        "carpets share a global height scale and start at z=0")
-    const second=surfaces[1]
-    ok(second.options.zOffset===0.6,"each carpet rides an offset tranche")
-    close(second.options.heightRange[0],0,1e-12,"the global min stays zero")
+test("rankStackHeightValue isole un groupe sur toute l'amplitude de l'axe",()=>{
+    close(rankStackHeightValue(45,{groupMax:90,z:3,isolated:true}),0.5,1e-12,
+        "isolated maps the fraction onto the full height, ignoring the z offset")
+    close(rankStackHeightValue(45,{groupMax:90,z:3,normalize:false,globalMax:900,isolated:true}),0.5,1e-12,
+        "isolated uses the group's own max, not the global max")
+    close(rankStackHeightValue(90,{groupMax:90,z:3,fit:true,isolated:true}),1.02,1e-12,
+        "the fit keeps only its tiny lift above the observed carpet")
+    close(rankStackHeightValue(45,{groupMax:90,z:3,normalize:true}),0.14+1.2,1e-12,
+        "the normal stack mapping is untouched")
 })
-test("le tapis observe pose les deux repeat index au sol et empile l'intensite en hauteur",()=>{
+test("buildRankStackTraces isole le groupe cible a pleine amplitude",()=>{
+    const fitSurfaceForGroup=group=>group.key==="g2"?{nx:2,ny:2,core:new Float64Array([
+        1,1,2,2, 1,2,1,2, 40,90,20,10
+    ])}:null
+    const traces=buildRankStackTraces(rank2Level,{rank:2,normalize:false,isolatedKey:"g2",fitSurfaceForGroup})
+    const stems=traces.filter(trace=>trace instanceof Segment3DTrace)
+    ok(stems.length===1,"only the isolated group's stems remain")
+    const surfaces=traces.filter(trace=>trace instanceof SurfaceTrace)
+    ok(surfaces.length===1&&surfaces[0].id==="stack/rank2/g1/fit",
+        "the only surface left is the isolated group's fit")
+    const stem=traces.find(trace=>trace.id==="stack/rank2/g1")
+    ok(stem,"the isolated group keeps its stack id/tranche")
+    close(stem.wave.core[stem.wave.index(0,0,1)],0,1e-12,
+        "isolation starts at the cube floor, no stack offset")
+    let top=0
+    for(let point=0;point<stem.wave.dims[0];point+=2){
+        top=Math.max(top,stem.wave.core[stem.wave.index(point+1,0,1)])
+    }
+    close(top,RANK_ISOLATE_HEIGHT,1e-9,
+        "the isolated stems peak at their own group maximum over the full height")
+    const fit=traces.find(trace=>trace.id==="stack/rank2/g1/fit")
+    ok(fit,"the fit surface follows the isolated group")
+    ok(fit.options.height===RANK_ISOLATE_HEIGHT&&fit.options.heightRange[1]===RANK_ISOLATE_HEIGHT,
+        "the fit shares the full amplitude")
+    close(fit.options.zOffset,RANK_STACK_FIT_LIFT,1e-12,
+        "the fit keeps only its lift, no stack offset")
+    close(fit.wave.core[fit.wave.index(1,0,2)],1,1e-12,
+        "the fit is scaled by the isolated group's maximum")
+})
+test("buildRankStackTraces trace une tige par mesure dans chaque groupe",()=>{
     const traces=buildRankStackTraces(rank2Level,{rank:2})
-    const surface=traces.find(trace=>trace instanceof SurfaceTrace&&trace.id==="stack/rank2/g1")
-    ok(surface,"the richest group has an observed surface")
-    ok(surface.wave.dims[0]===2&&surface.wave.dims[1]===2,
-        `expected a 2x2 (i,j) grid, got ${surface.wave.dims.slice(0,2)}`)
-    const at=(ix,iy,column)=>surface.wave.core[surface.wave.index(ix,iy,column)]
-    close(at(0,0,0),1,1e-12,"x is repeat index i")
-    close(at(1,0,0),2,1e-12,"second column of the grid is i+1")
-    close(at(0,0,1),1,1e-12,"y is repeat index j")
-    close(at(0,1,1),2,1e-12,"second row of the grid is j+1")
-    close(at(0,0,2),10,1e-12,"height is the intensity at (1,1)")
-    close(at(1,0,2),40,1e-12,"height is the intensity at (2,1)")
-    close(at(0,1,2),90,1e-12,"height is the intensity at (1,2)")
-    close(at(1,1,2),0,1e-12,"an empty grid cell sits on the floor")
-    ok(surface.wave.labels[0]==="repeat index i"&&surface.wave.labels[1]==="repeat index j",
+    const stems=traces.filter(trace=>trace instanceof Segment3DTrace)
+    ok(stems.length===3,`rank 2 stack has one stem trace per group, got ${stems.length}`)
+    ok(traces.every(trace=>trace.id.endsWith("/fit")
+        ?trace instanceof SurfaceTrace
+        :trace instanceof Segment3DTrace),
+        "observed traces are stems; only fit surfaces remain as surfaces")
+    const first=stems[0]
+    ok(first.id==="stack/rank2/g1","the richest group is tranche 1")
+    let firstTop=0
+    for(let point=0;point<first.wave.dims[0];point+=2){
+        close(first.wave.core[first.wave.index(point,0,1)],0,1e-12,
+            "the first band starts at y=0")
+        firstTop=Math.max(firstTop,first.wave.core[first.wave.index(point+1,0,1)])
+    }
+    close(firstTop,RANK_STACK_HEIGHT,1e-9,
+        "the first band tops out at RANK_STACK_HEIGHT (global scale, max 90/90)")
+    const second=stems[1]
+    ok(second.id==="stack/rank2/g2","the second group rides tranche 2")
+    let secondBase=Infinity
+    for(let point=0;point<second.wave.dims[0];point+=2){
+        secondBase=Math.min(secondBase,second.wave.core[second.wave.index(point,0,1)])
+    }
+    close(secondBase,RANK_STACK_Z_STEP,1e-12,
+        "each group's stems start on its own offset tranche")
+})
+test("une tige de rang 2 pose (i,j) au sol et empile l'intensite en hauteur",()=>{
+    const traces=buildRankStackTraces(rank2Level,{rank:2})
+    const stems=traces.find(trace=>trace instanceof Segment3DTrace&&trace.id==="stack/rank2/g1")
+    ok(stems,"the richest group has observed stems")
+    ok(stems.wave.dims[0]===6&&stems.wave.dims[1]===1,
+        `expected 3 stems (6 points), got ${stems.wave.dims.slice(0,2)}`)
+    const at=(point,column)=>stems.wave.core[stems.wave.index(point,0,column)]
+    /* rank2Level g2: A(10)->(1,1), B(40)->(2,1), C(90)->(1,2) */
+    close(at(0,0),1,1e-12,"x is repeat index i")
+    close(at(0,1),0,1e-12,"the stem starts on the band floor")
+    close(at(0,2),1,1e-12,"z is repeat index j")
+    close(at(1,0),1,1e-12,"the tip keeps the same i")
+    close(at(1,2),1,1e-12,"the tip keeps the same j")
+    close(at(1,1),10/90*RANK_STACK_HEIGHT,1e-12,
+        "the tip is the formula intensity in the stacked scale")
+    close(at(3,0),2,1e-12,"B sits at i=2")
+    close(at(3,2),1,1e-12,"B sits at j=1")
+    close(at(3,1),40/90*RANK_STACK_HEIGHT,1e-12,"B reaches its own intensity")
+    close(at(5,0),1,1e-12,"C sits at i=1")
+    close(at(5,2),2,1e-12,"C sits at j=2")
+    close(at(5,1),RANK_STACK_HEIGHT,1e-12,"C reaches the band top at the global maximum")
+    ok(stems.wave.labels[0]==="repeat index i"&&stems.wave.labels[2]==="repeat index j",
         "the two ground axes are named as the two repeated indices")
-    ok(surface.options.heightAxis==="y","the combined intensity/stack axis is the vertical Y axis")
+    ok(stems.options.ramp===true,"rank-2 stems carry the same local ramp as rank 1")
+    ok(stems.options.color,"the stems use their group colour")
 })
 test("cascadeBoxExtent garde x/y au cube et étire z selon le nombre de tranches",()=>{
     /* Le niveau de TEST : 3 groupes (zSpan=2) et des repeat indices 1..3
@@ -395,7 +458,7 @@ test("rankTableRows expose modèle 2D et paramètres a/b",()=>{
     ok(row.parameters.a===0.4&&row.parameters.b===0.9,"a/b parameters are carried through")
     close(row.quality,0.99,1e-12,"the quality column is still the chosen metric")
 })
-test("buildRankStackTraces ajoute la surface du fit 2D par-dessus le tapis",()=>{
+test("buildRankStackTraces ajoute la surface du fit 2D au-dessus des tiges",()=>{
     /* grille dense factice: x=i∈[1,4], y=j∈[1,3], z=(i+1)(j+1) */
     const fsNx=4,fsNy=3
     const core=new Float64Array(fsNx*fsNy*3)
@@ -409,7 +472,9 @@ test("buildRankStackTraces ajoute la surface du fit 2D par-dessus le tapis",()=>
     const fitSurfaceForGroup=group=>group.key==="g2"?{nx:fsNx,ny:fsNy,core}:null
     const traces=buildRankStackTraces(rank2Level,{rank:2,fitSurfaceForGroup})
     const surfaces=traces.filter(trace=>trace instanceof SurfaceTrace)
-    ok(surfaces.length===4,"three carpets + one fit surface")
+    ok(surfaces.length===1,"only the single fit surface is a surface")
+    ok(traces.filter(trace=>trace instanceof Segment3DTrace).length===3,
+        "the three observed groups stay stems")
     const fitTrace=traces.find(trace=>trace instanceof SurfaceTrace&&trace.id.endsWith("/fit"))
     ok(fitTrace,"the fitted group carries its model surface")
     ok(fitTrace.id==="stack/rank2/g1/fit","the fit rides the tranche of its group (g2 is tranche 1)")
@@ -418,7 +483,8 @@ test("buildRankStackTraces ajoute la surface du fit 2D par-dessus le tapis",()=>
     close(fitTrace.wave.core[fitTrace.wave.index(3,2,2)],12,1e-12,"fit height at (i=4,j=3)=(4+1)(3+1)")
     ok(fitTrace.wave.core[fitTrace.wave.index(0,0,0)]===1&&fitTrace.wave.core[fitTrace.wave.index(0,0,1)]===1,
         "fit wave columns keep i then j")
-    close(fitTrace.options.zOffset,0.02,1e-12,"the fit surface floats just above its carpet")
+    close(fitTrace.options.zOffset,RANK_STACK_FIT_LIFT,1e-12,
+        "the fit surface floats just above its stems")
     ok(fitTrace.options.colormap==="viridis","distinct colormap for the model surface")
     ok(fitTrace.options.heightAxis==="y","the fit surface also grows along the vertical Y axis")
 })

@@ -674,6 +674,18 @@ test("setTraceOpacities({}) resets every trace to its nominal opacity",()=>{
         "an unset-opacity trace returns to nominal 1, got "+materialOf("carpet").opacity)
 })
 
+test("drawHighlights honors the per-plot highlightRadius",()=>{
+    const body=methodBodyOf(source,"drawHighlights")
+    ok(source.includes("this.highlightRadius=8"),
+        "the default cloud highlight radius stays 8 px")
+    ok(body.includes("this.highlightRadius"),
+        "drawHighlights reads the per-plot radius")
+    ok(body.includes("const radius=")&&body.includes("const scale=radius/8"),
+        "the glow and halo strokes scale with the radius")
+    ok(!/setAttribute\("r","8"\)/.test(body),
+        "no hardcoded 8 px radius remains in drawHighlights")
+})
+
 console.log(`\n${passed} passed, ${failures.length} failed`)
 if(failures.length){
     process.exitCode=1
