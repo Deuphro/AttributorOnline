@@ -1,4 +1,4 @@
-﻿import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7/+esm"
+﻿import * as d3 from "../../resources/vendor/d3.module.js"
 import {CE,stylize} from "../util.js"
 import {Plot2D} from "./Plot2D.js"
 import {GLTraceLayer,shapeId,parseCssColor,THREE_CDN} from "../plot2d-gl.js"

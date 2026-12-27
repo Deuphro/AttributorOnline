@@ -2,7 +2,7 @@ import {NodeWithRightAccordionGraph} from "./NodeWithRightAccordionGraph.js"
 import {Formula, Stoichiometry, FormulaCollection} from "../chemistry.js"
 import {CE, stylize} from "../util.js"
 import {SOCKET} from "../socketTypes.js"
-import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7/+esm"
+import * as d3 from "../../resources/vendor/d3.module.js"
 
 /* -------------------------------------------------------------------------
    SankeyNode — Sankey diagram for formula collections.

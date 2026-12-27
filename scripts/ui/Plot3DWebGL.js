@@ -1,4 +1,4 @@
-import * as THREE from "https://unpkg.com/three@0.160.1/build/three.module.js"
+import * as THREE from "../../resources/vendor/three.module.js"
 import {CE,stylize} from "../util.js"
 import {GLSceneLayer,GL3D_DEFAULTS,surfaceMaterial,scatterMaterial,THREE_CDN_3D} from "../plot3d-gl.js"
 import {SurfaceTrace,Scatter3DTrace,Segment3DTrace} from "../formats.js"

@@ -17,7 +17,7 @@
     three.js here can never create a module cycle.
    ===================================================================== */
 
-import * as THREE from "https://unpkg.com/three@0.160.1/build/three.module.js"
+import * as THREE from "../resources/vendor/three.module.js"
 //the CPU hit-testing index. Pure, no d3 and no DOM either (see the header
 //of the file): plot2d-gl.js stays importable from a worker, and the pick
 //arithmetic is unit tested without a GL context.
@@ -28,8 +28,8 @@ import {
     PICK_SCAN_THRESHOLD
 } from "./plot2d-hit.js"
 
-//the single CDN endpoint used for the whole engine (import-map friendly)
-export const THREE_CDN="https://unpkg.com/three@0.160.1/build/three.module.js"
+//the single vendored endpoint used for the whole engine (offline-friendly)
+export const THREE_CDN="/resources/vendor/three.module.js"
 
 //shape ids are shared verbatim with the fragment shader switch
 export const MARKER_SHAPES={

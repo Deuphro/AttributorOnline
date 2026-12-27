@@ -23,7 +23,7 @@ import {
     MARRIAGE_DELTA_META
 } from "../marriageDeltas.js"
 import {prettyNotation, formatCount} from "./formulaCollectionHelpers.js"
-import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7/+esm"
+import * as d3 from "../../resources/vendor/d3.module.js"
 
 const RULE_GROUPS = [
     {id: "source", label: "Source membership"},

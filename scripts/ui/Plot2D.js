@@ -1,4 +1,4 @@
-﻿import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7/+esm"
+﻿import * as d3 from "../../resources/vendor/d3.module.js"
 import {CE,stylize,DC} from "../util.js"
 import {XYTrace} from "../formats.js"
 import {Command} from "../core/index.js"

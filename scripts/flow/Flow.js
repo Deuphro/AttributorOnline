@@ -1,4 +1,4 @@
-import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7/+esm"
+import * as d3 from "../../resources/vendor/d3.module.js"
 import {CE} from "../util.js"
 import {layoutFlow,LAYOUT_DEFAULTS,buildGraph,autoLinkPlan} from "../layout.js"
 import {DEFAULT_LINK_TOLERANCE,growForest,suggestWeightCut,forestComponents,componentLine,forestGraph,forestRoot,layoutForests,forestStandards} from "../forest.js"

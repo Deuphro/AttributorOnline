@@ -1,5 +1,5 @@
 ﻿import {CE,stylize} from "../util.js"
-import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7/+esm"
+import * as d3 from "../../resources/vendor/d3.module.js"
 import {Accordion} from "../ui/Accordion.js"
 import {Dialog} from "../ui/Dialog.js"
 import {Plot2DWebGL} from "../ui/Plot2DWebGL.js"
