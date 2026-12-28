@@ -4,7 +4,7 @@ import {Wave,XYTrace} from "../formats.js"
 import {Formula,Stoichiometry,FormulaCollection} from "../chemistry.js"
 import {computePool} from "../workerPool.js"
 import {CE,stylize,DC} from "../util.js"
-import {VirtualRowList} from "./VirtualRowList.js"
+import {VirtualTable} from "../ui/VirtualTable.js"
 import {segmentToggle,scaleToggle} from "../utils/index.js"
 import {matchingTracePoints,pointCoordinates,syncGraphPin,traceSourceInfo,isMassXAxis} from "../utils/plotPointSync.js"
 import {formatCount,formatMz,formatValue,prettyNotation,traceColor,isDeleteKey,FORMULA_SORTS,formulaComparator} from "./formulaCollectionHelpers.js"
@@ -20,8 +20,8 @@ import {SOCKET} from "../socketTypes.js"
    THREE panels, and each answers a different question:
      - LEFT  : WHAT there is. Level 1 the collections (name, size, two
                checkboxes, a handle); level 2 the rows of the collection on
-               screen, virtualized, filterable, sortable — and the toolbar that
-               filters and sorts them sits with them, not above the collections.
+               screen, virtualized, filterable and sortable; its filter toolbar
+               and sortable headers sit with the rows, not above the collections.
      - CENTER: what it LOOKS like. One stick trace per collection ticked for
                the graphs, drawn in the node's own dialog.
      - RIGHT : what a given formula IS. The unabridged key, the mass, every
@@ -81,16 +81,16 @@ export class FormulaCollectionNode extends NodeWithAccordionGraph{
             className:"fc-formulas",
             /* NO overflow and NO contain here. This band became a GRID when the
                write line was added above the list, and the scrolling and the
-               containment belong to the middle row — `.fc-viewport-wrap`. Left
+               containment belong to the middle row - `.fc-viewport-wrap`. Left
                on the band, `contain:strict` also brings SIZE containment: the
                grid is then laid out as if it were empty, the row collapses, and
                the list below it has nothing to show. */
             style:{minHeight:"0",display:"grid","grid-template-rows":"auto auto minmax(0,1fr) auto"}
         },[])
         /* The toolbar is the FIRST ROW of this band, and not a band of its own
-           above it: it filters and orders these rows, so it belongs to the same
-           box they are in — one gesture away from what it acts on, and visibly
-           attached to it. */
+           above it: it filters these rows, so it belongs to the same box they
+           are in - one gesture away from what it acts on, and visibly attached
+           to it. Sorting lives on the column headers below. */
         const toolbar=this.buildToolbar()
         toolbar.style.marginBottom="2px"
         /* The write line, and it is ABOVE the list: what you are adding goes at
@@ -99,25 +99,50 @@ export class FormulaCollectionNode extends NodeWithAccordionGraph{
 
            It is shown only for a collection this node owns. On a collection a
            parent made it is not disabled but REPLACED by a line of text saying
-           why — a control that is visibly not applicable teaches, and one that
+           why - a control that is visibly not applicable teaches, and one that
            silently does nothing does not. */
         this.addRow=CE("div",{className:"fc-addrow-wrap"},[])
-        /* Le wrap est créé AVANT la liste, parce que c'est LUI qui défile et que
-           la virtualisation a besoin de le savoir dès sa construction. Fabriquer
-           la liste d'abord imposerait de lui retrouver son parent après coup —
-           et c'est exactement ce que la version d'avant faisait implicitement, en
-           supposant que `.fc-viewport` était le conteneur: il ne l'est pas. */
-        const viewport=CE("div",{className:"fc-viewport-wrap"},[])
-        this.list=new VirtualRowList({
+        this.formulaTable=new VirtualTable({
             rowHeight:FormulaCollectionNode.ROW_HEIGHT,
-            onRow:(element,row)=>this.drawRow(element,row),
-            scrollElement:viewport
+            columns:this.formulaColumns(),
+            rows:[],
+            sort:{
+                key:this.formulaTableColumnForSort(this.parameters.sort),
+                descending:this.formulaSortDescendingByDefault(this.parameters.sort)
+            },
+            showHeader:true,
+            fixedHeight:false,
+            rowLayout:false,
+            cellStyle:false,
+            manualSort:true,
+            classes:{
+                table:"sat-table",
+                head:"sat-head",
+                headRow:"sat-head-row fc-head-row",
+                headCell:"sat-head-cell",
+                headText:"sat-head-text",
+                headSort:"sat-head-sort",
+                rows:"fc-viewport-wrap",
+                row:"fc-row",
+                cell:""
+            },
+            onSort:(key,descending)=>{
+                const sort=this.formulaSortForColumn(key)
+                this.parameters.sort=sort
+                this.formulaSortDescending=descending
+                this._formulaTableSortName=sort
+                this.renderRows()
+                return false
+            },
+            rowKey:(row)=>row?.key,
+            onRowElement:(element)=>element.addEventListener("click",(event)=>{
+                event.stopPropagation()
+                if(element._row) this.activateRow(element._row)
+            }),
+            afterRow:(element,row)=>this.fillFormulaRow(element,row)
         })
-        viewport.appendChild(this.list.element)
-        viewport.addEventListener("scroll",()=>this.list?.paint(),{passive:true})
-        /* The band is focusable so the arrow keys have somewhere to arrive:
-           without a tabindex the browser sends them to the next control, and a
-           list of formulas is not readable with the mouse alone. */
+        this.list=this.formulaTable.list
+        const viewport=this.formulaTable.element
         viewport.tabIndex=0
         viewport.addEventListener("keydown",(event)=>this.onListKeyDown(event))
         this.diagnosticsBand=CE("div",{style:{maxHeight:"5.5em",overflow:"auto",minHeight:"0"}},[])
@@ -125,6 +150,50 @@ export class FormulaCollectionNode extends NodeWithAccordionGraph{
         this.formulaBand=band
         this.renderAddRow()
         return band
+    }
+    formulaColumns(){
+        const peaksView=this.parameters.view==="stoichiometry"
+        return [
+            {key:"fold",label:"",width:"1.1em",sortable:false,tag:"button",type:"button",className:"fc-fold",render:()=>{}},
+            {key:"notation",label:"notation",width:"minmax(0,1fr)",className:"fc-cell fc-notation",render:()=>{}},
+            {key:"mz",label:"m/z",width:"5.4em",className:"fc-cell fc-num",render:()=>{}},
+            {key:"error",label:peaksView?"peaks":"error",width:"3.8em",
+                sortDescendingByDefault:peaksView,className:"fc-cell fc-num",render:()=>{}},
+            {key:"intensity",label:"intensity",width:"5.6em",
+                sortDescendingByDefault:true,className:"fc-cell fc-num",render:()=>{}},
+            {key:"note",label:"",width:"1.1em",sortable:false,className:"fc-cell fc-note",render:()=>{}}
+        ]
+    }
+    formulaTableColumnForSort(sort){
+        const name=FORMULA_SORTS[sort]?sort:"mz"
+        return name==="peaks"&&this.parameters.view==="stoichiometry"?"error":name
+    }
+    formulaSortForColumn(key){
+        return key==="error"&&this.parameters.view==="stoichiometry"?"peaks":key
+    }
+    formulaSortDescendingByDefault(sort){
+        return !!FORMULA_SORTS[sort]?.descending
+    }
+    fillFormulaRow(element,row){
+        if(!row) return
+        const cells=element._cells
+        const fold=cells.fold
+        if(fold&&!fold._fcWired){
+            fold._fcWired=true
+            fold.addEventListener("click",(event)=>{
+                event.stopPropagation()
+                if(element._row) this.toggleFold(element._row)
+            })
+        }
+        const proxy={
+            row,
+            cells:[cells.fold,cells.notation,cells.mz,cells.error,cells.intensity,cells.note],
+            notation:cells.notation,
+            fold:cells.fold,
+            classList:{toggle:(name,on)=>element.classList.toggle(name,on)},
+            style:{setProperty:(name,value)=>element.style.setProperty(name,value)}
+        }
+        this.drawRow(proxy,row)
     }
     /* The write line, and it is ALWAYS there.
 
@@ -1142,19 +1211,8 @@ export class FormulaCollectionNode extends NodeWithAccordionGraph{
             this.parameters.filter=this.filterInput.value
             this.renderRows()
         })
-        this.sortSelect=CE("select",{title:"Column the list is ordered by"},[])
-        for(const [value,sort] of Object.entries(FORMULA_SORTS)){
-            this.sortSelect.appendChild(new Option(sort.label,value))
-        }
-        this.sortSelect.value=this.parameters.sort
-        this.sortSelect.addEventListener("change",()=>{
-            this.parameters.sort=this.sortSelect.value
-            this.renderRows()
-        })
         this.countLabel=CE("span",{className:"pp-readout"},["—"])
-        this.sortField=CE("label",{style:{display:"flex",alignItems:"center",gap:"4px",minWidth:"0"}},[this.sortSelect])
-        this.sortField.title="Order of the list"
-        bar.append(this.viewToggle,this.filterInput,CE("div",{style:{display:"flex",alignItems:"center",gap:"4px"}},[this.sortField,this.countLabel]))
+        bar.append(this.viewToggle,this.filterInput,CE("div",{style:{display:"flex",alignItems:"center",gap:"4px"}},[this.countLabel]))
         /* The wide "Fold to stoichiometry" button that used to sit under this row
            is GONE, and the toggle above takes its place.
 
@@ -1725,8 +1783,8 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
                ligne. Ils vivaient dans `entry`, et le comparateur les
                cherchait sur la ligne: il y trouvait `undefined` aux deux
                endroits, donc `intensity` et `error` renvoyaient 0 pour
-               toutes les paires et retombaient sur le m/z. Choisir « erreur »
-               dans le menu ne changeait donc RIEN à l'ordre — sans lever la
+               toutes les paires et retombaient sur le m/z. Cliquer sur
+               « erreur » ne changeait donc RIEN à l'ordre — sans lever la
                moindre exception, ce qui est la pire façon de ne pas
                fonctionner. */
             intensity:entry.intensity,
@@ -1874,7 +1932,9 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
             rows=rows.filter(row=>String(row.notation??"").toLowerCase().includes(filter)
                 ||(row.kind==="molecule"&&row.entries.some(e=>e.key.toLowerCase().includes(filter))))
         }
-        rows.sort(formulaComparator(this.parameters.sort))
+        const sort=FORMULA_SORTS[this.parameters.sort]?this.parameters.sort:"mz"
+        const descending=this.formulaSortDescending??this.formulaSortDescendingByDefault(sort)
+        rows.sort(formulaComparator(sort,{descending}))
         /* LE DÉPLOIEMENT, et il se fait ICI, après l'ordre — jamais avant.
 
        Le tri s'applique aux lignes de TÊTE, et les enfants tiennent à leur
@@ -1919,7 +1979,23 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
         if(!this.list) return
         const rows=this.visibleRows()
         this.rows=rows
-        this.list.setRows(rows)
+        if(this.formulaTable){
+            this.formulaTable.setColumns(this.formulaColumns())
+            const sort=FORMULA_SORTS[this.parameters.sort]?this.parameters.sort:"mz"
+            const column=this.formulaTableColumnForSort(sort)
+            const sortChanged=this._formulaTableSortName!==sort
+            if(sortChanged||this.formulaTable.sortKey!==column){
+                if(sortChanged) this.formulaSortDescending=this.formulaSortDescendingByDefault(sort)
+                this.formulaTable.setSort(
+                    column,
+                    this.formulaSortDescending??this.formulaSortDescendingByDefault(sort)
+                )
+                this._formulaTableSortName=sort
+            }
+            this.formulaTable.setRows(rows)
+        }else{
+            this.list.setRows(rows)
+        }
         this.updateCountReadout(rows)
     }
     updateCountReadout(rows){
@@ -3572,7 +3648,6 @@ constructor(title,origin,destinationFlow,position={x:180,y:10}){
            restore happens after — but a headless restore must not throw on a
            node that never opened a panel, so every repaint is guarded. */
         this.viewToggle?.paint()
-        if(this.sortSelect) this.sortSelect.value=this.parameters.sort
         if(this.filterInput) this.filterInput.value=this.parameters.filter
         /* SELECT THE FIRST COLLECTION BY DEFAULT, and do it on the restore path
            too — not only after the resolve that follows. A restored session whose

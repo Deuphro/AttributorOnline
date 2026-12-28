@@ -170,12 +170,15 @@ const ordered=(a,b)=>{
     return l-r||0
 }
 export const FORMULA_SORTS={
-    mz:{label:"m/z",compare:(a,b)=>ordered(a.mz,b.mz)},
+    mz:{label:"m/z",value:row=>row.mz,compare:(a,b)=>ordered(a.mz,b.mz)},
     /* Décroissant: le plus intense d'abord, parce qu'on cherche le signal
        dominant. Une ligne sans intensité mesurée part donc en FIN, jamais en
        tête — un `?? 0` la ferait passer devant toutes les autres. */
-    intensity:{label:"intensity",compare:(a,b)=>ordered(b.intensity,a.intensity)},
-    error:{label:"error",compare:(a,b)=>ordered(Math.abs(a.errorPpm),Math.abs(b.errorPpm))},
+    intensity:{label:"intensity",descending:true,value:row=>row.intensity,
+        compare:(a,b)=>ordered(b.intensity,a.intensity)},
+    error:{label:"error",value:row=>Number.isFinite(row?.errorPpm)
+        ?Math.abs(row.errorPpm):null,
+        compare:(a,b)=>ordered(Math.abs(a.errorPpm),Math.abs(b.errorPpm))},
     /* LE NOMBRE DE PICS, et c'est le seul ordre qui ne parle ni de la formule
        ni de la mesure prise isolément: il répond « combien de points mesurés
        cette ligne explique-t-elle ». Pour une molécule c'est la somme de ses
@@ -185,17 +188,16 @@ export const FORMULA_SORTS={
        DÉCROISSANT comme l'intensité, pour la même raison: on cherche d'abord ce
        qui explique le plus. Une ligne sans cible vaut 0 par la construction des
        lignes elle-même, donc elle part en FIN — jamais en tête. */
-    peaks:{label:"peaks",compare:(a,b)=>ordered(b.peaks??0,a.peaks??0)},
-    notation:{label:"notation",compare:(a,b)=>(a.notation<b.notation?-1:a.notation>b.notation?1:0)}
+    peaks:{label:"peaks",descending:true,value:row=>row.peaks??0,
+        compare:(a,b)=>ordered(b.peaks??0,a.peaks??0)},
+    notation:{label:"notation",value:row=>row.notation,
+        compare:(a,b)=>(a.notation<b.notation?-1:a.notation>b.notation?1:0)}
 }
 /* THE COMPARATOR, as a function — never as a table entry.
 
-   `FORMULA_SORTS[name]` is an OBJECT ({label, compare}), and calling it threw
-   "sort is not a function" the first time a row was clicked: the list was
-   silently empty from the start and the exception only surfaced when a stale
-   row was activated. So the lookup, the fallback and the tie-breakers all live
-   here, and the caller does `rows.sort(formulaComparator(...))` — there is no
-   longer a shape to get wrong.
+   `FORMULA_SORTS[name]` is an OBJECT, not the comparator itself. The lookup,
+   direction, missing-value handling and tie-breakers all live here, and the
+   caller does `rows.sort(formulaComparator(...))`.
 
    `hasOwnProperty` and not a plain read, so a name like "constructor" or
    "toString" resolves to nothing rather than to something inherited from
@@ -216,9 +218,22 @@ const byKeyOrder=(a,b)=>{
     if(left===right) return 0
     return left<right?-1:1
 }
-export function formulaComparator(name){
+export function formulaComparator(name,{descending}={}){
     const sort=Object.prototype.hasOwnProperty.call(FORMULA_SORTS,name)?FORMULA_SORTS[name]:null
-    const compare=sort?.compare??FORMULA_SORTS.mz.compare
+    const active=sort??FORMULA_SORTS.mz
+    const reverse=(descending===undefined?!!active.descending:!!descending)?-1:1
+    const compareValues=(left,right)=>{
+        const leftMissing=left===null||left===undefined
+            ||(typeof left==="number"&&!Number.isFinite(left))
+        const rightMissing=right===null||right===undefined
+            ||(typeof right==="number"&&!Number.isFinite(right))
+        if(leftMissing&&rightMissing) return 0
+        if(leftMissing) return 1
+        if(rightMissing) return -1
+        if(typeof left==="number"&&typeof right==="number") return left-right
+        if(left===right) return 0
+        return left<right?-1:1
+    }
     /* Le départage final renvoyait 1 SUR L'ÉGALITÉ: `(a.key<b.key?-1:1)`
        répond 1 même quand les deux clés sont identiques. Un comparateur se
        doit d'être réflexif — `cmp(a,a) === 0` — sinon l'implémentation de tri
@@ -229,7 +244,19 @@ export function formulaComparator(name){
        garantit l'unicité dans la collection. C'est donc une faute qui ne
        pouvait pas se montrer — mais elle est fausse, et une fonction fausse
        dans un comparateur se révèle dès qu'on trie autre chose. */
-    return (a,b)=>compare(a,b)||ordered(a.mz,b.mz)||byKeyOrder(a.key,b.key)
+    return (a,b)=>{
+        const left=active.value(a)
+        const right=active.value(b)
+        const primary=compareValues(left,right)
+        if(primary!==0){
+            const leftMissing=left===null||left===undefined
+                ||(typeof left==="number"&&!Number.isFinite(left))
+            const rightMissing=right===null||right===undefined
+                ||(typeof right==="number"&&!Number.isFinite(right))
+            return leftMissing||rightMissing?primary:reverse*primary
+        }
+        return ordered(a.mz,b.mz)||byKeyOrder(a.key,b.key)
+    }
 }
 
 

@@ -7,11 +7,12 @@ import {Wave,XYTrace,Scatter3DTrace,Segment3DTrace} from "../formats.js"
 import {Formula,Stoichiometry,FormulaCollection} from "../chemistry.js"
 import {CE,stylize} from "../util.js"
 import {traceColor,prettyNotation} from "./formulaCollectionHelpers.js"
-import {VirtualSortTable} from "./VirtualSortTable.js"
+import {VirtualTable} from "../ui/VirtualTable.js"
 import {rankGroupOrder,groupIndex,groupRepeatIndices,groupRepeatIndices2D,rankDisplayOrder} from "../stoich/cascade.js"
 import {buildCascadeTraces,buildRankStackTraces,cascadeBoxExtent,cascadeGroupColor,groupNormalizationScale,rankStackGlobalMax,rankStackHeightValue} from "../stoich/cascadeTraces.js"
 import {generalGroupFormula} from "../stoich/groupFormula.js"
-import {rankTableRows,QUALITY_METRICS,GROUP_COLUMNS} from "../stoich/rankTable.js"
+import {rankTableRows,QUALITY_METRICS} from "../stoich/rankTable.js"
+import {rankColumns,RANK_TABLE_CLASSES,rankRowClass} from "../stoich/rankColumns.js"
 import {SOCKET} from "../socketTypes.js"
 import {columnLatticeBasis,quotientRepresentative} from "../math/integerLattice.js"
 import {fitDistribution} from "../distributionFit.js"
@@ -2604,14 +2605,11 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             const level=this.rankLevel(rank)
             if(!level?.groups?.length) continue
             const fitByGroupKey=this.fitMapForRank(rank)
-            const columns=[...GROUP_COLUMNS]
-            if(hasFits&&fitByGroupKey.size){
-                /* toutes les colonnes sont CENTRÉES, comme les métadonnées de
-                   groupe : la table se lit rangée par rangée */ 
-                columns.push({key:"model",label:"Model",align:"center"})
-                columns.push({key:"parameters",label:"Parameters",align:"center"})
-                columns.push({key:metricDef.key,label:metricDef.label,align:"center"})
-            }
+            const columns=rankColumns({
+                hasFits:hasFits&&fitByGroupKey.size,
+                metricDef,
+                qualityMetric:metricDef.key
+            })
             const details=CE("details",{className:"sat-rank"},[])
             details.open=rank===1
             const summary=CE("summary",{className:"sat-rank-head"},[])
@@ -2651,11 +2649,17 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
             if(!storedSortValid&&this.parameters.rankSort){
                 delete this.parameters.rankSort[rank]
             }
-            const table=new VirtualSortTable({
+            const table=new VirtualTable({
+                rowHeight:30,
                 columns,
                 rows,
-                metric:metricDef.key,
                 sort:storedSortValid?storedSort:null,
+                classes:RANK_TABLE_CLASSES,
+                rowClass:rankRowClass,
+                rowKey:row=>row?.group?.key,
+                rowData:row=>({groupKey:row?.group?.key??""}),
+                tieBreak:(left,right)=>left.groupNumber-right.groupNumber,
+                maxVisibleRows:10,
                 onSort:(key,descending)=>this.setRankSort(rank,key,descending),
                 onHover:row=>{
                     if(!row?.group) return
@@ -2671,12 +2675,17 @@ export class StoichiometricAnalysisNode extends NodeWithAccordion{
                     this.publishHover(null)
                     this.refreshPlotHighlight()
                 },
-                /* LA COCHE DU VERROU D'UN GROUPE : épingler = il reste surligné
-                   dans les cubes même sans survol. `isPinned` est relu à chaque
+                /* LA COCHE DU VERROU D'UN GROUPE : pingler = il reste surligné
+                   dans les cubes même sans survol. `isChecked` est relu à chaque
                    recyclage de rangée, donc les coches suivent les tris et les
                    reconstructions. */
-                onTogglePin:(row,checked)=>this.setGroupPinned(rank,row?.group?.key,checked),
-                isPinned:row=>this.isGroupPinned(rank,row?.group?.key)
+                selection:{
+                    isChecked:row=>this.isGroupPinned(rank,row?.group?.key),
+                    onToggle:(row,checked)=>this.setGroupPinned(rank,row?.group?.key,checked),
+                    checkedClass:"pinned",
+                    headerTitle:"Pin the group from its row to keep it highlighted in the cubes",
+                    itemTitle:"Keep this group highlighted in the 3D cubes"
+                }
             })
             body.appendChild(table.element)
             this.rankTablesHost.appendChild(details)

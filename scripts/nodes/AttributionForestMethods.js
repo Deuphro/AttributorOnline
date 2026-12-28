@@ -13,7 +13,7 @@ import {isotopologueEnvelope} from "../isotopeMatch.js"
 import {forestStandards,forestComponents,componentLine,growForest,suggestWeightCut,forestGraph,forestRoot,forestCompositionDiff,forestDiffIsEmpty,forestDiffNotation,forestFindBrick,forestMergeGraphs,layoutForests,finalizeAnimatedLayout,applyGridLayout,createAnimatedLayoutWorker,advanceLayoutWorker,stopLayoutWorker,linkableBrick,DEFAULT_LINK_TOLERANCE,FOREST_LAYOUT_DEFAULTS} from "../forest.js"
 import {windowFor,scaleToggle,segmentToggle} from "../utils/index.js"
 import {prettyNotation} from "./formulaCollectionHelpers.js"
-import {VirtualRowList} from "./VirtualRowList.js"
+import {VirtualTable} from "../ui/VirtualTable.js"
 
 /* LE COMPTEUR DES `datalist`, et il ne sert qu'à DONNER UN NOM À CHAQUE NŒUD.
    Un `id` HTML est global au document: deux panneaux d'attribution ouverts côte
@@ -328,6 +328,29 @@ export class AttributionForestMethods{
     activeForestBatch(){return this.forestGraphs?.[this.forestInputIndex??0]??null}
     forestRootVertex(graph){
         return (graph?.vertices??[]).find(vertex=>vertex.index===graph.rootIndex)??null
+    }
+    setForestRootIndex(graph,vertexIndex){
+        if(!graph||!Number.isInteger(vertexIndex)) return null
+        const vertex=graph.vertices?.find(candidate=>candidate.index===vertexIndex)
+        if(!vertex) return null
+        if(graph.rootIndex===vertexIndex) return vertex
+        graph.rootIndex=vertexIndex
+        for(const candidate of graph.vertices)
+            candidate.isRoot=candidate.index===vertexIndex
+        this.forestTreeState??=new Map()
+        const treeState=this.forestTreeState.get(graph.rank)??{}
+        treeState.rootIndex=vertexIndex
+        treeState.rootFormulaOverride=null
+        this.forestTreeState.set(graph.rank,treeState)
+        graph.rootFormulaOverride=null
+        const batchComp=this.forestComponents?.[this.forestInputIndex??0]
+        const component=batchComp?.components?.find(item=>item.rank===graph.rank)
+        if(component){
+            component.root=vertexIndex
+            component.rootMass=vertex.mass
+        }
+        this.forestAttributions?.byGraph?.delete(graph)
+        return vertex
     }
     forestRootReading(graph){
         if(!graph) return null
@@ -1897,40 +1920,8 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
             const {point,group}=vertexHit
             const graph=batch.graphs.find(g=>g.rank===group.rank)
             if(!graph) return
-            const vertex=graph.vertices.find(candidate=>candidate.index===point.index)??null
-
-            /* Changer la racine dans le graphe, SEULEMENT si le sommet n'est
-               pas déjà la racine. Le clic sur la racine reste un clic de
-               publication: c'est le geste qui envoie masse + formule aux
-               autres nœuds, et il ne doit pas être avalé par un « rien n'a
-               changé ». */
-            const oldRootIndex=graph.rootIndex
-            const newRootIndex=point.index
-            const rootChanged=oldRootIndex!==newRootIndex
-            if(rootChanged){
-                graph.rootIndex=newRootIndex
-                for(const v of graph.vertices) v.isRoot=v.index===newRootIndex
-                /* LA RACINE CHOISIE SURVIT AUX RECONSTRUCTIONS, et la formule
-                   imposée de l'ancienne racine ne suit pas: une nouvelle
-                   racine, une nouvelle attribution par le Probe. */
-                this.forestTreeState??=new Map()
-                const treeState=this.forestTreeState.get(graph.rank)??{}
-                treeState.rootIndex=newRootIndex
-                treeState.rootFormulaOverride=null
-                this.forestTreeState.set(graph.rank,treeState)
-                graph.rootFormulaOverride=null
-
-                /* Mettre à jour le composant correspondant dans forestComponents. */
-                const batchComp=this.forestComponents?.[this.forestInputIndex??0]
-                const comp=batchComp?.components?.find(c=>c.rank===group.rank)
-                if(comp){
-                    comp.root=newRootIndex
-                    comp.rootMass=point.mass
-                }
-
-                /* Invalider le cache d'attribution pour ce graphe. */
-                this.forestAttributions?.byGraph?.delete(graph)
-            }
+            const vertex=this.setForestRootIndex(graph,point.index)
+            if(!vertex) return
 
             /* LE CLIC SÉLECTIONNE SON ARBRE, ET C'EST LE CORRECTIF: sans ça,
                `publishForestCollections` ne publiait que les arbres
@@ -6527,33 +6518,57 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
            met en forme; le panneau ne connaît ni le noyau ni les tableaux, donc
            il ne peut pas se tromper de numérotation — celle que le noyau a
            fixée. */
-        /* LA LISTE EST VIRTUALISÉE, ET ELLE DÉFILE DANS SON CADRE.
-
-           Huit lignes visibles, hauteur fixe: le réseau peut compter des
-           milliers d'arbres et le panneau n'en paie que la fenêtre. Le
-           défilement appartient au cadre ci-dessous, pas à `.fc-viewport` —
-           c'est la leçon de `VirtualRowList`. */
-        this.forestListViewport=CE("div",{className:"an-forest-list"},[])
+        /* LA LISTE EST UNE TABLE VIRTUALISÉE, SANS EN-TÊTE.
+           `VirtualTable` possède le scroll et recycle les lignes; les colonnes
+           restent propres à l'arbre et sont remplies par `drawForestTreeRow`. */
+        this.forestTreeTable=new VirtualTable({
+            rowHeight:AttributionForestMethods.FOREST_ROW_HEIGHT,
+            columns:this.forestTreeColumns(),
+            rows:[],
+            showHeader:true,
+            fixedHeight:false,
+            rowLayout:true,
+            cellStyle:false,
+            classes:{
+                table:"sat-table an-forest-table",
+                head:"sat-head",
+                headRow:"sat-head-row",
+                headCell:"sat-head-cell",
+                headText:"sat-head-text",
+                headSort:"sat-head-sort",
+                rows:"fc-viewport-wrap sat-rows an-forest-list",
+                row:"sat-row an-forest-row",
+                cell:"sat-cell"
+            },
+            tieBreak:(left,right)=>(left.graph?.rank??0)-(right.graph?.rank??0),
+            rowStyle:(_row,element)=>{
+                element.style.height=`${AttributionForestMethods.FOREST_ROW_HEIGHT}px`
+                element.style.borderBottom="1px solid rgba(255,255,255,0.06)"
+                element.style.fontSize="1em"
+                element.style.lineHeight="1"
+                element.style.overflow="hidden"
+            },
+            onRowElement:element=>{
+                element.addEventListener("click",()=>{
+                    if(element._row?.graph)
+                        this.activateForestTree(element._row.graph.rank)
+                })
+            },
+            afterRow:(element,row)=>this.drawForestTreeRow(element,row)
+        })
+        this.forestTreeList=this.forestTreeTable.list
+        this.forestListViewport=this.forestTreeTable.element
         stylize(this.forestListViewport,{
-            position:"relative",height:`${AttributionForestMethods.FOREST_ROW_HEIGHT*8}px`,
-            overflowY:"auto",minWidth:"0",contain:"strict",
+            height:`${AttributionForestMethods.FOREST_ROW_HEIGHT*8+27}px`,
+            minHeight:"0",minWidth:"0",overflow:"hidden",
             background:"rgba(255,255,255,0.03)",
             border:"1px solid rgba(255,255,255,0.12)",borderRadius:"3px"
         })
-        content.appendChild(this.forestListViewport)
-        this.forestTreeList=new VirtualRowList({
-            rowHeight:AttributionForestMethods.FOREST_ROW_HEIGHT,
-            scrollElement:this.forestListViewport,
-            onRow:(element,row)=>this.drawForestTreeRow(element,row)
+        stylize(this.forestTreeTable.grid,{
+            position:"relative",minHeight:"0",minWidth:"0",
+            overflowY:"auto",contain:"strict"
         })
-        this.forestListViewport.appendChild(this.forestTreeList.element)
-        /* LE DÉFILEMENT EST ICI, PAS DANS `VirtualRowList`.
-           La classe ne s'abonne pas elle-même: son appelant doit lui dire
-           quand repeindre, sinon la fenêtre reste figée sur les premières
-           lignes dès qu'on scrolle — et ne se répare qu'au prochain
-           `setRows`, c'est-à-dire à la prochaine case cochée. */
-        this.forestListViewport.addEventListener(
-            "scroll",()=>this.forestTreeList?.paint(),{passive:true})
+        content.appendChild(this.forestListViewport)
         this.forestReadout=CE("div",{style:{
             fontSize:"0.8em",lineHeight:"1.35",whiteSpace:"pre-wrap"
         }},[])
@@ -6841,15 +6856,15 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
 
        Un réseau peut compter des milliers de composants et une copie par
        arbre: peindre la liste entière à chaque case cochée rendrait la
-       sélection lente et ferait sauter le défilement. `VirtualRowList` ne
-       garde donc que la fenêtre visible; la hauteur du contenu reste juste
-       parce qu'une ligne vaut exactement `FOREST_ROW_HEIGHT` px. */
+       sélection lente et ferait sauter le défilement. `VirtualTable` ne garde
+       que la fenêtre visible; la hauteur du contenu reste juste parce qu'une
+       ligne vaut exactement `FOREST_ROW_HEIGHT` px. */
     renderForestList(){
-        const list=this.forestTreeList
-        if(!list) return
+        const table=this.forestTreeTable
+        if(!table) return
         this.renderForestInputSelect()
         const rows=this.forestListRows()
-        list.setRows(rows.length?rows:[{kind:"empty"}])
+        table.setRows(rows.length?rows:[{kind:"empty"}])
         this.syncForestCheckboxes()
         this.syncForestRootFormulaField()
     }
@@ -6887,119 +6902,150 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
         select.style.display=batches.length?"":"none"
     }
 
+    forestTreeColumns(){
+        return [
+            {key:"check",label:"",width:"1.5em",tag:"input",sortable:false},
+            {key:"name",label:"Tree",width:"3em",
+                sortValue:row=>row.graph?.rank??null},
+            {key:"size",label:"Size",width:"3.5em",
+                sortValue:row=>row.graph?.size??null},
+            {key:"seed",label:"Seed",width:"minmax(5em,1fr)",tag:"select",
+                sortValue:row=>row.graph?.rootIndex??null},
+            {key:"mass",label:"Root m/z",width:"6.5em",
+                sortValue:row=>this.forestRootVertex(row.graph)?.mass??null},
+            {key:"formula",label:"Formula",width:"minmax(5em,1.4fr)",
+                sortValue:row=>this.forestRootReading(row.graph)?.notation??null,
+                render:()=>{}},
+            {key:"duplicate",label:"",width:"2em",tag:"button",sortable:false,
+                render:()=>{}},
+            {key:"remove",label:"",width:"2em",tag:"button",sortable:false,
+                render:()=>{}}
+        ]
+    }
+
     /* UNE LIGNE, CONSTRUITE UNE FOIS ET REMPLIE ENSUITE.
-       `VirtualRowList` rappelle avec `(null,null)` pour construire, puis avec
-       l'élément et la ligne courante pour remplir. Les écouteurs ne sont donc
-       installés qu'à la construction; ils lisent `element.view`, réassigné à
-       chaque remplissage, pour ne jamais agir sur la ligne d'avant. */
+       `VirtualTable` possède les cellules et les recycle; cette méthode ne
+       fait que connecter leurs contrôles une fois et rafraîchir leur contenu. */
     drawForestTreeRow(element,row){
-        if(!element){
-            const root=CE("div",{className:"an-forest-row"},[])
-            stylize(root,{
-                display:"flex",
-                gap:"10px","align-items":"center",boxSizing:"border-box",
-                fontSize:"1em",lineHeight:"1",padding:"3px 6px",
-                overflow:"hidden",
-                borderBottom:"1px solid rgba(255,255,255,0.06)"
+        if(!element||!row) return
+        const cells=element._cells
+        element.view=row
+        element.cells=cells
+        if(!element._forestControlsWired){
+            element._forestControlsWired=true
+            const check=cells.check
+            check.type="checkbox"
+            check.title="Select this tree"
+            stylize(check,{margin:"0",justifySelf:"center"})
+            for(const cell of [cells.name,cells.size,cells.mass]){
+                stylize(cell,{
+                    minWidth:"0",overflow:"hidden",
+                    textOverflow:"ellipsis",whiteSpace:"nowrap"
+                })
+            }
+            stylize(cells.size,{opacity:"0.85"})
+            stylize(cells.mass,{opacity:"0.85"})
+            check.addEventListener("click",event=>event.stopPropagation())
+            check.addEventListener("change",()=>{
+                const current=element._row
+                if(current?.graph)
+                    this.toggleForestSelection(current.graph.rank,check.checked)
             })
-            const check=CE("input",{type:"checkbox",title:"Select this tree"},[])
-            stylize(check,{margin:"0 6px 0 0",flex:"0 0 auto",alignSelf:"center"})
-            const name=CE("span",{className:"an-forest-name"},[])
-            const size=CE("span",{className:"an-forest-size"},[])
-            const mass=CE("span",{className:"an-forest-mass"},[])
-            const formula=CE("span",{className:"an-forest-formula"},[])
-            const rootSelect=CE("select",{className:"an-forest-root-select"},[])
-            stylize(rootSelect,{
-                flex:"1 1 auto",minWidth:"0",height:"1.35em",
+            const seedSelect=cells.seed
+            seedSelect.title="Change this tree's seed vertex"
+            stylize(seedSelect,{
+                width:"100%",minWidth:"0",height:"1.35em",
                 fontSize:"0.85em",padding:"0 2px",
                 color:"inherit",background:"rgba(255,255,255,0.08)",
                 border:"1px solid rgba(255,255,255,0.2)",borderRadius:"3px"
             })
-            const duplicate=CE("button",{
-                type:"button",
-                title:"Duplicate this tree: a blue copy with its own root and formula"
-            },["⧉"])
-            const remove=CE("button",{
-                type:"button",
-                title:"Delete this copy"
-            },["×"])
-            for(const cell of [name,size,mass,formula]){
-                stylize(cell,{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"})
+            for(const eventName of ["click","mousedown","pointerdown"]){
+                seedSelect.addEventListener(eventName,event=>event.stopPropagation())
             }
-            stylize(name,{flex:"0 0 auto",paddingRight:"10px"})
-            stylize(size,{flex:"0 0 auto",opacity:"0.85",paddingRight:"10px"})
-            stylize(mass,{flex:"0 0 auto",opacity:"0.85",paddingRight:"10px"})
-            stylize(formula,{flex:"1 1 auto",minWidth:"0",paddingLeft:"2px"})
+            seedSelect.addEventListener("change",()=>{
+                const current=element._row
+                if(current?.graph)
+                    this.setForestSeed(current.graph,Number(seedSelect.value))
+            })
+            const root=cells.formula
+            const formula=CE("span",{className:"an-forest-formula"},[])
+            const rootSelect=CE("select",{className:"an-forest-root-select"},[])
+            stylize(root,{
+                minWidth:"0",overflow:"hidden",
+                display:"grid",alignItems:"center"
+            })
+            stylize(formula,{
+                overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"
+            })
+            stylize(rootSelect,{
+                width:"100%",minWidth:"0",height:"1.35em",
+                fontSize:"0.85em",padding:"0 2px",
+                color:"inherit",background:"rgba(255,255,255,0.08)",
+                border:"1px solid rgba(255,255,255,0.2)",borderRadius:"3px"
+            })
+            root.append(formula,rootSelect)
+            element._forestCells={formula,rootSelect}
+            for(const eventName of ["click","mousedown","pointerdown"]){
+                rootSelect.addEventListener(eventName,event=>event.stopPropagation())
+            }
+            rootSelect.addEventListener("change",()=>{
+                const current=element._row
+                if(!current?.graph||rootSelect.value==="current") return
+                const readings=rootSelect._readings??[]
+                const entry=readings[Number(rootSelect.value)]
+                if(entry) this.setForestRootFormulaByRank(
+                    current.graph.rank,entry.formula,entry.notation)
+            })
+            cells.duplicate.textContent="⧉"
+            cells.duplicate.title=
+                "Duplicate this tree: a blue copy with its own root and formula"
             const smallButton={
                 fontSize:"0.9em",padding:"0 4px",cursor:"pointer",
                 color:"inherit",background:"transparent",
                 border:"1px solid rgba(255,255,255,0.2)",borderRadius:"3px"
             }
-            stylize(duplicate,{...smallButton,marginLeft:"auto"})
-            stylize(remove,smallButton)
-            root.append(check,name,size,mass,formula,rootSelect,duplicate,remove)
-            root.cells={check,name,size,mass,formula,rootSelect,duplicate,remove}
-            check.addEventListener("click",event=>event.stopPropagation())
-            check.addEventListener("change",()=>{
-                if(root.view) this.toggleForestSelection(root.view.graph.rank,check.checked)
-            })
-            for(const eventName of ["click","mousedown","pointerdown"]){
-                rootSelect.addEventListener(eventName,event=>event.stopPropagation())
-            }
-            rootSelect.addEventListener("change",()=>{
-                const view=root.view
-                if(!view) return
-                if(rootSelect.value==="current") return
-                const readings=rootSelect._readings??[]
-                const entry=readings[Number(rootSelect.value)]
-                if(entry) this.setForestRootFormulaByRank(
-                    view.graph.rank,entry.formula,entry.notation)
-            })
-            root.addEventListener("click",()=>{
-                if(root.view) this.activateForestTree(root.view.graph.rank)
-            })
-            duplicate.addEventListener("click",event=>{
+            stylize(cells.duplicate,smallButton)
+            cells.duplicate.addEventListener("click",event=>{
                 event.stopPropagation()
-                if(root.view) this.duplicateForestTree(root.view.graph.rank)
+                const current=element._row
+                if(current?.graph) this.duplicateForestTree(current.graph.rank)
             })
-            remove.addEventListener("click",event=>{
+            cells.remove.textContent="×"
+            cells.remove.title="Delete this copy"
+            stylize(cells.remove,smallButton)
+            cells.remove.addEventListener("click",event=>{
                 event.stopPropagation()
-                if(root.view) this.removeForestDuplicate(root.view.graph.rank)
+                const current=element._row
+                if(current?.graph) this.removeForestDuplicate(current.graph.rank)
             })
-            return root
         }
-        element.view=row
-        /* VirtualRowList remet `display` à sa valeur CSS avant chaque
-           remplissage (une ligne invisible devient `none`, une visible "") :
-           le flex posé à la construction serait donc perdu, et la ligne
-           retomberait en flux inline où elle déborde sur les voisines. On le
-           réaffirme ici, sur les seules lignes effectivement peintes. */
-        element.style.display="flex"
-        const cells=element.cells
+        const forestCells=element._forestCells
         const empty=row?.kind==="empty"
         cells.check.style.display=empty?"none":""
         cells.duplicate.style.display=empty?"none":""
         cells.remove.style.display=empty?"none":""
         cells.size.style.display=empty?"none":""
         cells.mass.style.display=empty?"none":""
+        cells.seed.style.display=empty?"none":""
         cells.formula.style.display=empty?"none":""
-        cells.rootSelect.style.display=empty?"none":""
         if(empty){
             cells.check.checked=false
             cells.name.textContent="— no network yet —"
-            cells.name.style.flex="1 1 auto"
+            cells.name.style.gridColumn="1 / -1"
             cells.name.style.opacity="0.5"
             cells.name.style.fontStyle="italic"
+            cells.duplicate.style.display="none"
+            cells.remove.style.display="none"
             element.style.background="transparent"
             element.style.borderLeft="3px solid transparent"
             element.title=""
             return
         }
+        cells.name.style.gridColumn=""
         const {graph,kind}=row
         const selected=this.forestSelected.has(graph.rank)
         const duplicate=kind==="duplicate"
         const reading=this.forestRootReading(graph)
-        cells.name.style.flex="0 0 auto"
         cells.name.style.fontStyle=""
         cells.name.style.opacity=""
         cells.remove.style.display=duplicate?"":"none"
@@ -7012,42 +7058,53 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
         cells.size.textContent=`${graph.size}`
         const rootMass=this.forestRootVertex(graph)?.mass
         cells.mass.textContent=Number.isFinite(rootMass)?rootMass.toFixed(5):"—"
+        const seedSelect=cells.seed
+        const vertices=graph.vertices??[]
+        seedSelect.replaceChildren()
+        for(const vertex of vertices){
+            const label=Number.isFinite(vertex.mass)
+                ?`#${vertex.index} · ${vertex.mass.toFixed(5)} m/z`
+                :`#${vertex.index}`
+            seedSelect.appendChild(CE("option",{value:String(vertex.index)},[label]))
+        }
+        seedSelect.value=String(graph.rootIndex)
+        seedSelect.disabled=vertices.length<2
         const notation=reading?.formula?prettyNotation(reading.formula):null
         const readings=Number.isFinite(rootMass)
             ?this.forestProbeReadings?.get(rootMass)??null
             :null
         const canChoose=Array.isArray(readings)&&readings.length>0
-        cells.formula.style.display=canChoose?"none":""
-        cells.rootSelect.style.display=canChoose?"":"none"
+        forestCells.formula.style.display=canChoose?"none":""
+        forestCells.rootSelect.style.display=canChoose?"":"none"
         if(canChoose){
             const override=graph.rootFormulaOverride
             const currentNotation=override?.notation
                 ??(override?.formula?prettyNotation(override.formula):null)
                 ??notation
-            cells.rootSelect.replaceChildren()
+            forestCells.rootSelect.replaceChildren()
             let selectedIndex=-1
             readings.forEach((entry,index)=>{
                 const entryNotation=prettyNotation(entry.notation)
-                cells.rootSelect.appendChild(
+                forestCells.rootSelect.appendChild(
                     CE("option",{value:String(index)},[entryNotation]))
                 if(selectedIndex<0&&currentNotation&&entryNotation===currentNotation)
                     selectedIndex=index
             })
             if(selectedIndex<0&&currentNotation){
-                cells.rootSelect.appendChild(
+                forestCells.rootSelect.appendChild(
                     CE("option",{value:"current"},[currentNotation]))
-                cells.rootSelect.value="current"
+                forestCells.rootSelect.value="current"
             }else if(selectedIndex>=0){
-                cells.rootSelect.value=String(selectedIndex)
+                forestCells.rootSelect.value=String(selectedIndex)
             }else{
-                cells.rootSelect.value="0"
+                forestCells.rootSelect.value="0"
             }
-            cells.rootSelect._readings=readings
-            cells.rootSelect.title="Change this tree's root formula"
+            forestCells.rootSelect._readings=readings
+            forestCells.rootSelect.title="Change this tree's root formula"
         }else{
-            cells.rootSelect._readings=null
-            cells.formula.textContent=notation??"…"
-            cells.formula.title=reading
+            forestCells.rootSelect._readings=null
+            forestCells.formula.textContent=notation??"…"
+            forestCells.formula.title=reading
                 ?`${notation}${reading.errorPpm!=null?` · ${reading.errorPpm.toFixed(2)} ppm`:""}`
                 :"The root formula is computed when the tree is drawn"
         }
@@ -7097,6 +7154,26 @@ BOUCLE CONTINUE: pas de fin — le graphe respire tant qu'il est affiché.
         this.forestActiveRank=rank
         this.syncForestRootFormulaField()
         this.onForestTreeSelected(rank)
+    }
+
+    async setForestSeed(graph,vertexIndex){
+        const vertex=this.setForestRootIndex(graph,vertexIndex)
+        if(!vertex) return false
+        this.closeForestSegmentEditor?.()
+        this.forestSelected.add(graph.rank)
+        this.forestActiveRank=graph.rank
+        this.syncForestRootFormulaField?.()
+        this.onForestTreeSelected?.(graph.rank)
+        try{
+            await this.publishForestCollections()
+        }catch{}
+        try{
+            await this.attributeTree?.(graph)
+        }catch{}
+        this.broadcastForestPoint?.(graph,vertex)
+        this.renderForestList()
+        this.renderForestOverview()
+        return true
     }
 
     /* LA RACINE EST SONDÉE, PAS ATTRIBUÉE D'OFFICE. `probeMass` remplit le

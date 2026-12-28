@@ -57,7 +57,7 @@ if(!source.includes("export class FormulaCollectionNode")){
    helper slice — but it is the code that decides what a row CARRIES, and the
    orders below read fields off the row. Those two facts came apart once already:
    the comparator read `row.intensity` and `row.errorPpm` while the rows only
-   carried them under `row.entry`, so choosing "intensity" or "error" in the menu
+   carried them under `row.entry`, so clicking "intensity" or "error" in the header
    changed NOTHING and threw nothing. Every hand-built row in the tests above has
    the flat fields, so no test could see it.
 
@@ -74,8 +74,18 @@ if(!visibleRowsSource.includes("return rows")){
     console.error("the visibleRows slice is incomplete - the test cannot run")
     process.exit(1)
 }
-const visibleRows=new Function("formulaComparator",
-    `return ({${visibleRowsSource}}).visibleRows`)(formulaComparator)
+const visibleRows=new Function("formulaComparator","FORMULA_SORTS",
+    `return ({${visibleRowsSource}}).visibleRows`)(formulaComparator,FORMULA_SORTS)
+const formulaColumnsStart=source.indexOf("    formulaColumns(){")
+const formulaColumnsEnd=source.indexOf("    fillFormulaRow(",formulaColumnsStart)
+if(formulaColumnsStart<0||formulaColumnsEnd<formulaColumnsStart){
+    console.error("formulaColumns could not be located in FormulaCollectionNode.js - the test cannot run")
+    process.exit(1)
+}
+const FormulaListMethods=new Function("FORMULA_SORTS",
+    `return class FormulaListMethods{${source.slice(formulaColumnsStart,formulaColumnsEnd)}}`
+)(FORMULA_SORTS)
+const formulaListMethods=FormulaListMethods.prototype
 
 /* moleculeKey is a GETTER on Stoichiometry now, not a free function in the
    interface: it is a fact about a formula, and a fact about a formula belongs
@@ -354,6 +364,50 @@ test("the comparator is a FUNCTION, and it actually sorts",()=>{
     eq([...rows].sort(formulaComparator("notation")).map(r=>r.key).join(""),"cab",
         "notation A-Z: \"C\" < \"C6H12O6\" < \"CH4\"")
 })
+test("click directions invert a sort without promoting missing values",()=>{
+    const rows=[
+        {key:"low",notation:"low",mz:10,intensity:1},
+        {key:"high",notation:"high",mz:20,intensity:9},
+        {key:"missing",notation:"missing",mz:5,intensity:null}
+    ]
+    eq([...rows].sort(formulaComparator("intensity")).map(row=>row.key).join(""),
+        "highlowmissing","descending intensity keeps absent values last")
+    eq([...rows].sort(formulaComparator("intensity",{descending:false})).map(row=>row.key).join(""),
+        "lowhighmissing","ascending intensity keeps absent values last")
+})
+test("formula headers expose the supported sorts and default directions",()=>{
+    const columns=formulaListMethods.formulaColumns.call({parameters:{view:"formula"}})
+    const byKey=Object.fromEntries(columns.map(column=>[column.key,column]))
+    for(const key of ["notation","mz","error","intensity"]){
+        ok(byKey[key].sortable!==false,`${key} header must be clickable`)
+    }
+    eq(byKey.intensity.sortDescendingByDefault,true,"intensity defaults to descending")
+    eq(byKey.error.label,"error","formula view names the error column")
+    eq(formulaListMethods.formulaTableColumnForSort.call(
+        {parameters:{view:"formula"}},"peaks"),"peaks",
+        "formula view keeps peaks as a hidden sort key")
+    eq(formulaListMethods.formulaTableColumnForSort.call(
+        {parameters:{view:"stoichiometry"}},"peaks"),"error",
+        "stoichiometry view maps peaks to the visible count column")
+    eq(formulaListMethods.formulaSortForColumn.call(
+        {parameters:{view:"stoichiometry"}},"error"),"peaks",
+        "the count header selects the peaks order")
+    const stoichiometry=formulaListMethods.formulaColumns.call({
+        parameters:{view:"stoichiometry"}
+    })
+    eq(stoichiometry.map(column=>column.key).join(","),
+        columns.map(column=>column.key).join(","),
+        "view changes preserve recycled cell keys and positions")
+    const peaksColumn=stoichiometry.find(column=>column.key==="error")
+    eq(peaksColumn.label,"peaks","stoichiometry labels the count column")
+    eq(peaksColumn.sortDescendingByDefault,true,"peak count defaults to descending")
+})
+test("Formula Collection uses clickable headers instead of a sort dropdown",()=>{
+    ok(!source.includes("sortSelect"),"the redundant dropdown is removed")
+    ok(source.includes("showHeader:true"),"sortable headers remain visible")
+    ok(source.includes("onSort:(key,descending)=>"),
+        "header clicks still update the list sort")
+})
 test("an order this build does not know falls back to m/z",()=>{
     /* The order is a display choice that travels in a session file. A file
        written by another build must not be able to blank the list — and a name
@@ -383,9 +437,11 @@ console.log("les LIGNES portent ce que les ordres lisent")
    the three FOLDS as well, because a fold is an input to the row list and not
    only to a click. They are empty Sets by default, which is also an assertion
    that matters: a collection nobody unfolded must produce no children. */
-const readerWith=(entries,{view="formula",sort="mz",filter="",open={}}={})=>({
+const readerWith=(entries,{view="formula",sort="mz",filter="",open={},descending}={})=>({
     currentCollection:{name:"c",entries},
     parameters:{view,sort,filter},
+    formulaSortDescending:descending,
+    formulaSortDescendingByDefault:formulaListMethods.formulaSortDescendingByDefault,
     openEntries:open.openEntries??new Set(),
     openMolecules:open.openMolecules??new Set(),
     openPeaks:open.openPeaks??new Set()
@@ -400,14 +456,14 @@ const entry=(key,mz,intensity,errorPpm,molecule,targets=[],coreMolecule=null)=>(
 const peak=(mz,intensity,errorPpm)=>({mz,intensity,errorPpm,cost:1})
 
 test("une ligne porte l'intensité et l'erreur que le comparateur lit",()=>{
-    /* LE TEST DU BUG. `intensity` et `error` se choisissent dans le menu, donc
+    /* LE TEST DU BUG. `intensity` et `error` se choisissent dans l'en-tête, donc
        le tri doit les lire — sur la LIGNE. Elles vivaient sous `row.entry`, le
        comparateur les cherchait à plat, il obtenait `undefined` partout, et les
        deux ordres retombaient sur le m/z. Choisir « erreur » ne changeait rien à
        l'ordre, sans lever la moindre exception: le genre de panne qu'on ne
        signale pas, puisqu'il n'y a rien à signaler.
 
-       On vérifie donc que le menu change réellement l'ordre, en partant des
+       On vérifie donc que l'en-tête change réellement l'ordre, en partant des
        lignes que le LECTEUR produit et non de lignes fabriquées à la main. */
     const entries=[
         entry("big",180,9000,8.0),
@@ -417,12 +473,15 @@ test("une ligne porte l'intensité et l'erreur que le comparateur lit",()=>{
     const keys=(name)=>visibleRows.call(readerWith(entries,{sort:name})).map(r=>r.key).join("")
     eq(keys("intensity"),"bigmidsmall",
         "intensity descending: 9000, 500, 10 — and NOT the m/z order")
+    eq(visibleRows.call(readerWith(entries,{sort:"intensity",descending:false}))
+        .map(row=>row.key).join(""),"smallmidbig",
+        "clicking the intensity header again reverses the order")
     eq(keys("error"),"smallmidbig",
         "smallest error first: 0.5, 4, 8 — and NOT the m/z order")
     eq(keys("mz"),"smallmidbig","m/z ascending: 12, 100, 180")
 })
 
-test("chaque ordre du menu donne un ordre différent du m/z",()=>{
+test("chaque critère de tri donne un ordre différent du m/z",()=>{
     /* La propriété qui compte n'est pas « quatre ordres différents » — c'est
        qu'AUCUN ne retombe sur le m/z. Le bug faisait exactement ça: `intensity`
        et `error` lisaient des champs absents, renvoyaient 0 pour toute paire, et
@@ -470,6 +529,19 @@ test("une molécule additionne son intensité, et n'a pas d'erreur",()=>{
     const byIntensity=visibleRows.call(
         readerWith(entries,{view:"stoichiometry",sort:"intensity"}))
     eq(byIntensity[0].notation,"CH4[H+]","the summed 140 comes before the 7")
+})
+test("inverser le tri garde chaque enfant avec son parent",()=>{
+    const entries=[
+        entry("a",12,10,1,"A",[peak(12.1,3,0.2)]),
+        entry("b",30,90,2,"B")
+    ]
+    const rows=visibleRows.call(readerWith(entries,{
+        sort:"intensity",
+        descending:false,
+        open:{openEntries:new Set(["a"])}
+    }))
+    eq(rows.map(row=>row.key).join(","),"a,a#0,b",
+        "the child stays immediately after the parent in the reversed sort")
 })
 
 console.log("la TROISIÈME lecture: les pics, et le tri par pics")
@@ -994,13 +1066,18 @@ test("le wrap est passé à la liste comme conteneur",()=>{
     const end=source.indexOf("    renderAddRow(){",start)
     ok(start>0&&end>start,"the buildFormulaBand block is locatable")
     const block=source.slice(start,end)
-    ok(/scrollElement\s*:\s*viewport/.test(block),
-        "VirtualRowList must be given the wrap as its scrollElement")
-    const wrapAt=block.indexOf("const viewport=CE(\"div\",{className:\"fc-viewport-wrap\"}")
-    const listAt=block.indexOf("this.list=new VirtualRowList(")
-    ok(wrapAt>0&&listAt>0,"the wrap and the list are both built here")
-    ok(wrapAt<listAt,
-        "the wrap must exist BEFORE the list: the list needs it at construction")
+    ok(/new VirtualTable\(/.test(block),
+        "the formula list is built on VirtualTable")
+    ok(/this\.formulaTable=new VirtualTable\(/.test(block),
+        "the visual table uses a name that cannot shadow the periodic-table method")
+    ok(/this\.list=this\.formulaTable\.list/.test(block),
+        "the existing list handle still points to the virtual rows")
+    ok(!/this\.table\s*=/.test(block),
+        "the table method must remain callable after building the formula list")
+    ok(/rows:"fc-viewport-wrap"/.test(block),
+        "and the viewport wrap is the scrolling grid passed to its row list")
+    ok(!/new VirtualRowList\(/.test(block),
+        "the node must not build its own row list next to the table")
 })
 
 console.log("la collection: une formule n'y entre qu'une fois")

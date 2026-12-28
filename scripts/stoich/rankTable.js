@@ -1,3 +1,5 @@
+import {compareSortValues,isMissingSortValue,sortRows} from "../tableSort.js"
+
 /* =====================================================================
    rankTable.js — la table VIRTUALISÉE de groupes par rang (widget droit).
 
@@ -129,23 +131,20 @@ function columnValue(row,key){
 export function compareRows(left,right,key){
     const av=columnValue(left,key)
     const bv=columnValue(right,key)
-    const aNull=av===null||av===undefined||(typeof av==="number"&&!Number.isFinite(av))
-    const bNull=bv===null||bv===undefined||(typeof bv==="number"&&!Number.isFinite(bv))
+    const aNull=isMissingSortValue(av)
+    const bNull=isMissingSortValue(bv)
     if(aNull&&bNull) return left.groupNumber-right.groupNumber
-    if(aNull) return 1
-    if(bNull) return -1
-    if(typeof av==="number"&&typeof bv==="number") return av-bv
-    return String(av).localeCompare(String(bv))
+    return compareSortValues(av,bv)
 }
 
 /* Retourne une copie triée des lignes. `descending` inverse le comparateur
    mais conserve le groupNumber comme dernier mot (le tri primaire reste la
-   colonne choisie, jamais inversé par l'égalité). */
+   colonne choisie, jamais inversé par l'égalité). Les lignes sans valeur
+   (pas de fit, NaN) restent en fin de tableau dans les deux sens. */
 export function sortRankRows(rows,key,descending=false){
-    const sign=descending?-1:1
-    return [...rows].sort((a,b)=>{
-        const base=compareRows(a,b,key)
-        if(base===0) return 0
-        return sign*base
+    return sortRows(rows,{
+        column:{key,sortValue:row=>columnValue(row,key)},
+        descending,
+        tieBreak:(left,right)=>left.groupNumber-right.groupNumber
     })
 }

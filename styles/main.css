@@ -1530,6 +1530,9 @@ body.menu-open .flow.workspace .child{
     display:grid;
     align-items:stretch;
 }
+.fc-head-row{
+    gap:3px;
+}
 .sat-head-cell{
     /* flex centré: le libellé ET l'indicateur de tri flottent au centre de la
        face cliquable, comme les valeurs des cellules qu'il coiffe */

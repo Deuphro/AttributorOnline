@@ -752,6 +752,9 @@ test("a click picks the VERTEX first, and the SEGMENT only when no vertex is the
         forestSegmentInfoHost:{style:{}},
         forestAttributions:{byGraph:new Map()},
         forestComponents:[],
+        setForestRootIndex(graph,index){
+            return graph.vertices.find(vertex=>vertex.index===index)??null
+        },
         openForestSegmentEditor(g,rank,link){opened.push({graph:g,rank,link})},
         closeForestSegmentEditor(){closed++},
         async publishForestCollections(){},
@@ -816,6 +819,94 @@ test("each input owns its forest selection and duplicate rank zero",()=>{
         "the selected input's rank zero must not resolve to the first input")
     assert.match(FOREST_METHODS,/an-forest-input-select/)
     assert.match(FOREST_METHODS,/renderForestInputSelect\(\)/)
+})
+
+test("the forest tree list uses VirtualTable and keeps its row controls",()=>{
+    assert.match(FOREST_METHODS,/import \{VirtualTable\} from "\.\.\/ui\/VirtualTable\.js"/)
+    assert.doesNotMatch(FOREST_METHODS,/import \{VirtualRowList\}/)
+    const setup=method("setupForestPanel","commitForestNumber")
+    assert.match(setup,/this\.forestTreeTable=new VirtualTable\(/)
+    assert.match(setup,/this\.forestTreeList=this\.forestTreeTable\.list/)
+    assert.match(setup,/afterRow:\(element,row\)=>this\.drawForestTreeRow\(element,row\)/)
+    assert.match(setup,/showHeader:true/)
+    assert.match(setup,/this\.activateForestTree\(element\._row\.graph\.rank\)/)
+    assert.match(method("renderForestList","forestListRows"),/this\.renderForestInputSelect\(\)/)
+    const draw=method("drawForestTreeRow","toggleForestSelection")
+    for(const action of [
+        "toggleForestSelection",
+        "setForestSeed",
+        "duplicateForestTree",
+        "removeForestDuplicate",
+        "setForestRootFormulaByRank"
+    ]){
+        assert.match(draw,new RegExp(`this\\.${action}\\(`),
+            `the virtualized row must preserve ${action}`)
+    }
+    assert.match(draw,/element\._row/)
+    assert.match(draw,/element\._forestCells=\{formula,rootSelect\}/)
+    assert.doesNotMatch(draw,/cells\.(formula|rootSelect)\s*=/)
+
+    const columnMethod=method("forestTreeColumns","drawForestTreeRow")
+    const makeColumns=new Function(
+        "return "+columnMethod.replace(/^\s*/,"function "))()
+    const columns=makeColumns.call({
+        forestRootVertex:graph=>graph.root,
+        forestRootReading:graph=>graph.reading
+    })
+    const byKey=new Map(columns.map(column=>[column.key,column]))
+    for(const key of ["name","size","seed","mass","formula"])
+        assert.equal(byKey.get(key).sortable,undefined,`${key} sorts by default`)
+    for(const key of ["check","duplicate","remove"])
+        assert.equal(byKey.get(key).sortable,false,`${key} is not sortable`)
+    const row={graph:{
+        rank:7,size:4,rootIndex:2,
+        root:{mass:125.5},reading:{notation:"C2H2"}
+    }}
+    assert.equal(byKey.get("name").sortValue(row),7)
+    assert.equal(byKey.get("size").sortValue(row),4)
+    assert.equal(byKey.get("seed").sortValue(row),2)
+    assert.equal(byKey.get("mass").sortValue(row),125.5)
+    assert.equal(byKey.get("formula").sortValue(row),"C2H2")
+    for(const key of ["formula","duplicate","remove"]){
+        const cell={textContent:"recycled control"}
+        byKey.get(key).render(cell,row,{})
+        assert.equal(cell.textContent,"recycled control",
+            `${key} keeps its custom DOM while VirtualTable recycles the row`)
+    }
+})
+
+test("the seed menu changes the graph root and invalidates its old attribution",()=>{
+    const rootMethod=method("setForestRootIndex","forestRootReading")
+    const setRootIndex=new Function(
+        "return "+rootMethod.replace(/^\s*/,"function "))()
+    const graph={
+        rank:4,rootIndex:0,rootFormulaOverride:{formula:{key:"old"}},
+        vertices:[
+            {index:0,mass:10,isRoot:true},
+            {index:1,mass:20,isRoot:false}
+        ]
+    }
+    const component={rank:4,root:0,rootMass:10}
+    const cached={}
+    const node={
+        forestInputIndex:0,
+        forestTreeState:new Map(),
+        forestComponents:[{components:[component]}],
+        forestAttributions:{byGraph:new Map([[graph,cached]])}
+    }
+    const vertex=setRootIndex.call(node,graph,1)
+    assert.equal(vertex,graph.vertices[1])
+    assert.equal(graph.rootIndex,1)
+    assert.equal(graph.vertices[0].isRoot,false)
+    assert.equal(graph.vertices[1].isRoot,true)
+    assert.equal(graph.rootFormulaOverride,null)
+    assert.deepEqual(node.forestTreeState.get(4),{
+        rootIndex:1,rootFormulaOverride:null
+    })
+    assert.deepEqual(component,{rank:4,root:1,rootMass:20})
+    assert.equal(node.forestAttributions.byGraph.has(graph),false)
+    assert.equal(setRootIndex.call(node,graph,99),null)
+    assert.equal(graph.rootIndex,1,"an unknown vertex cannot change the seed")
 })
 
 test("the segment editor writes the BRICK the propagation actually indexes",()=>{
