@@ -467,8 +467,15 @@ export function hough_transform(mass: Float64Array, defect: Float64Array, intens
  * Avoids round-trip and data copying between separate WASM calls.
  *
  * Returns the same layout as `hough_transform` PLUS the slope profile (column sums)
- * appended at the end: [grid (nx*ny), slope_min, slope_max, intercept_min, intercept_max,
- * pairs_used, pair_slope (2 * survivors), pair_count, slope_profile (nx)].
+ * and the point evidence appended at the end: [grid (nx*ny), slope_min, slope_max,
+ * intercept_min, intercept_max, pairs_used, pair_slope (2 * survivors), pair_count,
+ * slope_profile (nx), prepared_count, used_mask (n), pair_points (2 * survivors)]
+ * where `used_mask` and `pair_points` are aligned with the ORIGINAL core points:
+ * `used_mask[i]` is 1.0 when point i belongs to at least one pair that voted inside
+ * the domain, and `pair_points[2*k], pair_points[2*k+1]` are the ORIGINAL indices
+ * of the two points of voting pair k (same order as the `(slope, dm)` records).
+ * The mask partitions the input points in the very order the caller handed them,
+ * so no sorting has to be replayed by the node.
  */
 export function hough_transform_from_core(core: Float64Array, nx: number, ny: number, keep: number, slope_min: number, slope_max: number, intercept_min: number, intercept_max: number, neighbours: number, bandwidth: number): Float64Array;
 

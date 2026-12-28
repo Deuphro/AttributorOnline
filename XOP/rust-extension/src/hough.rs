@@ -379,8 +379,15 @@ pub fn hough_transform(
 /// Avoids round-trip and data copying between separate WASM calls.
 ///
 /// Returns the same layout as `hough_transform` PLUS the slope profile (column sums)
-/// appended at the end: [grid (nx*ny), slope_min, slope_max, intercept_min, intercept_max,
-/// pairs_used, pair_slope (2 * survivors), pair_count, slope_profile (nx)].
+/// and the point evidence appended at the end: [grid (nx*ny), slope_min, slope_max,
+/// intercept_min, intercept_max, pairs_used, pair_slope (2 * survivors), pair_count,
+/// slope_profile (nx), prepared_count, used_mask (n), pair_points (2 * survivors)]
+/// where `used_mask` and `pair_points` are aligned with the ORIGINAL core points:
+/// `used_mask[i]` is 1.0 when point i belongs to at least one pair that voted inside
+/// the domain, and `pair_points[2*k], pair_points[2*k+1]` are the ORIGINAL indices
+/// of the two points of voting pair k (same order as the `(slope, dm)` records).
+/// The mask partitions the input points in the very order the caller handed them,
+/// so no sorting has to be replayed by the node.
 #[wasm_bindgen]
 pub fn hough_transform_from_core(
     core: &[f64],
@@ -409,17 +416,20 @@ pub fn hough_transform_from_core(
         return Vec::new();
     }
 
-    // Prepare: extract peaks from core
-    let mut rows: Vec<(f64, f64, f64)> = Vec::with_capacity(n);
+    // Prepare: extract peaks from core, keeping each point's ORIGINAL index so
+    // the used mask below is aligned with the caller's core, not with the sort.
+    let mut rows: Vec<(f64, f64, f64, usize)> = Vec::with_capacity(n);
     for i in 0..n {
         let mass = core[i];
         let intensity = core[n + i];
         if !mass.is_finite() || mass <= 0.0 || !intensity.is_finite() {
             continue;
         }
-        rows.push((mass, mass - mass.round(), intensity));
+        rows.push((mass, mass - mass.round(), intensity, i));
     }
     rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut used_points = vec![0.0f64; n];
+    let mut voting_points: Vec<f64> = Vec::new();
 
     let limit = if keep == 0 { rows.len() } else { keep.min(rows.len()) };
     rows.truncate(limit);
@@ -432,6 +442,9 @@ pub fn hough_transform_from_core(
         out.extend_from_slice(&[] as &[f64]); // no voting pairs
         out.push(0.0); // pair count
         out.extend_from_slice(&vec![0.0f64; nx]); // slope profile (zeros)
+        out.push(count as f64); // prepared count
+        out.extend_from_slice(&used_points); // all zero: no pair could vote
+        out.extend_from_slice(&voting_points); // empty: no pair could vote
         return out;
     }
 
@@ -439,15 +452,18 @@ pub fn hough_transform_from_core(
     let mut mass = Vec::with_capacity(count);
     let mut defect = Vec::with_capacity(count);
     let mut intensity = Vec::with_capacity(count);
-    for (m, d, i) in rows {
+    let mut orig = Vec::with_capacity(count);
+    for (m, d, i, o) in rows {
         mass.push(m);
         defect.push(d);
         intensity.push(i);
+        orig.push(o);
     }
 
     // Accumulate
     let mut grid = vec![0.0f64; nx * ny];
     let mut voting = Vec::with_capacity(count.saturating_mul(8));
+    voting_points.reserve(count.saturating_mul(16));
     let mut used = 0.0f64;
     let slope_span = slope_max - slope_min;
     let intercept_span = intercept_max - intercept_min;
@@ -480,9 +496,13 @@ pub fn hough_transform_from_core(
                 continue;
             }
             used += 1.0;
+            used_points[orig[i]] = 1.0;
+            used_points[orig[j]] = 1.0;
 
             voting.push(slope);
             voting.push(dm);
+            voting_points.push(orig[i] as f64);
+            voting_points.push(orig[j] as f64);
 
             let u = (slope - slope_min) / slope_span * (nx - 1) as f64;
             let v = (intercept - intercept_min) / intercept_span * (ny - 1) as f64;
@@ -522,6 +542,9 @@ pub fn hough_transform_from_core(
         out.extend_from_slice(&voting);
         out.push((voting.len() / 2) as f64);
         out.extend_from_slice(&vec![0.0f64; nx]); // slope profile placeholder
+        out.push(count as f64); // prepared count
+        out.extend_from_slice(&used_points);
+        out.extend_from_slice(&voting_points);
         return out;
     }
 
@@ -541,6 +564,9 @@ pub fn hough_transform_from_core(
         out.extend_from_slice(&voting);
         out.push((voting.len() / 2) as f64);
         out.extend_from_slice(&vec![0.0f64; nx]);
+        out.push(count as f64); // prepared count
+        out.extend_from_slice(&used_points);
+        out.extend_from_slice(&voting_points);
         return out;
     }
     let occupied = occupied;
@@ -649,6 +675,9 @@ pub fn hough_transform_from_core(
     out.extend_from_slice(&voting);
     out.push((voting.len() / 2) as f64);
     out.extend_from_slice(&slope_profile);
+    out.push(count as f64); // prepared count
+    out.extend_from_slice(&used_points);
+    out.extend_from_slice(&voting_points);
 
     out
 }

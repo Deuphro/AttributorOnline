@@ -296,13 +296,16 @@ async houghTransform({core,params}){
            nothing outside this function reads the raw array. */
         const cells=nx*ny
         const unpack=(flat)=>{
-            const count=flat[cells+4]??0
+            const count=Math.trunc(flat[cells+4]??0)
             /* TWO COMPONENTS PER PAIR, `(slope, dm)`. Copied rather than a
                subarray view: the transfer list below is allowed to hand over an
                owned buffer, and a view of `flat` is not one. */
             const pairs=flat.slice(cells+5,cells+5+2*count)
-            /* Slope profile (column sums) at the end: nx values. */
-            const slopeProfile=flat.slice(cells+5+2*count, cells+5+2*count+nx)
+            /* Slope profile (column sums) sits AFTER the pairs AND their own
+               count: skipping that count is what keeps column 0 from reading
+               the pair count as a vote total. */
+            const profileStart=cells+5+2*count+1
+            const slopeProfile=flat.slice(profileStart, profileStart+nx)
             return {
                 grid:flat.slice(0,cells),
                 count,
@@ -311,6 +314,7 @@ async houghTransform({core,params}){
             }
         }
         const flat=Float64Array.from(core??[])
+        const pointCount=Math.floor(flat.length/2)
         try{
             await ensureWasm()
             if(typeof rust.hough_transform_from_core!=="function"){
@@ -318,6 +322,8 @@ async houghTransform({core,params}){
             }
  const empty={grid:new Float64Array(nx*ny),count:0,prepared:0,pairs:new Float64Array(0),
                 slopeProfile:new Float64Array(nx),
+                usedMask:new Float64Array(pointCount),
+                pairPoints:new Float64Array(0),
                 bounds:[slopeMin,slopeMax,interceptMin,interceptMax]}
             const grid=toFloat64(rust.hough_transform_from_core(
                 flat,nx,ny,keep,
@@ -336,12 +342,24 @@ async houghTransform({core,params}){
                 throw new Error(`hough_transform_from_core returned ${grid.length} values, expected at least `+
                     `${nx*ny+6} — stale pkg build? (the voting pairs are missing)`)
             }
-            const survivors=grid[nx*ny+5+2*Math.trunc(grid[nx*ny+4])]??0
-            if(grid.length!==nx*ny+5+2*survivors+1+nx){
+            const survivors=Math.trunc(grid[nx*ny+5+2*Math.trunc(grid[nx*ny+4])]??0)
+            /* NEW TAIL: after the slope profile come the prepared count, the
+               per-original-point used mask (length pointCount), and the ORIGINAL
+               point indices of each voting pair (2 per pair, same order as the
+               `(slope, dm)` records). A build that predates the mask ends at
+               pairCount+1+nx and is refused here so the caller never receives a
+               silently truncated proof. */
+            const profileStart=nx*ny+5+2*survivors+1
+            const maskStart=profileStart+nx+1
+            const pairPointsStart=maskStart+pointCount
+            if(grid.length!==pairPointsStart+2*survivors){
                 throw new Error(`hough_transform_from_core says ${survivors} pairs but carries `+
-                    `${(grid.length-nx*ny-6-nx)/2} — the tail does not match its own count`)
+                    `${grid.length} values instead of ${pairPointsStart+2*survivors} — stale pkg build?`)
             }
-            return {...unpack(grid),prepared:Math.trunc(grid[cells+4]??0),
+            const prepared=Math.trunc(grid[profileStart+nx]??0)
+            return {...unpack(grid),prepared,
+                usedMask:grid.slice(maskStart,maskStart+pointCount),
+                pairPoints:grid.slice(pairPointsStart,pairPointsStart+2*survivors),
                 bounds:[slopeMin,slopeMax,interceptMin,interceptMax]}
         }catch(err){
             console.warn("[kernelWorker] rust hough unavailable, JS fallback:",err)
@@ -350,10 +368,11 @@ async houghTransform({core,params}){
             if(!count||count<2){
                 return {...empty}
             }
+            const mass=prepared.slice(0,count)
+            const defect=prepared.slice(count,count*2)
+            const intensity=prepared.slice(count*2,count*3)
             const grid=houghTransformJS(
-                prepared.slice(0,count),
-                prepared.slice(count,count*2),
-                prepared.slice(count*2,count*3),
+                mass,defect,intensity,
                 nx,ny,slopeMin,slopeMax,interceptMin,interceptMax,
                 neighbours,bandwidth
             )
@@ -364,8 +383,11 @@ async houghTransform({core,params}){
                     slopeProfile[ix]+=grid[iy*nx+ix]
                 }
             }
+            const evidence=houghVotingEvidenceJS(flat,keep,mass,defect,intensity,
+                slopeMin,slopeMax,interceptMin,interceptMax)
             return {...unpack(grid),prepared:count,
-                bounds:[slopeMin,slopeMax,interceptMin,interceptMax],slopeProfile}
+                bounds:[slopeMin,slopeMax,interceptMin,interceptMax],slopeProfile,
+                usedMask:evidence.usedMask,pairPoints:evidence.pairPoints}
         }
     },
     async barycentric({compositions,n,k}){
@@ -1017,6 +1039,64 @@ function houghPrepareJS(core,keep){
     }
     out[rows.length*3]=rows.length
     return out
+}
+
+/* The ORIGINAL indices of the prepared peaks, in the same sorted order
+   houghPrepareJS keeps. Stable sort mirrors the Rust `sort_by`, so equal masses
+   map back to the caller's core in the same order on both sides. */
+function houghOriginalIndicesJS(core,keep){
+    const n=Math.floor((core?.length??0)/2)
+    if(n===0) return new Int32Array(0)
+    const rows=[]
+    for(let i=0;i<n;i++){
+        const mass=core[i]
+        const intensity=core[n+i]
+        if(!Number.isFinite(mass)||mass<=0||!Number.isFinite(intensity)) continue
+        rows.push([mass,i])
+    }
+    rows.sort((a,b)=>a[0]-b[0])
+    const limit=keep>0?Math.min(keep,rows.length):rows.length
+    const out=new Int32Array(limit)
+    for(let i=0;i<limit;i++) out[i]=rows[i][1]
+    return out
+}
+
+/* The voting evidence of ORIGINAL core points. It is the JS twin of the mask
+   and pair endpoints appended by hough_transform_from_core in Rust, aligned
+   with the caller's core (not with the mass sort): usedMask marks every point
+   that belongs to at least one voting pair, pairPoints lists each voting pair's
+   two ORIGINAL point indices in the same order as the `(slope, dm)` records.
+   Only the fallback path needs it: the Rust kernel already returns both. */
+function houghVotingEvidenceJS(core,keep,mass,defect,intensity,slopeMin,slopeMax,interceptMin,interceptMax){
+    const n=Math.floor((core?.length??0)/2)
+    const mask=new Float64Array(n)
+    const pairPoints=[]
+    const count=mass.length
+    if(count<2) return {usedMask:mask,pairPoints:new Float64Array(0)}
+    const orig=houghOriginalIndicesJS(core,keep)
+    if(orig.length!==count) return {usedMask:mask,pairPoints:new Float64Array(0)}
+    if(!(slopeMax>slopeMin)||!(interceptMax>interceptMin)) return {usedMask:mask,pairPoints:new Float64Array(0)}
+    if(!Number.isFinite(slopeMin)||!Number.isFinite(slopeMax)||
+       !Number.isFinite(interceptMin)||!Number.isFinite(interceptMax)) return {usedMask:mask,pairPoints:new Float64Array(0)}
+    for(let i=0;i<count;i++){
+        for(let j=i+1;j<count;j++){
+            const dm=mass[j]-mass[i]
+            if(dm===0||!Number.isFinite(dm)) continue
+            const dd=defect[j]-defect[i]
+            if(!Number.isFinite(dd)) continue
+            const slope=dd/dm
+            const intercept=defect[i]-slope*mass[i]
+            if(!Number.isFinite(slope)||!Number.isFinite(intercept)) continue
+            if(slope<slopeMin||slope>slopeMax||intercept<interceptMin||intercept>interceptMax) continue
+            const wi=intensity[i], wj=intensity[j]
+            if(!Number.isFinite(wi)||!Number.isFinite(wj)) continue
+            if(!(wi+wj>0)) continue
+            mask[orig[i]]=1
+            mask[orig[j]]=1
+            pairPoints.push(orig[i],orig[j])
+        }
+    }
+    return {usedMask:mask,pairPoints:Float64Array.from(pairPoints)}
 }
 
 /* Every pair votes, weighted by the cumulated intensity of its two points, and

@@ -74,11 +74,13 @@ export class HoughTransformNode extends NodeWithRightAccordionGraph{
     static menuTitle="Hough Transform"
     static socketTypes={
         inputs:[SOCKET.WAVE],
-        outputs:[SOCKET.WAVE]
+        outputs:[SOCKET.FORMULA_COLLECTION,SOCKET.WAVE,SOCKET.WAVE]
     }
     constructor(title,origin,destinationFlow,position={x:180,y:10}){
-        //one multiplexed input, one grid output
-        super(title,[[]],[[]],origin,destinationFlow,position)
+        //one multiplexed input, three outputs: the 2nd-order collections, the
+        //pattern points (pairs supporting the selected 2nd-order patterns) and
+        //the points outside those pairs
+        super(title,[[]],[[],[],[]],origin,destinationFlow,position)
         this.status="floating"
         /* grid sizes, how tall the surface is drawn, and which colormap.
            Plain numbers on `parameters` because serializeState() owns them. */
@@ -128,7 +130,15 @@ export class HoughTransformNode extends NodeWithRightAccordionGraph{
         this.surface=null
         this.collectedWaves=[]
         this.lastAnswer=null
+        this._lastNetworkCore=null
         this.detection=[]
+        /* LE RAPPORT QUANTITATIF DES POINTS DE MOTIFS : combien des points
+           d'entrée (et de leur intensité) appartiennent aux paires identifiées
+           comme les motifs de 2nd ordre sélectionnés à la sortie 0, et combien
+           restent hors de ces paires. Recalculé à chaque résolution et à chaque
+           changement de seuil, lu par renderReadout et inscrit dans les
+           métadonnées des deux sorties de points. */
+        this.networkReport=null
         /* LE SEUIL DE SÉLECTION DU GRAPHE DE SCORE : null = suivre l'Otsu
            (ce que les données devinent), une valeur = la main de l'utilisateur
            posée en glissant la barre verte. Champ d'instance, PAS persisté :
@@ -144,7 +154,9 @@ export class HoughTransformNode extends NodeWithRightAccordionGraph{
         const inputAnchors=this.DOMelt.querySelectorAll('.input.anchor')
         if(inputAnchors[0]) inputAnchors[0].innerHTML='<title>Input: one or more XY waves (X=mass, Y=intensity), accumulated together</title>'
         const outputAnchors=this.DOMelt.querySelectorAll('.output.anchor')
-        if(outputAnchors[0]) outputAnchors[0].innerHTML='<title>Output: one grid wave [x, y, z] on [-1,1]^2</title>'
+        if(outputAnchors[0]) outputAnchors[0].innerHTML='<title>Output: the 2nd-order FormulaCollection selected above the threshold</title>'
+        if(outputAnchors[1]) outputAnchors[1].innerHTML='<title>Output: measurement points used by the Hough network — peaks that belong to at least one pair voting inside the domain (one XY wave per input wave)</title>'
+        if(outputAnchors[2]) outputAnchors[2].innerHTML='<title>Output: measurement points not taken by the Hough network — dropped by prepare/keep or never part of a voting pair (one XY wave per input wave)</title>'
     }
     /* THE 3D PLOT IS THE ONLY ONE THIS NODE HAS. Declared here rather than
        created after super.registered(): the base class would otherwise open a
@@ -431,10 +443,19 @@ export class HoughTransformNode extends NodeWithRightAccordionGraph{
             `inputs accumulated: ${this.collectedWaves.length}`,
             `peaks fed: ${this.surface.prepared} of ${this.surface.points} points`,
             `pairs voting: ${this.surface.pairs} — one line through each couple of peaks`,
+        ]
+        const report=this.networkReport
+        if(report){
+            const pct=value=>Number.isFinite(value)?`${(value*100).toFixed(2)} %`:"n/a"
+            lines.push(`pattern points: ${report.networkPoints}/${report.inputPoints} (${pct(report.pointFraction)}) — excluded ${report.excludedPoints} (${pct(report.excludedPointFraction)})`)
+            lines.push(`pattern intensity: ${pct(report.intensityFraction)} of input — excluded ${pct(report.excludedIntensityFraction)} (input sum ${report.inputIntensity.toPrecision(4)})`)
+            lines.push(`pattern pairs: ${report.patternPairs}/${report.pairs} voting pairs — patterns selected: ${report.selectedPatterns}`)
+        }
+        lines.push(
             `kernel: keep ${this.parameters.keep||"all"}, ${this.parameters.neighbours} neighbours, bandwidth ${this.parameters.bandwidth}`,
             `elements: ${this.detection?.length??0} signature(s) over charges ${(this.parameters.signatureCharges??[1]).join(", ")}`,
             `domain: slope [${this.surface.bounds[0]}, ${this.surface.bounds[1]}] intercept [${this.surface.bounds[2]}, ${this.surface.bounds[3]}]`
-        ]
+        )
         if(this.collectedWaves.length&&!this.kernelErrors.length&&this.surface.prepared<2){
             lines.push("refused: fewer than 2 usable peaks — the zeros are the kernel's answer, not a relation")
         }
@@ -1188,6 +1209,7 @@ Why this and not a peak list: the accumulator's peak in slope is the
     /* Fast update of 2nd order output + child resolve, without re-running Hough transform. */
     async updateSecondOrderOutput(){
         this.outputs[0] = await this.buildSecondOrderOutput()
+        this.buildNetworkOutputs(this.lastAnswer,this._lastNetworkCore)
         this.resolveChildren()
     }
     updateThresholdReadout2(){
@@ -1215,12 +1237,14 @@ Why this and not a peak list: the accumulator's peak in slope is the
         this.collectInputWaves()
         const run=++this.resolveRun
         this.kernelErrors=[]
+        const core=this.collectedWaves.length?this.houghCore():new Float64Array(0)
+        this._lastNetworkCore=core
         let answer=null
         if(this.collectedWaves.length){
             const {nx,ny}=this.gridSize()
             try{
                 answer=await computePool.run("houghTransform",{
-                    core:this.houghCore(),
+                    core,
                     params:{nx,ny,keep:Math.max(0,Math.trunc(this.parameters.keep)||0),
                         neighbours:Math.max(2,Math.trunc(this.parameters.neighbours)||12),
                         bandwidth:Number(this.parameters.bandwidth)||2,
@@ -1285,6 +1309,155 @@ Why this and not a peak list: the accumulator's peak in slope is the
         this.applySecondOrderRules()
         /* Output selected 2nd order patterns as a FormulaCollection */
         this.outputs[0] = await this.buildSecondOrderOutput()
+        /* LES DEUX SORTIES DE POINTS et le rapport : les paires qui soutiennent
+           les motifs sélectionnés à la sortie 0, et le complément. Calculés
+           APRÈS le seuil 2nd ordre, et recalculés par updateSecondOrderOutput
+           à chaque changement de seuil. */
+        this.buildNetworkOutputs(this.lastAnswer,core)
+        this.renderReadout()
+    }
+    /* THE TWO POINT OUTPUTS AND THE QUANTITATIVE REPORT.
+
+       Output 1 = input points that belong to the pairs identified as the
+       2nd-order patterns emitted at output 0. A voting pair supports a selected
+       pattern when its mass difference dm is within 0.01 Da of that pattern's
+       candidate mass — the same tolerance scoreSecondOrder used to count the
+       row. Only the two ORIGINAL point indices of each matching voting pair are
+       marked, so this is not the whole voting network.
+
+       Output 2 = every other input point: dropped by prepare (invalid mass or
+       intensity, or cut by `keep`), or kept but in no pair supporting a selected
+       pattern. Written per input wave, in the input order, with the input's own
+       labels so a downstream plot keeps the axis meanings. The two sets
+       PARTITION the input points — the report is computed from the same mask,
+       so counts and intensity sums add up to the input totals. */
+    buildNetworkOutputs(answer,core){
+        const totalPoints=Math.floor((core?.length??0)/2)||0
+        const pairRecords=answer?.pairs instanceof Float64Array?answer.pairs
+            :Float64Array.from(answer?.pairs??[])
+        const pairPoints=answer?.pairPoints instanceof Float64Array?answer.pairPoints
+            :Float64Array.from(answer?.pairPoints??[])
+        const alignedPairs=pairPoints.length>0&&pairPoints.length===pairRecords.length
+        const cached=this._scoreOverlay2
+        const selected=cached&&Number.isFinite(cached.threshold)&&this.detection2?.length
+            ?cached.rows.filter(r=>Number.isFinite(r.score)&&r.score>=cached.threshold)
+            :[]
+        const selectedMasses=[...new Set(selected.map(r=>Number(r.mass))
+            .filter(m=>Number.isFinite(m)))]
+        const mask=new Float64Array(totalPoints)
+        let patternPairs=0
+        if(alignedPairs&&selectedMasses.length){
+            const dmTol=0.01
+            const bins=new Set()
+            for(const mass of selectedMasses){
+                const bin=Math.round(mass*100)
+                bins.add(bin-1); bins.add(bin); bins.add(bin+1)
+            }
+            const pairCount=Math.floor(pairRecords.length/2)
+            for(let k=0;k<pairCount;k++){
+                const dm=pairRecords[2*k+1]
+                if(!Number.isFinite(dm)||!bins.has(Math.round(dm*100))) continue
+                let hit=false
+                for(const mass of selectedMasses){
+                    if(Math.abs(dm-mass)<=dmTol){hit=true;break}
+                }
+                if(!hit) continue
+                patternPairs++
+                const a=Math.trunc(pairPoints[2*k])
+                const b=Math.trunc(pairPoints[2*k+1])
+                if(a>=0&&a<totalPoints) mask[a]=1
+                if(b>=0&&b<totalPoints) mask[b]=1
+            }
+        }
+        let inputIntensity=0
+        let networkIntensity=0
+        let networkPoints=0
+        for(let p=0;p<totalPoints;p++){
+            const y=core[totalPoints+p]
+            const value=Number.isFinite(y)?y:0
+            inputIntensity+=value
+            if(mask[p]>0){
+                networkPoints++
+                networkIntensity+=value
+            }
+        }
+        const excludedPoints=totalPoints-networkPoints
+        const excludedIntensity=inputIntensity-networkIntensity
+        const fraction=(part,whole)=>whole>0?part/whole:null
+        const prepared=Math.trunc(Number(answer?.prepared))||0
+        this.networkReport={
+            inputPoints:totalPoints,
+            networkPoints,
+            excludedPoints,
+            inputIntensity,
+            networkIntensity,
+            excludedIntensity,
+            pointFraction:fraction(networkPoints,totalPoints),
+            excludedPointFraction:fraction(excludedPoints,totalPoints),
+            intensityFraction:fraction(networkIntensity,inputIntensity),
+            excludedIntensityFraction:fraction(excludedIntensity,inputIntensity),
+            prepared,
+            pairs:Math.trunc(Number(answer?.count))||0,
+            patternPairs,
+            selectedPatterns:selected.length
+        }
+        const usedWaves=[]
+        const excludedWaves=[]
+        let offset=0
+        for(const source of this.collectedWaves){
+            const n=Math.floor(source.core.length/2)
+            const labels=Wave.normalizeLabels(source.labels,["mass","intensity"])
+            const sourceName=source.metadata?.sourceName??source.metadata?.sourceWave??source.metadata?.title??`input ${usedWaves.length+excludedWaves.length}`
+            const usedX=[],usedY=[],excludedX=[],excludedY=[]
+            let waveIntensity=0
+            let waveNetworkIntensity=0
+            for(let i=0;i<n;i++){
+                const x=source.core[i]
+                const y=source.core[n+i]
+                const value=Number.isFinite(y)?y:0
+                waveIntensity+=value
+                if(mask[offset+i]>0){
+                    usedX.push(x); usedY.push(y)
+                    waveNetworkIntensity+=value
+                }else{
+                    excludedX.push(x); excludedY.push(y)
+                }
+            }
+            const makeWave=(xs,ys,role,selectedCount,selectedIntensity)=>{
+                if(!xs.length) return null
+                const wave=Wave.fromCoordinates(
+                    Float64Array.from(xs),
+                    Float64Array.from(ys),
+                    {
+                        title:`${this.title} (${role})`,
+                        houghRole:role,
+                        sourceName,
+                        sourceWave:source.metadata?.title??null,
+                        inputPoints:n,
+                        selectedPoints:selectedCount,
+                        selectedPointFraction:fraction(selectedCount,n),
+                        selectedIntensityFraction:fraction(selectedIntensity,waveIntensity),
+                        networkPoints,
+                        inputPointsTotal:totalPoints,
+                        networkPointFraction:this.networkReport.pointFraction,
+                        networkIntensityFraction:this.networkReport.intensityFraction,
+                        selectedPatterns:selected.length,
+                        patternPairs
+                    },
+                    labels
+                )
+                wave.touch()
+                return wave
+            }
+            const usedWave=makeWave(usedX,usedY,"pattern points",usedX.length,waveNetworkIntensity)
+            if(usedWave) usedWaves.push(usedWave)
+            const excludedWave=makeWave(excludedX,excludedY,"excluded points",
+                excludedX.length,waveIntensity-waveNetworkIntensity)
+            if(excludedWave) excludedWaves.push(excludedWave)
+            offset+=n
+        }
+        this.outputs[1]=usedWaves
+        this.outputs[2]=excludedWaves
         this.renderReadout()
     }
     /* ONE FLAT [masses…, intensities…] CORE — the layout `houghPrepare` splits
@@ -1446,7 +1619,12 @@ in half. A single XY wave is already columnar that way, but concatenating
                 intercept:[this.parameters.interceptMin??null,this.parameters.interceptMax??null]
             },
             result:{
-                detections:Array.isArray(this.detection)?this.detection.length:null
+                detections:Array.isArray(this.detection)?this.detection.length:null,
+                inputPoints:this.networkReport?.inputPoints??null,
+                networkPoints:this.networkReport?.networkPoints??null,
+                excludedPoints:this.networkReport?.excludedPoints??null,
+                pointFraction:this.networkReport?.pointFraction??null,
+                intensityFraction:this.networkReport?.intensityFraction??null
             }
         }
     }
