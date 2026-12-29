@@ -293,6 +293,16 @@ export function calibration_fit_2d(measured_mz: Float64Array, intensity: Float64
  */
 export function classify_persistence_0d(births: Float64Array, deaths: Float64Array, points_x: Float64Array, points_y: Float64Array, points_index: Float64Array, slope: number, integrated_mass: Float64Array, centroid_x: Float64Array): PersistenceClassification;
 
+export function comparison_agglomerative(distances: Float64Array, n: number, linkage: number): Float64Array;
+
+export function comparison_barycentric(rows: Float64Array, n_rows: number, n_cols: number): Float64Array;
+
+export function comparison_pairwise(rows: Float64Array, n_rows: number, n_cols: number, metric: number): Float64Array;
+
+export function comparison_pca(data: Float64Array, n_samples: number, n_features: number, n_components: number, standardize: boolean): Float64Array;
+
+export function comparison_rebin(xs: Float64Array, ys: Float64Array, offsets: Uint32Array, requested_width: number, requested_min_x: number, requested_max_x: number): Float64Array;
+
 export function compute(a: number, b: number): number;
 
 /**
@@ -599,6 +609,11 @@ export interface InitOutput {
     readonly calibrationfitresult_coeffs: (a: number) => [number, number];
     readonly calibrationfitresult_rmse: (a: number) => number;
     readonly classify_persistence_0d: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => number;
+    readonly comparison_agglomerative: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly comparison_barycentric: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly comparison_pairwise: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly comparison_pca: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly comparison_rebin: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly compute: (a: number, b: number) => number;
     readonly crible_heap: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly crible_mixed_radix: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: any) => [number, number, number, number];

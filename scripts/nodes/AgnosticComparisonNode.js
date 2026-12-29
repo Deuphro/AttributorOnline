@@ -5,8 +5,8 @@ import {SOCKET} from "../socketTypes.js"
 import {CE,stylize} from "../util.js"
 import {wavesFromInput} from "../utils/index.js"
 import {gaussianEllipse} from "../emGmm.js"
+import {computePool} from "../workerPool.js"
 import {
-    analyzeComparison,
     extractWaveSeries,
     COMPARISON_METRICS,
     COMPARISON_LINKAGES,
@@ -57,6 +57,7 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
         this.parameters.gmmClusters=0
         this.parameters.view="rebinned"
         this.status="floating"
+        this.error=null
         this.result=null
         this.skippedInputs=0
         this.skippedInputReasons={nonWaveValue:0,unsupportedShape:0,noFinitePoints:0}
@@ -91,6 +92,7 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
         }
         const run=++this.resolveRun
         this.status="pending"
+        this.error=null
         this.renderInspector()
         this.resolveTimer=setTimeout(()=>{
             this.resolveTimer=null
@@ -120,6 +122,7 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
         }
         if(!extracted.series.length){
             this.result=null
+            this.error=null
             this.status="floating"
             if(this.graph){
                 this.graph.setTraces([])
@@ -128,18 +131,49 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
             this.renderInspector()
             return
         }
-        const result=analyzeComparison(extracted.series,{
-            binWidth:this.parameters.binWidth,
-            metric:this.parameters.metric,
-            linkage:this.parameters.linkage,
-            standardize:this.parameters.standardize,
-            gmmClusters:this.parameters.gmmClusters
-        })
-        if(run!==this.resolveRun) return
-        this.result=result
-        this.status="resolved"
-        this.drawView()
-        this.renderInspector()
+        try{
+            const totalPoints=extracted.series.reduce((sum,entry)=>sum+entry.pointCount,0)
+            if(totalPoints>0xffffffff) throw new RangeError("comparison inputs exceed the worker index limit")
+            const xs=new Float64Array(totalPoints)
+            const ys=new Float64Array(totalPoints)
+            const offsets=new Uint32Array(extracted.series.length+1)
+            let offset=0
+            for(let index=0;index<extracted.series.length;index++){
+                const entry=extracted.series[index]
+                xs.set(entry.x,offset)
+                ys.set(entry.y,offset)
+                offset+=entry.pointCount
+                offsets[index+1]=offset
+            }
+            const result=await computePool.run("agnosticComparison",{
+                xs,ys,offsets,
+                labels:extracted.series.map(entry=>entry.label),
+                options:{
+                    binWidth:this.parameters.binWidth,
+                    metric:this.parameters.metric,
+                    linkage:this.parameters.linkage,
+                    standardize:this.parameters.standardize,
+                    gmmClusters:this.parameters.gmmClusters
+                }
+            },[xs.buffer,ys.buffer,offsets.buffer])
+            if(run!==this.resolveRun) return
+            result.series=extracted.series
+            this.result=result
+            this.error=null
+            this.status="resolved"
+            this.drawView()
+            this.renderInspector()
+        }catch(error){
+            if(run!==this.resolveRun) return
+            this.result=null
+            this.error=error instanceof Error?error.message:String(error)
+            this.status="error"
+            if(this.graph){
+                this.graph.setTraces([])
+                this.graph.drawGraph()
+            }
+            this.renderInspector()
+        }
     }
 
     restoreAfterImport(){
@@ -682,7 +716,11 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
             ?Array.from(result.rowSums??[]).map((sum,index)=>({sum,index})).filter(entry=>!(entry.sum>0))
             :[]
         if(!result){
-            status.textContent=this.status==="pending"?"computing...":"no XY wave input"
+            status.textContent=this.status==="pending"
+                ?"computing..."
+                :this.status==="error"
+                    ?`comparison failed: ${this.error}`
+                    :"no XY wave input"
         }else{
             status.textContent=
                 `${result.nSeries} input(s), ${result.nBins} bin(s)`+

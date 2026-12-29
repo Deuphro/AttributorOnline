@@ -12,10 +12,12 @@ import {
     similarityFromDistance,
     pairwiseComparison,
     agglomerativeTree,
+    agglomerativeTreeFromMerges,
     layoutClusterTree,
     pcaDual,
     analyzeComparison
 } from "./comparison.js"
+import {computePool} from "./workerPool.js"
 
 const near=(actual,expected,epsilon=1e-9)=>{
     assert.ok(Math.abs(actual-expected)<=epsilon,`expected ${actual} to be within ${epsilon} of ${expected}`)
@@ -144,6 +146,16 @@ test("agglomerativeTree merges nearest profiles first and layout exposes every l
     assert.equal(layout.height,60)
 })
 
+test("agglomerativeTreeFromMerges reconstructs the Rust merge contract",()=>{
+    const tree=agglomerativeTreeFromMerges(["a","b","c"],Float64Array.from([
+        0,1,0.1,2,
+        2,3,0.85,3
+    ]),3)
+    assert.equal(tree.size,3)
+    assert.equal(tree.children[1].height,0.1)
+    assert.deepEqual(tree.children[1].members,[0,1])
+})
+
 test("pcaDual gives the same leading direction and variance in the covariance and Gram branches",()=>{
     const twoD=Float64Array.from([
         -2,0, 2,0, 0,0, 0,0
@@ -216,4 +228,23 @@ test("analyzeComparison exposes up to six PCA components for both spectra and X 
     assert.equal(result.pcaBins.nComponents,6)
     assert.equal(result.pcaEntries.scores.length,8*6)
     assert.equal(result.pcaBins.scores.length,7*6)
+})
+
+test("worker-pool comparison fallback preserves the flattened inputs and analysis shape",async()=>{
+    const inputs=[
+        series("A",[0,1,2,3],[10,0,0,0]),
+        series("B",[0,1,2,3],[10,0,0,0]),
+        series("C",[0,1,2,3],[0,0,0,10])
+    ]
+    const xs=Float64Array.from(inputs.flatMap(entry=>Array.from(entry.x)))
+    const ys=Float64Array.from(inputs.flatMap(entry=>Array.from(entry.y)))
+    const offsets=Uint32Array.from([0,4,8,12])
+    const result=await computePool.run("agnosticComparison",{
+        xs,ys,offsets,labels:inputs.map(entry=>entry.label),
+        options:{metric:"cosine",linkage:"average",gmmClusters:2,seed:7}
+    })
+    assert.deepEqual(Array.from(result.normalized),[1,0,1,0,0,1])
+    assert.equal(result.tree.size,3)
+    assert.equal(result.gmm.k,2)
+    assert.deepEqual(Array.from(xs),[0,1,2,3,0,1,2,3,0,1,2,3])
 })

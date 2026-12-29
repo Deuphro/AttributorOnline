@@ -5,6 +5,7 @@ mod attribution;
 mod barycentric;
 mod bruker;
 mod calibration;
+mod comparison;
 mod distribution_fit;
 mod emgmm;
 mod fkmd;
@@ -37,6 +38,10 @@ pub use attribution::{crible_heap, STRIDE};
 pub use forest::{forest_grow, Forest, EDGE_STRIDE};
 pub use fkmd::fkmd;
 pub use calibration::{calibration_fit, calibration_apply, CalibrationFitResult};
+pub use comparison::{
+    comparison_agglomerative, comparison_barycentric, comparison_pairwise, comparison_pca,
+    comparison_rebin,
+};
 pub use distribution_fit::{
     distribution_fit, distribution_fit_2d, DistributionFit2DResult, DistributionFitResult,
 };

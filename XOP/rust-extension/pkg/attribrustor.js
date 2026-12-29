@@ -1126,6 +1126,106 @@ export function classify_persistence_0d(births, deaths, points_x, points_y, poin
 }
 
 /**
+ * @param {Float64Array} distances
+ * @param {number} n
+ * @param {number} linkage
+ * @returns {Float64Array}
+ */
+export function comparison_agglomerative(distances, n, linkage) {
+    const ptr0 = passArrayF64ToWasm0(distances, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.comparison_agglomerative(ptr0, len0, n, linkage);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+    return v2;
+}
+
+/**
+ * @param {Float64Array} rows
+ * @param {number} n_rows
+ * @param {number} n_cols
+ * @returns {Float64Array}
+ */
+export function comparison_barycentric(rows, n_rows, n_cols) {
+    const ptr0 = passArrayF64ToWasm0(rows, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.comparison_barycentric(ptr0, len0, n_rows, n_cols);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+    return v2;
+}
+
+/**
+ * @param {Float64Array} rows
+ * @param {number} n_rows
+ * @param {number} n_cols
+ * @param {number} metric
+ * @returns {Float64Array}
+ */
+export function comparison_pairwise(rows, n_rows, n_cols, metric) {
+    const ptr0 = passArrayF64ToWasm0(rows, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.comparison_pairwise(ptr0, len0, n_rows, n_cols, metric);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+    return v2;
+}
+
+/**
+ * @param {Float64Array} data
+ * @param {number} n_samples
+ * @param {number} n_features
+ * @param {number} n_components
+ * @param {boolean} standardize
+ * @returns {Float64Array}
+ */
+export function comparison_pca(data, n_samples, n_features, n_components, standardize) {
+    const ptr0 = passArrayF64ToWasm0(data, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.comparison_pca(ptr0, len0, n_samples, n_features, n_components, standardize);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+    return v2;
+}
+
+/**
+ * @param {Float64Array} xs
+ * @param {Float64Array} ys
+ * @param {Uint32Array} offsets
+ * @param {number} requested_width
+ * @param {number} requested_min_x
+ * @param {number} requested_max_x
+ * @returns {Float64Array}
+ */
+export function comparison_rebin(xs, ys, offsets, requested_width, requested_min_x, requested_max_x) {
+    const ptr0 = passArrayF64ToWasm0(xs, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArrayF64ToWasm0(ys, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ptr2 = passArray32ToWasm0(offsets, wasm.__wbindgen_malloc);
+    const len2 = WASM_VECTOR_LEN;
+    const ret = wasm.comparison_rebin(ptr0, len0, ptr1, len1, ptr2, len2, requested_width, requested_min_x, requested_max_x);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v4 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+    return v4;
+}
+
+/**
  * @param {number} a
  * @param {number} b
  * @returns {number}

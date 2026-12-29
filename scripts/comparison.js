@@ -331,6 +331,42 @@ export function agglomerativeTree(labels,distances,n,linkage="average"){
     return active[0]
 }
 
+export function agglomerativeTreeFromMerges(labels,merges,n){
+    if(!n) return null
+    const clusters=new Map()
+    for(let index=0;index<n;index++){
+        clusters.set(index,{
+            id:`L${index}`,
+            leaf:true,
+            height:0,
+            size:1,
+            label:labels?.[index]??`item ${index+1}`,
+            members:[index],
+            originalIndex:index,
+            children:null
+        })
+    }
+    for(let index=0;index<n-1;index++){
+        const offset=index*4
+        const leftId=Math.trunc(merges[offset])
+        const rightId=Math.trunc(merges[offset+1])
+        const left=clusters.get(leftId)
+        const right=clusters.get(rightId)
+        if(!left||!right) throw new Error("invalid agglomerative merge output")
+        clusters.set(n+index,{
+            id:`N${n+index}`,
+            leaf:false,
+            height:merges[offset+2],
+            size:merges[offset+3],
+            label:`merge ${left.label}+${right.label}`,
+            members:[...left.members,...right.members],
+            originalIndex:null,
+            children:[left,right]
+        })
+    }
+    return clusters.get(2*n-2)??null
+}
+
 export function layoutClusterTree(tree,{width=600,leafGap=18}={}){
     if(!tree) return {leaves:[],nodes:[],links:[],width,height:0,maxHeight:0}
     const leaves=[]
@@ -571,6 +607,26 @@ export function pcaDual(data,nSamples,nFeatures,nComponents=2,{standardize=false
         nSamples,nFeatures,nComponents:k,totalVariance}
 }
 
+export function assembleComparisonResult(
+    list,options,rebinned,barycentric,pairwise,pcaEntries,pcaBins,gmm,merges=null
+){
+    const range=xRange(list)
+    const labels=list.map(entry=>entry.label)
+    const metric=COMPARISON_METRICS[options.metric]?options.metric:"cosine"
+    const linkage=COMPARISON_LINKAGES[options.linkage]?options.linkage:"average"
+    const tree=merges
+        ?agglomerativeTreeFromMerges(labels,merges,rebinned.nRows)
+        :agglomerativeTree(labels,pairwise.distances,rebinned.nRows,linkage)
+    const dendrogram=layoutClusterTree(tree,{width:560,leafGap:18})
+    return {
+        range,binWidth:rebinned.binWidth,minX:rebinned.minX,maxX:rebinned.maxX,series:list,
+        nSeries:rebinned.nRows,nBins:rebinned.nBins,centers:rebinned.centers,
+        rawRows:rebinned.rawRows,normalized:rebinned.rows,rowSums:rebinned.rowSums,
+        rebinned,barycentric,pairwise,metric,linkage,tree,dendrogram,
+        pcaEntries,pcaBins,gmm,standardize:Boolean(options.standardize)
+    }
+}
+
 export function analyzeComparison(series,options={}){
     const list=series??[]
     const range=xRange(list)
@@ -597,14 +653,10 @@ export function analyzeComparison(series,options={}){
         }
     }
     const rebinned=rebinAndNormalize(list,{minX,maxX,binWidth})
-    const {nRows,nBins,centers,rows,rowSums}=rebinned
-    const labels=list.map(entry=>entry.label)
+    const {nRows,nBins,rows}=rebinned
     const barycentric=barycentricProjection(rows,nRows,nBins)
     const metric=COMPARISON_METRICS[options.metric]?options.metric:"cosine"
-    const linkage=COMPARISON_LINKAGES[options.linkage]?options.linkage:"average"
     const pairwise=pairwiseComparison(rows,nRows,nBins,metric)
-    const tree=agglomerativeTree(labels,pairwise.distances,nRows,linkage)
-    const dendrogram=layoutClusterTree(tree,{width:560,leafGap:18})
     const standardize=Boolean(options.standardize)
     const pcaEntries=pcaDual(rows,nRows,nBins,MAX_PCA_COMPONENTS,{standardize})
     const transposed=new Float64Array(nBins*nRows)
@@ -633,11 +685,7 @@ export function analyzeComparison(series,options={}){
             gmm=null
         }
     }
-    return {
-        range,binWidth:rebinned.binWidth,minX,maxX,series:list,
-        nSeries:nRows,nBins,centers,rawRows:rebinned.rawRows,
-        normalized:rows,rowSums,rebinned,
-        barycentric,pairwise,metric,linkage,tree,dendrogram,
-        pcaEntries,pcaBins,gmm,standardize
-    }
+    return assembleComparisonResult(
+        list,options,rebinned,barycentric,pairwise,pcaEntries,pcaBins,gmm
+    )
 }

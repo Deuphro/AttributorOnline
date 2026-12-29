@@ -11,6 +11,11 @@ import {growForest} from "./forest.js"
 import {fitGmm2d,unpackGmm2dFlat} from "./emGmm.js"
 import {fitDistributionKernelJS} from "./distributionFitKernel.js"
 import {fitDistribution2DKernelJS} from "./distributionFit2DKernel.js"
+import {
+    analyzeComparison,
+    assembleComparisonResult,
+    xRange
+} from "./comparison.js"
 /* L'import mzML en deux étages: le noyau Rust (mzml_parse) scanne le XML et
    décode la base64 — le jumeau octet à octet de scripts/mzmlParse.js — puis
    finishSpectra décode les nombres en Float64Array. CE décodage n'existe
@@ -30,6 +35,8 @@ const MIN_LOG_BINS=8
 // anything at run time, and a value read from one side would be a value the
 // other side could disagree with. A test checks the two against each other.
 const ATTRIBUTION_STRIDE=4
+const COMPARISON_METRIC_IDS={cosine:0,bray:1,hellinger:2,euclidean:3}
+const COMPARISON_LINKAGE_IDS={average:0,complete:1,single:2}
 function ensureWasm(){
     if(!wasmReady){
         wasmReady=init()
@@ -37,7 +44,136 @@ function ensureWasm(){
     return wasmReady
 }
 
+function unpackComparisonRebin(flat){
+    const minX=flat[0],maxX=flat[1],minGap=flat[2],autoBinWidth=flat[3]
+    const binWidth=flat[4],points=flat[5],unique=flat[6]
+    const nRows=flat[7],nBins=flat[8],requestedBins=flat[9]
+    let offset=10
+    const centers=flat.slice(offset,offset+nBins)
+    offset+=nBins
+    const matrixLength=nRows*nBins
+    const rawRows=flat.slice(offset,offset+matrixLength)
+    offset+=matrixLength
+    const rows=flat.slice(offset,offset+matrixLength)
+    offset+=matrixLength
+    const sums=flat.slice(offset,offset+nRows)
+    offset+=nRows
+    const rowSums=flat.slice(offset,offset+nRows)
+    return {
+        minX,maxX,binWidth,nRows,nBins,requestedBins,centers,rawRows,rows,sums,rowSums,
+        points,unique,autoBinWidth,minGap
+    }
+}
+
+function unpackComparisonPca(flat){
+    const nSamples=flat[0],nFeatures=flat[1],nComponents=flat[2],totalVariance=flat[3]
+    let offset=4
+    const scores=flat.slice(offset,offset+nSamples*nComponents)
+    offset+=scores.length
+    const components=flat.slice(offset,offset+nFeatures*nComponents)
+    offset+=components.length
+    const explained=flat.slice(offset,offset+nComponents)
+    offset+=explained.length
+    const explainedRatio=flat.slice(offset,offset+nComponents)
+    offset+=explainedRatio.length
+    const means=flat.slice(offset,offset+nFeatures)
+    offset+=means.length
+    const stds=flat.slice(offset,offset+nFeatures)
+    return {
+        scores,components,explained,explainedRatio,means,stds,
+        nSamples,nFeatures,nComponents,totalVariance
+    }
+}
+
 const kernels={
+    async agnosticComparison({xs,ys,offsets,labels,options={}}){
+        const series=labels.map((label,index)=>{
+            const start=offsets[index],end=offsets[index+1]
+            return {label,x:xs.subarray(start,end),y:ys.subarray(start,end)}
+        })
+        try{
+            const range=xRange(series)
+            if(!series.length||range.minX===null) return analyzeComparison(series,options)
+            const minX=Number.isFinite(options.minX)?options.minX:range.minX
+            const maxX=Number.isFinite(options.maxX)?options.maxX:range.maxX
+            if(!(maxX>minX)) return analyzeComparison(series,options)
+            const requestedWidth=Number(options.binWidth)
+            const binWidth=Number.isFinite(requestedWidth)&&requestedWidth>0
+                ?requestedWidth
+                :range.autoBinWidth
+            await ensureWasm()
+            const requiredFunctions=[
+                "comparison_rebin","comparison_barycentric","comparison_pairwise",
+                "comparison_agglomerative","comparison_pca"
+            ]
+            if(requiredFunctions.some(name=>typeof rust[name]!=="function")){
+                throw new Error("Rust comparison kernels are missing (stale pkg build?)")
+            }
+            const rebinned=unpackComparisonRebin(rust.comparison_rebin(
+                xs,ys,offsets,binWidth,minX,maxX
+            ))
+            const nRows=rebinned.nRows,nBins=rebinned.nBins
+            const barycentricFlat=rust.comparison_barycentric(rebinned.rows,nRows,nBins)
+            const barycentric={
+                points:barycentricFlat.slice(0,nRows*2),
+                poles:barycentricFlat.slice(nRows*2),
+                nRows,nCols:nBins
+            }
+            const metric=COMPARISON_METRIC_IDS[options.metric]??0
+            const pairwiseFlat=rust.comparison_pairwise(rebinned.rows,nRows,nBins,metric)
+            const matrixLength=nRows*nRows
+            const pairwise={
+                distances:pairwiseFlat.slice(0,matrixLength),
+                similarities:pairwiseFlat.slice(matrixLength)
+            }
+            const linkage=COMPARISON_LINKAGE_IDS[options.linkage]??0
+            const merges=rust.comparison_agglomerative(
+                pairwise.distances,nRows,linkage
+            )
+            const nComponents=Math.min(6,nRows,nBins)
+            const pcaEntries=unpackComparisonPca(rust.comparison_pca(
+                rebinned.rows,nRows,nBins,nComponents,Boolean(options.standardize)
+            ))
+            const transposed=new Float64Array(nBins*nRows)
+            for(let row=0;row<nRows;row++){
+                for(let bin=0;bin<nBins;bin++){
+                    transposed[bin*nRows+row]=rebinned.rows[row*nBins+bin]
+                }
+            }
+            const pcaBins=unpackComparisonPca(rust.comparison_pca(
+                transposed,nBins,nRows,Math.min(6,nBins,nRows),
+                Boolean(options.standardize)
+            ))
+            let gmm=null
+            if(nRows>=2){
+                const points=new Float64Array(nRows*2)
+                for(let row=0;row<nRows;row++){
+                    points[row*2]=pcaEntries.scores[row*pcaEntries.nComponents]??0
+                    points[row*2+1]=pcaEntries.nComponents>1
+                        ?pcaEntries.scores[row*pcaEntries.nComponents+1]??0
+                        :0
+                }
+                const requested=Math.trunc(Number(options.gmmClusters))
+                const maxComponents=Math.max(1,Math.min(6,nRows-1))
+                gmm=await kernels.emGmm2d({
+                    data:points,
+                    n_samples:nRows,
+                    max_components:maxComponents,
+                    requested_k:requested>=1?Math.min(requested,maxComponents):0,
+                    max_iter:400,
+                    tolerance:1e-7,
+                    seed:Number.isFinite(options.seed)?Math.trunc(options.seed):42
+                })
+            }
+            return assembleComparisonResult(
+                series,options,rebinned,barycentric,pairwise,
+                pcaEntries,pcaBins,gmm,merges
+            )
+        }catch(err){
+            console.warn("[kernelWorker] Rust agnostic comparison unavailable, JS fallback:",err)
+            return analyzeComparison(series,options)
+        }
+    },
     async addScalar({core,params}){
         const scalar=params?.scalar??1
         try{
@@ -1010,6 +1146,29 @@ function fkmdJS(core,mz){
 }
 function toFloat64(value){
     return value instanceof Float64Array?value:new Float64Array(value)
+}
+
+function collectTransferables(value,transfer=[],buffers=new Set(),visited=new Set()){
+    if(value===null||typeof value!=="object"||visited.has(value)) return transfer
+    visited.add(value)
+    if(ArrayBuffer.isView(value)){
+        if(value.buffer instanceof ArrayBuffer&&!buffers.has(value.buffer)){
+            buffers.add(value.buffer)
+            transfer.push(value.buffer)
+        }
+        return transfer
+    }
+    if(value instanceof ArrayBuffer){
+        if(!buffers.has(value)){
+            buffers.add(value)
+            transfer.push(value)
+        }
+        return transfer
+    }
+    for(const child of Object.values(value)){
+        collectTransferables(child,transfer,buffers,visited)
+    }
+    return transfer
 }
 
 /* The JS twin of hough.rs. It exists for the same reason as every other one in
@@ -2436,10 +2595,7 @@ self.addEventListener("message",async e=>{
             throw new Error(`unknown kernel "${kernel}"`)
         }
         const result=await kernelFn(payload)
-        const transfer=Object.values(result??{})
-            .filter(value=>value instanceof Float64Array)
-            .map(value=>value.buffer)
-            .filter((buffer,index,buffers)=>buffers.indexOf(buffer)===index)
+        const transfer=collectTransferables(result)
         self.postMessage({id,ok:true,result},transfer)
     }catch(err){
         self.postMessage({id,ok:false,error:err?.message??String(err)})
