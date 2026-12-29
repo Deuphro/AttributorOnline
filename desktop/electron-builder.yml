@@ -59,7 +59,7 @@ win:
       arch: [x64]
   # No global win.artifactName: the NSIS and the portable target both produce
   # a .exe and would silently overwrite each other. Each target sets its own
-  # distinct name below, so the smart download button can tell them apart.
+  # distinct name below.
 
 mac:
   # .icns is generated automatically from build/icon.png (512x512) by

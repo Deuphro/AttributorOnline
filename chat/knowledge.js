@@ -164,6 +164,17 @@ const FRENCH_TERMS = {
   em: ["em", "gmm"], gmm: ["gmm", "mixture"],
   covariance: ["covariance"], ellipse: ["ellipse"], ellipses: ["ellipse"],
   bic: ["bic"], aicc: ["aicc"], aic: ["aic"],
+  /* ---- agnostic profile comparison ---- */
+  comparaison: ["comparison", "similarity"], comparer: ["comparison", "compare"],
+  compare: ["comparison", "compare"], profil: ["profile", "profiles"],
+  profils: ["profile", "profiles"], spectre: ["spectrum", "spectra", "profile"],
+  spectres: ["spectrum", "spectra", "profile"], spectral: ["spectra", "profile"],
+  spectraux: ["spectra", "profile"], spectrale: ["spectra", "profile"],
+  acp: ["pca", "principal component"], composante: ["component", "principal component"],
+  composantes: ["components", "principal component"], barycentrique: ["barycentric"],
+  similarite: ["similarity"], similitude: ["similarity"], dendrogramme: ["dendrogram"],
+  hierarchique: ["hierarchical"], liaison: ["linkage"], standardiser: ["standardize"],
+  normalisation: ["normalization", "normalize"],
   /* ---- stoichiometric analysis, lattice and distributions ---- */
   stoechiometrie: ["stoichiometric", "stoichiometry"],
   stoechiometrique: ["stoichiometric", "stoichiometry"],
@@ -274,7 +285,8 @@ const APP_REFERENCES = [
   "f-kmd", "fkmd", "hough transform", "calibration", "formula collection",
   "attribution", "isotopic mask", "sankey", "mass calculator", "mzml",
   "data collection", "thermo raw", "bruker baf", "stoichiometric analysis",
-  "matching center", "simple xy plot"
+  "matching center", "simple xy plot", "agnostic comparison", "profile comparison",
+  "profils spectraux", "acp"
 ];
 
 function isAttributorSpecific(question) {

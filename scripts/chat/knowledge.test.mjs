@@ -66,6 +66,16 @@ test("French query expansion retrieves the peak-picking card", () => {
   eq(results[0].coverage, 1);
 });
 
+test("French profile-comparison questions retrieve the live front-page node card", () => {
+  const result = retrieve("Comment comparer des profils spectraux avec l’ACP ?");
+  ok(result?.context, "expected the comparison documentation");
+  eq(result.attributorSpecific, true);
+  ok(
+    result.sources.some((source) => source.node === "agnosticComparison"),
+    "the comparison node should be cited"
+  );
+});
+
 test("French vocabulary keys are normalized before matching", () => {
   ok(NORMALIZED_FRENCH_TERMS.has("creux"), "capitalized source terms are reachable after tokenization");
   const results = new Index(chunks).search("creux");

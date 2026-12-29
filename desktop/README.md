@@ -1,8 +1,9 @@
 # Attributor Online — desktop (Electron)
 
-A desktop shell for the Attributor Online web app. It runs **fully offline**:
-the Rust/WASM engine, d3 and three.js are all served locally by the same Node
-server that powers attributor.fr — nothing is fetched from a CDN.
+A desktop shell for the Attributor Online web app. Its analysis features run
+offline: the Rust/WASM engine, d3 and three.js are served locally by the same
+Node server that powers attributor.fr — nothing is fetched from a CDN. The
+optional Chat node requires a remote WebSocket service.
 
 ## How it works
 
@@ -23,8 +24,8 @@ main.js (Electron main)
 ## Requirements
 
 - Node.js ≥ 18 (only to install the tooling and run the dev shell)
-- Internet access only at install time (to `npm install electron`);
-  the runtime itself is offline.
+- Internet access only at install time (to `npm install electron`) for the
+  offline analysis features; optional remote chat requires network access.
 
 ## Run (development)
 
@@ -43,9 +44,8 @@ npm run dist:dir      # just the unpacked app (fast loop)
 
 ## Releasing (one tag = all three OSes)
 
-The website's **smart download button** reads the GitHub API for the latest
-release and offers the right installer to every visitor. Here is how a
-release is produced:
+A version tag triggers the GitHub Actions workflow, which builds the desktop
+packages and attaches them to a GitHub Release:
 
 ```sh
 git tag v1.0.0
@@ -58,11 +58,11 @@ on three runners and **attaches the installers to the GitHub Release**:
 | OS      | Artifact(s)                                                    |
 |---------|----------------------------------------------------------------|
 | Windows | `Attributor Online-<ver>-setup-x64.exe` (NSIS installer), `...-portable-x64.exe` |
-| macOS   | `Attributor Online-<ver>-<arch>.dmg` (Intel & Apple Silicon)   |
+| macOS   | `Attributor Online-<ver>-<arch>.dmg`, `...-<arch>.zip` (runner architecture) |
 | Linux   | `Attributor Online-<ver>-x64.AppImage`, `...-x64.deb`          |
 
-The artifact names are deliberately distinct (`setup` / `portable`) so the
-download page can target the correct file.
+The artifact names are deliberately distinct (`setup` / `portable`) so users
+can distinguish the installer from the portable build.
 
 No tag yet? Go to the **Actions** tab → **Run workflow** (the
 `workflow_dispatch` trigger) to build all three packages on demand; the files
@@ -81,8 +81,8 @@ come back as job artifacts.
 ## Updating the vendored libraries (d3, three)
 
 The web app and the desktop shell both import d3 and three **from local files**
-(`resources/vendor/`), never from a CDN — that is what makes the desktop fully
-offline. Version bumps are deliberate and automated:
+(`resources/vendor/`), never from a CDN — the desktop's analysis dependencies
+are therefore available offline. Version bumps are deliberate and automated:
 
 ```sh
 npm run vendor:update                                      # re-download pins
@@ -94,14 +94,18 @@ The script re-downloads the jsDelivr `+esm` chunks, rewrites their absolute
 CDN cross-references into local relative imports, regenerates
 `resources/vendor/d3.module.js`, bumps the versions in
 `THIRD_PARTY_LICENSES.md`, and smoke-loads the barrel. A new desktop package
-picks the files up automatically (they are copied via `extraResources`).
+picks the files up automatically (they are copied via `extraResources`), keeping
+these dependencies available offline.
 
 ## Notes / limits
 
-- The collaborative **chat node** needs the public WebSocket room and is
-  disabled in the desktop build (`ENABLE_CHAT=false`).
+- Electron does not start a local chat WebSocket server (`ENABLE_CHAT=false`).
+  The Chat node remains in the app, but its default local endpoint is unavailable;
+  configure a remote WebSocket server to use chat. The documentation-backed
+  assistant and its knowledge source are therefore not available offline.
 - `TOOLS` web tools and the front page are web-only and not packaged.
 - If you rerun `desktop.js`-era experiments: the old naive `loadFile()`
   skeleton was replaced by `main.js` — `file://` cannot load the WASM.
-- Packaging currently targets **Windows x64** (`win` in `electron-builder.yml`);
-  macOS/Linux targets can be added the same way.
+- The release workflow currently builds Windows x64, Linux x64 and macOS for
+  the runner's native architecture. It does not yet build separate Intel and
+  Apple Silicon macOS artifacts in parallel.

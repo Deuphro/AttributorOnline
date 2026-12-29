@@ -407,7 +407,7 @@
         Attributor is a scientific web platform dedicated to the <strong>attribution of molecular
         formulas</strong> from mass spectra. It combines a compute engine written in
         <strong>Rust and compiled to WebAssembly</strong> (Attribrustor), heavy processing executed
-        <strong>outside the main thread</strong>, and a scientific interface built on a
+        <strong>in Web Workers where available</strong>, and a scientific interface built on a
         <strong>visual, interactive data-flow</strong>. Everything runs in your browser, with nothing to
         install: import your data, assemble your processing pipeline and explore the results.
     </p>
@@ -504,6 +504,13 @@
             onward.</p>
         </div>
 
+        <div class="card">
+            <h3>📊 Agnostic profile comparison</h3>
+            <p>Compare XY profiles without first attributing formulas. A shared X grid and
+            per-profile normalisation feed a similarity matrix, barycentric map, PCA of either
+            profiles or X bins, EM/GMM groups and a hierarchical dendrogram.</p>
+        </div>
+
         <div class="card star">
             <h3>🧊 3D stoichiometric analysis</h3>
             <p>Read attributed collections as integer vectors over their elements. <strong>Ordered
@@ -517,9 +524,10 @@
         <div class="card">
             <h3>⚡ Rust / WebAssembly compute</h3>
             <p>The numerical kernels — sieve, persistent homology, width filter, Hough, calibration,
-            PCA, k-means, spectral partitioning, EM/Gaussian mixtures and distribution fitting — are
-            written in Rust and compiled to WebAssembly. The same algorithms run as a JavaScript fallback
-            when WASM is unavailable, with identical decision rules.</p>
+            profile comparison, PCA, k-means, spectral partitioning, EM/Gaussian mixtures and
+            distribution fitting — are written in Rust and compiled to WebAssembly. Kernels with a
+            JavaScript twin can fall back to it; operations without one report that they require
+            WebAssembly and workers.</p>
         </div>
 
         <div class="card">
@@ -533,14 +541,16 @@
 
         <div class="card">
             <h3>🧵 Non-blocking compute</h3>
-            <p>Heavy operations run in dedicated workers, so the interface stays responsive on very
-            large datasets; output buffers are transferred zero-copy back to the UI thread.</p>
+            <p>When Web Workers are available, heavy operations run off the UI thread and typed-array
+            outputs are transferred back instead of cloned. If workers are unavailable, kernels with a
+            local JavaScript fallback can still run on the UI thread.</p>
         </div>
 
         <div class="card">
             <h3>🧮 Adaptive compute pool</h3>
-            <p>Tasks are distributed across several workers according to the browser capabilities, with
-            a queue, a monotonic ticket that discards superseded results, and a JavaScript fallback.</p>
+            <p>Tasks are queued and the worker pool grows on demand up to a browser-informed limit.
+            Nodes can discard stale results after settings or inputs change; local JavaScript fallbacks
+            are used where the operation has one.</p>
         </div>
 
         <div class="card">
@@ -574,7 +584,9 @@
             <strong>agent mode</strong> it actually <em>drives the graph</em>: it reads the flow state and
             proposes one action at a time (create a node, wire two, resolve, arrange), validated
             server-side and executed in your browser <strong>only once you approve</strong> each
-            proposal.</p>
+            proposal. Electron does not start a local chat server, and does not include the
+            front-page knowledge source. The Chat node remains available, but requires a remote
+            WebSocket service; its documentation-backed assistant is not available offline.</p>
         </div>
 
         <div class="card">
@@ -639,11 +651,16 @@
         </div>
         <div class="card">
             <h3>🧰 Online tools</h3>
-            <p>File converters (text → Attributor) available as direct endpoints. <a href="http://tools.attributor.fr">Open the tools</a></p>
+            <p>Web-only file converters (text → Attributor), not included in the standalone desktop app.
+            <a href="http://tools.attributor.fr">Open the tools</a></p>
         </div>
         <div class="card">
             <h3>💻 Desktop version</h3>
-            <p>A desktop variant is also under development for offline use.</p>
+            <p>A standalone Electron shell serves the same app and bundled Rust/WebAssembly engine
+            locally for offline use. Release builds target Windows x64, Linux x64 and macOS on the
+            runner architecture. Online tools and the front-page knowledge source are not packaged.
+            The Chat node requires a remote WebSocket service; Electron does not start a local chat server.
+            <a href="https://github.com/Deuphro/AttributorOnline/releases">View desktop releases</a>.</p>
         </div>
         <div class="card">
             <h3>🧭 Guided demo</h3>
@@ -692,10 +709,10 @@ index(i, 1)          // Y of point i</pre>
         <h5>Compute layer</h5>
         <ul>
             <li>Numerical kernels are written in Rust and compiled to WebAssembly.</li>
-            <li>Kernels run inside dedicated workers, never on the main thread.</li>
-            <li>Kernels exchange only flat <code>Float64Array</code> buffers — never arrays of objects or nested pairs.</li>
-            <li>Output buffers are transferred (zero-copy ownership transfer) back to the UI thread.</li>
-            <li>A JavaScript fallback implements the same semantics if WebAssembly or workers are unavailable.</li>
+            <li>When Web Workers are supported, kernels run in dedicated workers; otherwise, only operations with a local fallback run on the main thread.</li>
+            <li>Numerical data uses flat typed arrays where practical, accompanied by the labels, dimensions and options needed to describe the calculation.</li>
+            <li>Worker output buffers are transferred back to the UI thread rather than cloned.</li>
+            <li>A JavaScript twin is used where available; operations without one report that WebAssembly and/or workers are required.</li>
         </ul>
 
         <details class="catalogue">
@@ -723,6 +740,7 @@ index(i, 1)          // Y of point i</pre>
                 <tr><td>Operation</td><td><strong>Hough Transform</strong></td><td>1 anchor — XY waves, accumulated</td><td>1 — the (slope, intercept) surface</td></tr>
                 <tr><td>Operation</td><td><strong>Calibration</strong></td><td>2 — collections, then spectra</td><td>1 — corrected wave per input</td></tr>
                 <tr><td>Display</td><td><strong>Simple XY plot</strong></td><td>1 anchor — waves to draw</td><td>— (display only)</td></tr>
+                <tr><td>Display</td><td><strong>Agnostic comparison</strong></td><td>1 anchor — multiplexed XY profiles</td><td>— (comparison views only)</td></tr>
                 <tr><td>Display</td><td><strong>F-KMD</strong></td><td>1 anchor — XY waves</td><td>1 — defect wave per input</td></tr>
                 <tr><td>Display</td><td><strong>Sankey</strong></td><td>1 — FormulaCollections (multiplexed)</td><td>1 — pass-through of all collections</td></tr>
                 <tr><td>Chemistry</td><td><strong>Formula collections</strong></td><td>1 — FormulaCollections</td><td>1 — the current collection</td></tr>
@@ -754,7 +772,7 @@ index(i, 1)          // Y of point i</pre>
         </p>
 
         <div class="node-toolbar" id="nodeToolbar">
-            <input type="search" id="nodeSearch" placeholder="Search the nodes — otsu, hough, mz, mzml, sankey, matching, clustering, envelope, stoichiometric, funnel…" aria-label="Search the node reference" />
+            <input type="search" id="nodeSearch" placeholder="Search the nodes — comparison, PCA, barycentric, otsu, hough, mzml, sankey, clustering, funnel…" aria-label="Search the node reference" />
             <div class="chipset" id="nodeChips"></div>
             <span class="node-count" id="nodeCount"></span>
         </div>
@@ -3568,8 +3586,55 @@ input[1]: one optional collection
         </table>
         <p>
             Status: <strong>floating</strong> while nothing is linked,
-            <strong>resolved</strong> with at least one trace, <strong>error</strong> when a resolve
-            produced none.
+            <strong>resolved</strong> with at least one trace, and <strong>error</strong> when a
+            resolve produces none.
+        </p>
+        <h4 data-node="agnosticComparison" data-menu="Display" data-keys="agnostic comparison profiles spectra xy wave shared x grid rebin bin width normalize cosine bray-curtis hellinger euclidean similarity barycentric pca principal components loadings variance standardize gmm gaussian mixture em bic hierarchical clustering ach dendrogram average complete single">
+            Agnostic comparison <span class="badge">XY profiles</span> <span class="badge">PCA</span> <span class="badge">similarity</span>
+        </h4>
+        <p>
+            Compare profiles without requiring attributed formulas. One input accepts multiplexed 2D
+            <code>XY</code> waves; unsupported shapes and waves without finite X/Y pairs are skipped.
+            The retained profiles share a global X range and rebin grid, then each positive-total
+            profile is normalised to sum to one. Profiles with no positive rebinned total stay as zero
+            rows and are reported in the inspector.
+        </p>
+        <table class="spec">
+            <tr><th style="width:180px">Item</th><th>Specification</th></tr>
+            <tr><td>Inputs / outputs</td><td>One multiplexed <code>XY</code> wave input; no outputs (exploratory comparison sink).</td></tr>
+            <tr><td>Rebinning</td><td>
+                A shared X grid uses the global finite range. Empty or zero bin width selects twice
+                the smallest positive gap between distinct X values; the grid is capped at 4,096 bins.
+            </td></tr>
+            <tr><td>Views</td><td>
+                Rebinned profiles; barycentric projection on a unit circle; PCA of input profiles;
+                PCA of X bins; EM/GMM clusters; and an agglomerative hierarchical-clustering (ACH)
+                dendrogram.
+            </td></tr>
+            <tr><td>Similarity / linkage</td><td>
+                Cosine, Bray–Curtis, Hellinger or Euclidean distance drives the similarity matrix and
+                clustering. Average, complete or single linkage controls how clusters are joined.
+                These settings do not change the PCA.
+            </td></tr>
+            <tr><td>PCA</td><td>
+                Centres features, optionally standardises them to unit variance, and exposes up to six
+                components. Choose the plotted components; the inspector reports explained variance
+                and ranked loadings for spectra or X bins.
+            </td></tr>
+            <tr><td>EM/GMM</td><td>
+                Fits a 2D Gaussian mixture to the first two input-profile PCA scores. Choose a fixed
+                component count or let BIC select it; clicking a point shows its assigned cluster and
+                responsibility.
+            </td></tr>
+            <tr><td>Compute</td><td>
+                The numerical analysis runs in the worker pool with Rust/WebAssembly kernels and a
+                JavaScript fallback.
+            </td></tr>
+        </table>
+        <p>
+            Status: <strong>floating</strong> while no supported XY wave is linked,
+            <strong>resolved</strong> when the comparison is ready, and <strong>error</strong> if
+            computation fails.
         </p>
         <h4 data-node="chat" data-menu="Tools" data-keys="chat websocket room nick server message reconnect dialog ai bot ollama agent agentic getState createNode connect resolve arrange proposal approve execute share flow sources documentation AItributor private hidden">Chat <span class="badge">tools</span> <span class="badge warn">WebSocket</span> <span class="badge warn">AI agent</span></h4>
         <p>

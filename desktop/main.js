@@ -71,7 +71,7 @@ function startBackend(port, toolsPort) {
     process.env.PORT = String(port)
     process.env.TOOLS_PORT = String(toolsPort)  // index.js always binds a tools listener
     process.env.ENABLE_TOOLS = "false"   // the tools site is not part of the desktop app
-    process.env.ENABLE_CHAT = "false"    // the chat needs the public web socket room
+    process.env.ENABLE_CHAT = "false"    // no local chat service is started; the UI can use a remote one
     process.env.UPLOADS_DIR = uploads
 
     require(path.join(APP_DIR, "index.js"))
