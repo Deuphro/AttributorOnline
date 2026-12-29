@@ -18,6 +18,7 @@ import {
     NodeWithRightAccordionGraph,
     PeakPickingNode,
     SimpleXYPlotNode,
+    AgnosticComparisonNode,
     StoichiometricAnalysisNode,
     ThermoRawNode,
     TrimmerNode,
@@ -286,6 +287,16 @@ export class MainFlowMenu extends Menu{
                             break
                         case "simpleXYPlot":
                             node = new SimpleXYPlotNode(
+                                title,
+                                [[]],
+                                [],
+                                origin,
+                                origin.channel.get("mainFlow"),
+                                {x:180,y:10}
+                            )
+                            break
+                        case "agnosticComparison":
+                            node = new AgnosticComparisonNode(
                                 title,
                                 [[]],
                                 [],

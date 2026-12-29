@@ -56,6 +56,7 @@ export const NODE_SOURCE_FILES=[
     "nodes/CalibrationNode.js",
     "nodes/FormulaCollectionNode.js",
     "nodes/SimpleXYPlotNode.js",
+    "nodes/AgnosticComparisonNode.js",
     "nodes/ChatNode.js",
     "nodes/MassCalculatorNode.js",
     "nodes/HoughTransformNode.js",

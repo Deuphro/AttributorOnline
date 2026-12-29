@@ -67,6 +67,10 @@ const defaultMenu={
         },
         "Display":{
             "Simple XY plot":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Simple XY plot',type:'simpleXYPlot'}}}))},
+            //Agnostic comparison: multiplexed XY waves, common X range and
+            //rebin grid, normalised profiles, barycentric projection, PCA and
+            //ACH / EM-GMM clustering.
+            "Agnostic comparison":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Agnostic comparison',type:'agnosticComparison'}}}))},
             "F-KMD":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'F-KMD',type:'fkmd'}}}))},
             //Sankey: masses of a formula collection flowing into the
             //groups of elements they contain.
