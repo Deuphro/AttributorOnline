@@ -22,6 +22,9 @@ import {
    QU'ICI (module partagé), jamais côté Rust, pour que l'endianness et
    l'arrondi n'aient qu'une implémentation. */
 import {parseMzmlRaw,finishSpectra} from "./mzmlParse.js"
+/* Chromatographie : le jumeau JS de chromato.rs, importé plutôt que recopié,
+   comme les autres replis. Les deux côtés renvoient le même tableau plat. */
+import {chromatoMapCore,chromatoIslandsCore} from "./chromato.js"
 
 let wasmReady=null
 //Log-histogram bar density, kept in step with LOG_BINS_PER_DECADE in trim.rs
@@ -86,6 +89,48 @@ function unpackComparisonPca(flat){
 }
 
 const kernels={
+    /* Chromatography ion map: multiplex scans -> [m/z × axis] map. Returns the
+       flat Float64Array described in chromato.rs / scripts/chromato.js. */
+    async chromatoMap(payload){
+        const mz=toFloat64(payload?.mz)
+        const intensity=toFloat64(payload?.intensity)
+        const offsets=toFloat64(payload?.offsets)
+        const axis=toFloat64(payload?.axis)
+        const noise=Number.isFinite(payload?.noise)?payload.noise:0
+        const noiseSigma=Number.isFinite(payload?.noiseSigma)?payload.noiseSigma:0
+        const minMass=Number.isFinite(payload?.minMass)?payload.minMass:0
+        const maxMass=Number.isFinite(payload?.maxMass)?payload.maxMass:0
+        try{
+            await ensureWasm()
+            if(typeof rust.chromato_map!=="function"){
+                throw new Error("rust chromato_map is missing (stale pkg build?)")
+            }
+            return Float64Array.from(rust.chromato_map(mz,intensity,offsets,axis,noise,noiseSigma,minMass,maxMass))
+        }catch(err){
+            console.warn("[kernelWorker] rust chromato_map unavailable, JS fallback:",err)
+            return chromatoMapCore({mz,intensity,offsets,axis,noise,noiseSigma,minMass,maxMass})
+        }
+    },
+    async chromatoIslands(payload){
+        const map=toFloat64(payload?.map)
+        const massAxis=toFloat64(payload?.massAxis)
+        const timeAxis=toFloat64(payload?.timeAxis)
+        const nMass=Math.trunc(payload?.nMass??0)
+        const nTime=Math.trunc(payload?.nTime??0)
+        const minPixels=Number.isFinite(payload?.minPixels)?payload.minPixels:0
+        const minTimePoints=Number.isFinite(payload?.minTimePoints)?payload.minTimePoints:0
+        const dropSingleMass=payload?.dropSingleMass?1:0
+        try{
+            await ensureWasm()
+            if(typeof rust.chromato_islands!=="function"){
+                throw new Error("rust chromato_islands is missing (stale pkg build?)")
+            }
+            return Float64Array.from(rust.chromato_islands(map,nMass,nTime,massAxis,timeAxis,minPixels,minTimePoints,dropSingleMass))
+        }catch(err){
+            console.warn("[kernelWorker] rust chromato_islands unavailable, JS fallback:",err)
+            return chromatoIslandsCore({map,nMass,nTime,massAxis,timeAxis,minPixels,minTimePoints,dropSingleMass})
+        }
+    },
     async agnosticComparison({xs,ys,offsets,labels,options={}}){
         const series=labels.map((label,index)=>{
             const start=offsets[index],end=offsets[index+1]

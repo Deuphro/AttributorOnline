@@ -165,6 +165,12 @@ export class Flow{
         if(!(targetIndex>=0&&targetIndex<target.inputs.length)){
             return false
         }
+        if(!socketCompatible(
+            source.outputTypes?.[sourceIndex],
+            target.inputTypes?.[targetIndex]
+        )){
+            return false
+        }
         const alreadyThere=this.linkList.some(link=>
             link.inputNode===source
             &&link.outputNode===target

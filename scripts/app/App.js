@@ -910,10 +910,7 @@ export class App{
         if(typeof options === "boolean"){
             options={download:options}
         }
-        const json=saveSession(this)
-        if(options.download){
-            SingleJsonFile(json)
-        }
+        let skeleton=null
         if(options.localStorage){
             /* The SKELETON, not the full session, and the difference is not a
                detail. A full session carries the file text AND the parsed pairs
@@ -925,8 +922,12 @@ export class App{
 
                The full session is what goes to a FILE, where there is no budget
                and being able to reopen without re-running a kernel is worth it. */
-            saveLocalSession(exportSkeleton(this))
+            skeleton=exportSkeleton(this)
+            saveLocalSession(skeleton)
         }
+        if(!options.download) return skeleton??saveSession(this)
+        const json=saveSession(this)
+        SingleJsonFile(json)
         return json
     }
     /* The durable copy comes back the way a reload does: as a skeleton, through

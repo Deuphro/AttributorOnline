@@ -30,6 +30,8 @@ import {
     savePreferences,
     writeSession
 } from "./sessionStore.js"
+import {readFileSync} from "node:fs"
+import {methodBody} from "./sourceBody.mjs"
 
 let passed=0
 const failures=[]
@@ -335,6 +337,16 @@ console.log("the store: a key, a round trip, and a clean slate")
         writeSession(app,storage)
         const document=readSession(storage)
         eq(document.flows[0].nodes[0].state.method,"passthrough")
+        eq(document.dataPolicy,"without-data")
+    })
+    test("autosave uses a lightweight state hook instead of serializing file payloads",()=>{
+        const node=makeNode({type:"DataCollectionImportNode"})
+        node.serializeState=()=>{throw new Error("data-bearing state was serialized")}
+        node.serializeDataFreeState=()=>({dataItems:[],status:"floating"})
+        writeSession(makeApp([node]),storage)
+        const document=readSession(storage)
+        eq(document.flows[0].nodes[0].state.dataItems.length,0)
+        eq(document.dataPolicy,"without-data")
     })
     test("nothing written reads as a first visit",()=>{
         if(!isNull(readSession(memoryStorage()))) throw new Error("an empty store produced a session")
@@ -534,6 +546,37 @@ console.log("the durable copy, and the one hard reset")
     })
     test("and it is not a reset when there was nothing to reset",()=>{
         eq(purgeAll({session,local}),true)
+    })
+}
+
+console.log("a local save writes only its skeleton")
+{
+    const appSource=readFileSync(new URL("./app/App.js",import.meta.url),"utf8")
+    const body=methodBody(appSource,"saveSession")
+    let fullExports=0
+    let skeletonExports=0
+    let localWrites=0
+    const save=new Function(
+        "saveSession","exportSkeleton","saveLocalSession","SingleJsonFile",
+        `return function(options={}){${body}}`
+    )(
+        ()=>{fullExports++;return "full session"},
+        ()=>{skeletonExports++;return "skeleton"},
+        value=>{localWrites++;eq(value,"skeleton")},
+        ()=>{}
+    )
+    test("local-only save does not serialize the full graph and reuses the saved skeleton",()=>{
+        const result=save.call({}, {localStorage:true})
+        eq(result,"skeleton")
+        eq(fullExports,0)
+        eq(skeletonExports,1)
+        eq(localWrites,1)
+    })
+    test("file export still serializes and downloads the full session",()=>{
+        const result=save.call({}, {download:true})
+        eq(result,"full session")
+        eq(fullExports,1)
+        eq(skeletonExports,1)
     })
 }
 

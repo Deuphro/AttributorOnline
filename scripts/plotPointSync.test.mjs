@@ -197,6 +197,133 @@ test("source nodes assign sourceName and transforms propagate it",()=>{
     assert.match(attributionSource,/sourceIdentity/)
 })
 
+test("raw scan selection uses a sortable virtual table",()=>{
+    assert.match(dataCollectionSource,/import \{VirtualTable\} from "\.\.\/ui\/VirtualTable\.js"/)
+    const scanList=methodBody(dataCollectionSource,"buildScanList")
+    assert.match(scanList,/new VirtualTable\(/)
+    for(const label of ["Scan","RT","Points"])
+        assert.match(scanList,new RegExp(`label:"${label}"`))
+    assert.match(scanList,/selection:\{/)
+    assert.match(scanList,/isChecked:scan=>/)
+    assert.match(scanList,/onToggle:\(scan,enabled\)=>/)
+    assert.match(scanList,/maxVisibleRows:8/)
+    assert.match(scanList,/Enable every scan of this file/)
+    assert.match(scanList,/Disable every scan of this file/)
+    assert.match(methodBody(dataCollectionSource,"renderAccordion"),/this\.disposeScanTables\(\)/)
+    assert.match(methodBody(dataCollectionSource,"suicide"),/this\.disposeScanTables\(\)/)
+
+    const setAllScansEnabled=new Function(
+        "return function(item,enabled){"+methodBody(dataCollectionSource,"setAllScansEnabled")+"}"
+    )()
+    const item={id:"raw-1",spectra:[{}, {}, {}]}
+    let propagated=0
+    let painted=0
+    const node={
+        parameters:{enabledScans:{}},
+        scanTables:[{itemId:item.id,table:{list:{paint(){painted++}}}}],
+        rebuildAndPropagate(){propagated++}
+    }
+    setAllScansEnabled.call(node,item,false)
+    assert.deepEqual(node.parameters.enabledScans[item.id],{0:false,1:false,2:false})
+    assert.equal(propagated,1)
+    assert.equal(painted,1)
+})
+
+test("raw session payload is compact and decoded spectra are rebuilt after restore",()=>{
+    const bytesToBase64=new Function("bytes",methodBody(dataCollectionSource,"bytesToBase64"))
+    const base64ToBytes=new Function("encoded",methodBody(dataCollectionSource,"base64ToBytes"))
+    const largeRaw=Uint8Array.from({length:65537},(_,index)=>index%256)
+    const largeEncoded=bytesToBase64(largeRaw)
+    assert.equal(largeEncoded.length,Math.ceil(largeRaw.length/3)*4)
+    assert.deepEqual([...base64ToBytes(largeEncoded)],[...largeRaw])
+    const ImportStateProbe=new Function(
+        "Base","bytesToBase64","base64ToBytes",
+        `return class extends Base {
+            serializeState(){${methodBody(dataCollectionSource,"serializeState")}}
+            restoreState(state){${methodBody(dataCollectionSource,"restoreState")}}
+            rebuildWaves(){}
+            renderAccordion(){}
+            setStatus(status){this.status=status}
+        }`
+    )(class{
+        serializeState(){return {parentState:true}}
+        restoreState(){}
+    },bytesToBase64,base64ToBytes)
+    const node=new ImportStateProbe()
+    node.parameters={
+        dataItems:[{
+            id:"raw-1",type:"raw",raw:new Uint8Array([1,2,3]),
+            spectra:[{mz:[100,101],intensity:[5,6]}],
+            wave:[{notSerializable:true}],options:{dataType:"auto"}
+        }],
+        selectedForOutput:"raw-1",
+        selectedForMultiplex:["raw-1"],
+        enabledScans:{"raw-1":[true]}
+    }
+    node.status="resolved"
+
+    const state=node.serializeState()
+    const item=state.dataItems[0]
+    assert.equal(item.raw,undefined)
+    assert.equal(item.rawBase64,"AQID")
+    assert.equal(item.spectra,undefined)
+    assert.equal(item.wave,undefined)
+    assert.deepEqual(item.options,{dataType:"auto"})
+    assert.deepEqual(node.parameters.dataItems[0].spectra,[{mz:[100,101],intensity:[5,6]}],
+        "serializing must not discard the live decoded spectra")
+    assert.equal(state.parentState,true)
+
+    const restored=new ImportStateProbe()
+    restored.parameters={dataItems:[]}
+    restored.restoreState(state)
+    assert.deepEqual([...restored.parameters.dataItems[0].raw],[1,2,3])
+    assert.equal(restored.parameters.dataItems[0].rawBase64,undefined)
+    assert.equal(restored.parameters.dataItems[0].spectra,undefined)
+    assert.match(methodBody(dataCollectionSource,"startResolve"),/item\.raw\?\.length&&!item\.spectra/)
+    const emptyRestored=new ImportStateProbe()
+    emptyRestored.parameters={dataItems:[]}
+    emptyRestored.restoreState({...state,dataItems:[],status:"resolved"})
+    assert.equal(emptyRestored.status,"floating")
+
+    const DataFreeProbe=new Function(
+        "Base",
+        `return class extends Base {
+            serializeDataFreeState(){${methodBody(dataCollectionSource,"serializeDataFreeState")}}
+        }`
+    )(class{serializeState(){return null}})
+    const dataFreeNode=new DataFreeProbe()
+    dataFreeNode.parameters={dataItems:[{raw:new Uint8Array(1_000_000)}]}
+    assert.deepEqual(dataFreeNode.serializeDataFreeState(),{
+        dataItems:[],selectedForOutput:null,enabledScans:{},
+        selectedForMultiplex:[],status:"floating"
+    })
+})
+
+test("an empty data collection stays floating after resolve and removal",async()=>{
+    const startResolve=new Function(
+        `return async function(){${methodBody(dataCollectionSource,"startResolve")}}`
+    )()
+    const rebuildAndPropagate=new Function(methodBody(dataCollectionSource,"rebuildAndPropagate"))
+    const node={
+        parameters:{dataItems:[]},
+        status:"resolved",
+        setStatus(status){this.status=status},
+        rebuildWaves(){this.rebuilt=true},
+        renderAccordion(){this.rendered=true},
+        resolveChildren(){this.propagated=true}
+    }
+
+    await startResolve.call(node)
+    assert.equal(node.status,"floating")
+    assert.equal(node.rebuilt,true)
+    assert.equal(node.rendered,true)
+
+    node.status="resolved"
+    await rebuildAndPropagate.call(node)
+    assert.equal(node.status,"floating")
+    assert.equal(node.propagated,true)
+})
+
 test("plots name a trace from its source, not from the producing node",()=>{
     assert.match(simpleSource,/const identity=sourceIdentity\(wave\)/)
     assert.match(simpleSource,/title:identity\.name\?\?wave\.metadata\.title\?\?parent\.title/)

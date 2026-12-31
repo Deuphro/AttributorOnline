@@ -32,6 +32,7 @@ import {fitDistribution2DKernelJS} from "./distributionFit2DKernel.js"
    ou pas du tout: ici il ne peut pas dériver, c'est le même module. */
 import {parseMzmlRaw,finishSpectra} from "./mzmlParse.js"
 import {analyzeComparison} from "./comparison.js"
+import {chromatoMapCore,chromatoIslandsCore} from "./chromato.js"
 class WorkerPool{
     constructor(size){
         this.size=Math.max(1,Math.min(size??((navigator.hardwareConcurrency||2)-1),4))
@@ -137,6 +138,8 @@ class WorkerPool{
 //JS fallback used when workers are not available at all: same semantics as
 //the addScalar kernel of kernelWorker.js
 function runKernelLocally(kernel,payload){
+    if(kernel==="chromatoMap") return chromatoMapCore(payload)
+    if(kernel==="chromatoIslands") return chromatoIslandsCore(payload)
     if(kernel==="agnosticComparison"){
         const {xs,ys,offsets,labels,options}=payload
         const series=labels.map((label,index)=>({

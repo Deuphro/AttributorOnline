@@ -286,6 +286,28 @@ export function calibration_fit(ref_x: Float64Array, ref_y: Float64Array, mode: 
 export function calibration_fit_2d(measured_mz: Float64Array, intensity: Float64Array, error_ppm: Float64Array, mode: string): CalibrationFitResult;
 
 /**
+ * Hoshen–Kopelman islands on a map, 4-connected, with the legacy filters:
+ * minimum pixel count, minimum time span in points, and optionally dropping
+ * single-row (Δm = 0) islands.
+ *
+ * Output layout:
+ * header [nIslands, nTotal, nMass, nTime, minPixels, minTimePoints, dropSingleMass, 0]
+ * then 11 columns of length nIslands:
+ *   pixels, intensity, massMin, massMax, massCentroid, sigmaMass,
+ *   timeMin, timeMax, timeCentroid, sigmaTime, timeAtMax
+ * then labels[nMass*nTime]: kept island index + 1, 0 for removed/background.
+ */
+export function chromato_islands(map: Float64Array, n_mass: number, n_time: number, mass_axis: Float64Array, time_axis: Float64Array, min_pixels: number, min_time_points: number, drop_single_mass: number): Float64Array;
+
+/**
+ * Map construction. Output layout:
+ * header [nMass, nTime, noiseCut, gridParam, minMass, status, gridMode, nSelected]
+ * then massAxis[nMass], timeAxis[nTime], map[nMass*nTime] (row-major, mass-major).
+ * gridMode 0 = quadratic (gridParam = C), 1 = linear (gridParam = step).
+ */
+export function chromato_map(mz: Float64Array, intensity: Float64Array, offsets: Float64Array, axis: Float64Array, noise: number, noise_sigma: number, min_mass: number, max_mass: number): Float64Array;
+
+/**
  * `points_index` is the position of each point in the INPUT wave (the
  * birth_indices of persistent_homology_0d_waves, already sorted and aligned
  * with the points). It is carried through the classifier untouched: the slope
@@ -608,6 +630,8 @@ export interface InitOutput {
     readonly calibration_fit_2d: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
     readonly calibrationfitresult_coeffs: (a: number) => [number, number];
     readonly calibrationfitresult_rmse: (a: number) => number;
+    readonly chromato_islands: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+    readonly chromato_map: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly classify_persistence_0d: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => number;
     readonly comparison_agglomerative: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly comparison_barycentric: (a: number, b: number, c: number, d: number) => [number, number, number, number];

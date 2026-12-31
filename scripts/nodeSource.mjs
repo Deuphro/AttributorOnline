@@ -61,6 +61,8 @@ export const NODE_SOURCE_FILES=[
     "nodes/MassCalculatorNode.js",
     "nodes/HoughTransformNode.js",
     "nodes/DataCollectionImportNode.js",
+    "nodes/ChromatoNode.js",
+    "nodes/ChromatoPresenterNode.js",
     "nodes/StoichiometricAnalysisNode.js",
     "nodes/MZMLExportNode.js",
     "nodes/MzmlImportNode.js",

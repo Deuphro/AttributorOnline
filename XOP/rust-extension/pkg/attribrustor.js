@@ -1092,6 +1092,70 @@ export function calibration_fit_2d(measured_mz, intensity, error_ppm, mode) {
 }
 
 /**
+ * Hoshen–Kopelman islands on a map, 4-connected, with the legacy filters:
+ * minimum pixel count, minimum time span in points, and optionally dropping
+ * single-row (Δm = 0) islands.
+ *
+ * Output layout:
+ * header [nIslands, nTotal, nMass, nTime, minPixels, minTimePoints, dropSingleMass, 0]
+ * then 11 columns of length nIslands:
+ *   pixels, intensity, massMin, massMax, massCentroid, sigmaMass,
+ *   timeMin, timeMax, timeCentroid, sigmaTime, timeAtMax
+ * then labels[nMass*nTime]: kept island index + 1, 0 for removed/background.
+ * @param {Float64Array} map
+ * @param {number} n_mass
+ * @param {number} n_time
+ * @param {Float64Array} mass_axis
+ * @param {Float64Array} time_axis
+ * @param {number} min_pixels
+ * @param {number} min_time_points
+ * @param {number} drop_single_mass
+ * @returns {Float64Array}
+ */
+export function chromato_islands(map, n_mass, n_time, mass_axis, time_axis, min_pixels, min_time_points, drop_single_mass) {
+    const ptr0 = passArrayF64ToWasm0(map, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArrayF64ToWasm0(mass_axis, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ptr2 = passArrayF64ToWasm0(time_axis, wasm.__wbindgen_malloc);
+    const len2 = WASM_VECTOR_LEN;
+    const ret = wasm.chromato_islands(ptr0, len0, n_mass, n_time, ptr1, len1, ptr2, len2, min_pixels, min_time_points, drop_single_mass);
+    var v4 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+    return v4;
+}
+
+/**
+ * Map construction. Output layout:
+ * header [nMass, nTime, noiseCut, gridParam, minMass, status, gridMode, nSelected]
+ * then massAxis[nMass], timeAxis[nTime], map[nMass*nTime] (row-major, mass-major).
+ * gridMode 0 = quadratic (gridParam = C), 1 = linear (gridParam = step).
+ * @param {Float64Array} mz
+ * @param {Float64Array} intensity
+ * @param {Float64Array} offsets
+ * @param {Float64Array} axis
+ * @param {number} noise
+ * @param {number} noise_sigma
+ * @param {number} min_mass
+ * @param {number} max_mass
+ * @returns {Float64Array}
+ */
+export function chromato_map(mz, intensity, offsets, axis, noise, noise_sigma, min_mass, max_mass) {
+    const ptr0 = passArrayF64ToWasm0(mz, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArrayF64ToWasm0(intensity, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ptr2 = passArrayF64ToWasm0(offsets, wasm.__wbindgen_malloc);
+    const len2 = WASM_VECTOR_LEN;
+    const ptr3 = passArrayF64ToWasm0(axis, wasm.__wbindgen_malloc);
+    const len3 = WASM_VECTOR_LEN;
+    const ret = wasm.chromato_map(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, noise, noise_sigma, min_mass, max_mass);
+    var v5 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+    return v5;
+}
+
+/**
  * `points_index` is the position of each point in the INPUT wave (the
  * birth_indices of persistent_homology_0d_waves, already sorted and aligned
  * with the points). It is carried through the classifier untouched: the slope

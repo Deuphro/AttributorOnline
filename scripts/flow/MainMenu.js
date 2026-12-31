@@ -1,5 +1,5 @@
 import {Menu} from "./Menu.js"
-import {exportSkeleton,purgeAll} from "../sessionStore.js"
+import {purgeAll} from "../sessionStore.js"
 
 export class MainMenu extends Menu{
     constructor(configObject,title,origin,destination){
@@ -63,12 +63,11 @@ export class MainMenu extends Menu{
             },
             saveLocalSession(e){
                 try{
-                    const bytes=exportSkeleton(origin).length
-                    origin.saveSession({localStorage:true})
+                    const skeleton=origin.saveSession({localStorage:true})
                     origin.notice(
                         "Saved locally",
-                        `${(bytes/1e6).toFixed(2)} MB kept in this browser: the graph, your `+
-                        `settings and the text of your file. It is not on your disk, and `+
+                        `${(skeleton.length/1e6).toFixed(2)} MB kept in this browser: the graph, your `+
+                        `settings and the source data. It is not on your disk, and `+
                         `"New session" deletes it - use "Export session" for anything you keep.`
                     )
                 }catch(error){

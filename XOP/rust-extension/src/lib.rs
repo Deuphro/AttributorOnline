@@ -5,6 +5,9 @@ mod attribution;
 mod barycentric;
 mod bruker;
 mod calibration;
+//Chromatography ion maps: multiplex scans -> [m/z x axis] map, then
+//Hoshen-Kopelman islands. Twin of scripts/chromato.js.
+mod chromato;
 mod comparison;
 mod distribution_fit;
 mod emgmm;
@@ -38,6 +41,7 @@ pub use attribution::{crible_heap, STRIDE};
 pub use forest::{forest_grow, Forest, EDGE_STRIDE};
 pub use fkmd::fkmd;
 pub use calibration::{calibration_fit, calibration_apply, CalibrationFitResult};
+pub use chromato::{chromato_islands, chromato_map};
 pub use comparison::{
     comparison_agglomerative, comparison_barycentric, comparison_pairwise, comparison_pca,
     comparison_rebin,

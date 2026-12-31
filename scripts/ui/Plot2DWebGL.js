@@ -33,6 +33,7 @@ export class Plot2DWebGL extends Plot2D{
         super(data,title,origin,destination)
         this.onPinChange=options.onPinChange??null
         this.onHoverChange=options.onHoverChange??null
+        this.onDraw=options.onDraw??null
         //the base constructor already ran a first drawGraph, whose lazy
         //bootstrap may have created the layer: never clobber it here (each
         //replacement would leak a WebGL context and an orphan canvas)
@@ -577,6 +578,7 @@ export class Plot2DWebGL extends Plot2D{
         super.drawGraph()
         //after the scales and the buffers settled: the pins read both
         this.syncPickOverlay()
+        this.onDraw?.(this)
     }
 
     //returns the D3 SELECTION: syncPickOverlay sizes it on every draw, and

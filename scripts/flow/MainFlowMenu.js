@@ -4,6 +4,8 @@ import {
     AttributionNode,
     CalibrationNode,
     ChatNode,
+    ChromatoNode,
+    ChromatoPresenterNode,
     DataCollectionImportNode,
     DelimitedTextNode,
     BrukerBafNode,
@@ -112,6 +114,14 @@ export class MainFlowMenu extends Menu{
                         }
                         case "houghTransform": {
                             node = new HoughTransformNode(title, origin, origin.channel.get("mainFlow"), {x:180,y:10})
+                            break
+                        }
+                        case "chromato": {
+                            node = new ChromatoNode(title, origin, origin.channel.get("mainFlow"), {x:180,y:10})
+                            break
+                        }
+                        case "chromatoPresenter": {
+                            node = new ChromatoPresenterNode(title, origin, origin.channel.get("mainFlow"), {x:180,y:10})
                             break
                         }
                         case "formulaCollection": {

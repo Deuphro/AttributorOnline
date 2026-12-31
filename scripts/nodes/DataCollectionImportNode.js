@@ -1,9 +1,34 @@
 ﻿import {CE,stylize} from "../util.js"
 import {Wave} from "../formats.js"
 import {Accordion} from "../ui/Accordion.js"
+import {VirtualTable} from "../ui/VirtualTable.js"
 import {NodeWithAccordionGraph} from "./NodeWithAccordionGraph.js"
 
+function bytesToBase64(bytes){
+    if(typeof globalThis.btoa!=="function"){
+        throw new Error("Base64 encoding is unavailable in this browser")
+    }
+    const chunks=[]
+    const chunkSize=0x8000
+    for(let offset=0;offset<bytes.length;offset+=chunkSize){
+        chunks.push(String.fromCharCode(...bytes.subarray(offset,offset+chunkSize)))
+    }
+    return globalThis.btoa(chunks.join(""))
+}
+
+function base64ToBytes(encoded){
+    if(typeof globalThis.atob!=="function"){
+        throw new Error("Base64 decoding is unavailable in this browser")
+    }
+    const binary=globalThis.atob(encoded)
+    const bytes=new Uint8Array(binary.length)
+    for(let index=0;index<binary.length;index++) bytes[index]=binary.charCodeAt(index)
+    return bytes
+}
+
 export class DataCollectionImportNode extends NodeWithAccordionGraph{
+    static SCAN_ROW_HEIGHT=30
+
     constructor(title,origin,destinationFlow,position={x:180,y:10}){
         super(title,[],[[],[]],origin,destinationFlow,position)
         /* Identifiant d'instance: rend le name des radios unique pour ce nœud,
@@ -14,6 +39,7 @@ export class DataCollectionImportNode extends NodeWithAccordionGraph{
         this.parameters.selectedForOutput=null
         this.parameters.selectedForMultiplex=[]
 this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollectionImportNode
+        this.scanTables=[]
     }
     summarizeState(){
         /* How many data items were imported and which one is destinated to
@@ -33,12 +59,19 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
     serializeState(){
         const graphState=super.serializeState?.()??{}
         return {
-            dataItems:this.parameters.dataItems.map(item=>({
-                ...item,
-                sourceWaveId:item.sourceWaveId,
-                raw:item.raw?Array.from(item.raw):undefined,
-                wave:undefined
-            })),
+            dataItems:this.parameters.dataItems.map(item=>{
+                const rawBytes=item.raw instanceof Uint8Array?item.raw:null
+                const dataItem={
+                    ...item,
+                    sourceWaveId:item.sourceWaveId,
+                    raw:rawBytes?undefined:(item.raw?Array.from(item.raw):undefined),
+                    rawBase64:rawBytes?bytesToBase64(rawBytes):undefined,
+                    wave:undefined
+                }
+                // Spectra are decoded from raw and rebuilt during flow resolution.
+                delete dataItem.spectra
+                return dataItem
+            }),
             selectedForOutput:this.parameters.selectedForOutput,
             enabledScans:this.parameters.enabledScans,
             selectedForMultiplex:this.parameters.selectedForMultiplex,
@@ -46,19 +79,35 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
             ...graphState
         }
     }
+    serializeDataFreeState(){
+        return {
+            dataItems:[],
+            selectedForOutput:null,
+            enabledScans:{},
+            selectedForMultiplex:[],
+            status:"floating",
+            ...(super.serializeState?.()??{})
+        }
+    }
     restoreState(state){
         if(!state) return
         /* L'état du graphe (axes, traces) est restauré par la classe parente. */
         super.restoreState(state)
-        this.parameters.dataItems=state.dataItems?.map(item=>({
-            ...item,
-            raw:item.raw?new Uint8Array(item.raw):undefined,
-            wave:undefined
-        }))||[]
+        this.parameters.dataItems=state.dataItems?.map(item=>{
+            const restoredItem={
+                ...item,
+                raw:typeof item.rawBase64==="string"
+                    ?base64ToBytes(item.rawBase64)
+                    :(item.raw?new Uint8Array(item.raw):undefined),
+                wave:undefined
+            }
+            delete restoredItem.rawBase64
+            return restoredItem
+        })||[]
         this.parameters.selectedForOutput=state.selectedForOutput??null
         this.parameters.selectedForMultiplex=state.selectedForMultiplex??[]
         this.parameters.enabledScans=state.enabledScans??{}
-        this.setStatus(state.status??"floating")
+        this.setStatus(this.parameters.dataItems.length?(state.status??"floating"):"floating")
         this.rebuildWaves()
         this.renderAccordion()
     }
@@ -101,9 +150,16 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
     }
     rebuildAndPropagate(){
         this.rebuildWaves()
+        if(!this.parameters.dataItems.length) this.setStatus("floating")
         this.resolveChildren()
     }
     async startResolve(){
+        if(!this.parameters.dataItems.length){
+            this.rebuildWaves()
+            this.setStatus("floating")
+            this.renderAccordion()
+            return
+        }
         this.setStatus("pending")
         for(const item of this.parameters.dataItems){
             if(item.type==="raw"&&item.raw?.length&&!item.spectra){
@@ -161,10 +217,16 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
            this.graph?.dispose?.() et this.graphDialog?.suicide() — des no-ops
            grâce au chaînage optionnel — puis this.accordion?.suicide() et
            Node.suicide() pour le nettoyage du graphe de flux. */
+        this.disposeScanTables()
         super.suicide(options)
+    }
+    disposeScanTables(){
+        for(const {table} of this.scanTables) table.dispose()
+        this.scanTables=[]
     }
     renderAccordion(){
         if(!this.accordion) return
+        this.disposeScanTables()
         this.accordion.DOMelt.content.replaceChildren()
         this.accordion.setSizingMode("content")
         const content=CE("div",{style:{display:"grid",gap:"8px",minHeight:"0"}},[])
@@ -332,53 +394,88 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
             this.rebuildAndPropagate()
             this.renderAccordion()
         })
-        // Affichage des scans pour les items raw
-        let scanList=null
-        if(item.type==="raw"&&item.spectra){
-            const enabledIdx=this.parameters.enabledScans[item.id]||{}
-            /* `gridColumn:"1 / -1"` EST LA CORRECTION DE MISE EN PAGE: sans lui
-               la liste des scans est le 5e enfant d'une grille à 4 colonnes et
-               tombe dans la colonne de 24 px, où « scan » et son numéro se
-               séparent sur deux lignes. */
-            scanList=CE("div",{style:{
-                display:"grid",gap:"3px",marginTop:"4px",gridColumn:"1 / -1"
-            }},[])
-            const smallButton=(label,title)=>{
-                const element=CE("button",{type:"button",title},[label])
-                stylize(element,{
-                    fontSize:"11px",lineHeight:"1",padding:"1px 6px",cursor:"pointer",
-                    color:"inherit",background:"rgba(255,255,255,0.08)",
-                    border:"1px solid rgba(255,255,255,0.15)",borderRadius:"2px"
-                })
-                return element
-            }
-            const scanToolbar=CE("div",{style:{
-                display:"flex",gap:"6px",alignItems:"center"
-            }},[])
-            const selectAllScans=smallButton("Select all","Enable every scan of this file")
-            selectAllScans.addEventListener("click",()=>this.setAllScansEnabled(item,true))
-            const deselectAllScans=smallButton("Deselect all","Disable every scan of this file")
-            deselectAllScans.addEventListener("click",()=>this.setAllScansEnabled(item,false))
-            scanToolbar.append(selectAllScans,deselectAllScans)
-            scanList.appendChild(scanToolbar)
-            item.spectra.forEach((spec,idx)=>{
-                const isEnabled=enabledIdx[idx]!==false
-                const points=spec.mz?.length??spec.intensity?.length??0
-                const scanLabel=CE("span",{style:{fontSize:"11px",color:"#888"}},[
-                    `scan ${idx+1} · ${points} point(s)`
-                ])
-                const scanCb=CE("input",{type:"checkbox",checked:isEnabled,style:{width:"14px",height:"14px",cursor:"pointer"}},[])
-                scanCb.addEventListener("change",()=>{
-                    this.parameters.enabledScans[item.id][idx]=scanCb.checked
-                    this.rebuildAndPropagate()
-                    this.renderAccordion()
-                })
-                scanList.appendChild(CE("div",{style:{display:"flex",alignItems:"center",gap:"4px",fontSize:"12px",whiteSpace:"nowrap"}},[scanCb,scanLabel]))
-            })
-        }
         row.append(checkMultiplex,radioOutput,info,renameBtn,removeBtn)
-        if(scanList) row.appendChild(scanList)
+        if(item.type==="raw"&&item.spectra){
+            row.appendChild(this.buildScanList(item))
+        }
         return row
+    }
+    buildScanList(item){
+        const scanList=CE("div",{style:{
+            display:"grid",gap:"3px",marginTop:"4px",gridColumn:"1 / -1",minWidth:"0"
+        }},[])
+        const smallButton=(label,title)=>{
+            const element=CE("button",{type:"button",title},[label])
+            stylize(element,{
+                fontSize:"11px",lineHeight:"1",padding:"1px 6px",cursor:"pointer",
+                color:"inherit",background:"rgba(255,255,255,0.08)",
+                border:"1px solid rgba(255,255,255,0.15)",borderRadius:"2px"
+            })
+            return element
+        }
+        const scanToolbar=CE("div",{style:{
+            display:"flex",gap:"6px",alignItems:"center"
+        }},[])
+        const selectAllScans=smallButton("Select all","Enable every scan of this file")
+        selectAllScans.addEventListener("click",()=>this.setAllScansEnabled(item,true))
+        const deselectAllScans=smallButton("Deselect all","Disable every scan of this file")
+        deselectAllScans.addEventListener("click",()=>this.setAllScansEnabled(item,false))
+        scanToolbar.append(selectAllScans,deselectAllScans)
+        scanList.appendChild(scanToolbar)
+
+        const rows=item.spectra.map((spec,index)=>({
+            index,
+            scanNumber:spec.scanNumber??index+1,
+            rt:Number.isFinite(spec.rt)?spec.rt:null,
+            points:Math.min(spec.mz?.length??0,spec.intensity?.length??0)
+        }))
+        const table=new VirtualTable({
+            rowHeight:DataCollectionImportNode.SCAN_ROW_HEIGHT,
+            columns:[
+                {key:"scanNumber",label:"Scan",width:"minmax(4em,1fr)",sortValue:scan=>scan.scanNumber},
+                {key:"rt",label:"RT",width:"minmax(5em,1fr)",sortValue:scan=>scan.rt,
+                    displayValue:scan=>scan.rt===null?"—":scan.rt.toPrecision(5)},
+                {key:"points",label:"Points",width:"minmax(5em,1fr)",align:"right"}
+            ],
+            rows,
+            selection:{
+                isChecked:scan=>this.parameters.enabledScans[item.id]?.[scan.index]!==false,
+                onToggle:(scan,enabled)=>{
+                    let enabledIdx=this.parameters.enabledScans[item.id]
+                    if(!enabledIdx){
+                        enabledIdx={}
+                        this.parameters.enabledScans[item.id]=enabledIdx
+                    }
+                    enabledIdx[scan.index]=enabled
+                    this.rebuildAndPropagate()
+                },
+                itemTitle:"Include this scan in the multiplex output"
+            },
+            tieBreak:(left,right)=>left.index-right.index,
+            maxVisibleRows:8,
+            fixedHeight:false,
+            classes:{
+                table:"sat-table",
+                head:"sat-head",
+                headRow:"sat-head-row",
+                headCell:"sat-head-cell",
+                headText:"sat-head-text",
+                headSort:"sat-head-sort",
+                rows:"fc-viewport-wrap sat-rows",
+                row:"sat-row",
+                cell:"sat-cell",
+                pinHead:"sat-pin-head",
+                pinCell:"sat-pin-cell",
+                pinBox:"sat-pin-box"
+            }
+        })
+        stylize(table.element,{height:`${DataCollectionImportNode.SCAN_ROW_HEIGHT*8+24}px`,minHeight:"0"})
+        stylize(table.grid,{
+            position:"relative",minHeight:"0",minWidth:"0",overflowY:"auto",contain:"strict"
+        })
+        this.scanTables.push({itemId:item.id,table})
+        scanList.appendChild(table.element)
+        return scanList
     }
     renameItem(item){
         const newName=prompt("Rename file:",item.name)
@@ -394,7 +491,9 @@ this.parameters.enabledScans={}   // <-- ID: booléen par scan pour DataCollecti
         item.spectra?.forEach((_,idx)=>{ enabledIdx[idx]=enabled })
         this.parameters.enabledScans[item.id]=enabledIdx
         this.rebuildAndPropagate()
-        this.renderAccordion()
+        for(const entry of this.scanTables){
+            if(entry.itemId===item.id) entry.table.list.paint()
+        }
     }
     /* L'ÉTAT DU NŒUD, diffusé comme dans les nœuds voisins (DelimitedTextNode,
        ThermoRawNode, AttributionNode). Un changement de statut sans cet événement

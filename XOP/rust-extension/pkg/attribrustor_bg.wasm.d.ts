@@ -25,6 +25,8 @@ export const calibration_fit: (a: number, b: number, c: number, d: number, e: nu
 export const calibration_fit_2d: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
 export const calibrationfitresult_coeffs: (a: number) => [number, number];
 export const calibrationfitresult_rmse: (a: number) => number;
+export const chromato_islands: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+export const chromato_map: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const classify_persistence_0d: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => number;
 export const comparison_agglomerative: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const comparison_barycentric: (a: number, b: number, c: number, d: number) => [number, number, number, number];

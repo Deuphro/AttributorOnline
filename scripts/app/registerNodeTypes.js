@@ -3,6 +3,8 @@ import {
     AttributionNode,
     CalibrationNode,
     ChatNode,
+    ChromatoNode,
+    ChromatoPresenterNode,
     DataCollectionImportNode,
     DelimitedTextNode,
     BrukerBafNode,
@@ -51,6 +53,8 @@ export function registerNodeTypes(){
         MassCalculatorNode,
         HoughTransformNode,
         DataCollectionImportNode,
+        ChromatoNode,
+        ChromatoPresenterNode,
         StoichiometricAnalysisNode,
         MZMLExportNode,
         MzmlImportNode
@@ -71,6 +75,8 @@ export function registerNodeTypes(){
         MassCalculatorNode,
         HoughTransformNode,
         DataCollectionImportNode,
+        ChromatoNode,
+        ChromatoPresenterNode,
         StoichiometricAnalysisNode,
         MZMLExportNode,
         MzmlImportNode

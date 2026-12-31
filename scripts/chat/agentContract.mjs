@@ -34,7 +34,9 @@ export const NODE_TYPES = {
   mzmlExport: "MZML Export",
   dataCollectionImport: "Data Collections",
   brukerBaf: "Bruker BAF",
-  thermoRaw: "Thermo Raw"
+  thermoRaw: "Thermo Raw",
+  chromato: "Chromatogram",
+  chromatoPresenter: "Chromatogram Presenter"
 };
 
 const CONFIGURABLE_SETTINGS = {

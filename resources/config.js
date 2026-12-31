@@ -64,6 +64,11 @@ const defaultMenu={
             //Hough Transform: accumulates every pair of peaks into a
             //(slope, intercept) surface. Multiplexed input, one grid output.
             "Hough Transform":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Hough Transform',type:'houghTransform'}}}))},
+            //Chromatography: multiplex scans -> [m/z × axis] ion map + Hoshen–Kopelman islands
+            //(one peak spectrum per island, ready for Attribution). The presenter draws the
+            //annotated chromatogram from those peaks and the Attribution collections.
+            "Chromatogram":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Chromatogram',type:'chromato'}}}))},
+            "Chromatogram presenter":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Chromatogram presenter',type:'chromatoPresenter'}}}))},
         },
         "Display":{
             "Simple XY plot":()=>{dispatchEvent(new CustomEvent('createNode',{detail:{msg:{title:'Simple XY plot',type:'simpleXYPlot'}}}))},

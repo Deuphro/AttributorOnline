@@ -121,7 +121,7 @@ function encode(value){
    caches - a pasted spectrum, a hovered bin - and a blacklist would quietly
    start persisting them. `raw` travels and `pairs` does not: the pairs are the
    parsed form of the raw text, rebuilt by parseRaw() on the way back. */
-function skeletonNode(node){
+function skeletonNode(node,{dataFree=false}={}){
     const parameters=node.parameters??{}
     //the channel's OWN key, which is what sessions.js resolves a link through -
     //not the readable registrationName, which can be suffixed on a collision
@@ -165,7 +165,9 @@ function skeletonNode(node){
            link is restored by index into one of them. */
         inputCount:node.inputs?.length??0,
         outputCount:node.outputs?.length??0,
-        state:typeof node.serializeState==="function"?encode(node.serializeState()):null
+        state:typeof node.serializeDataFreeState==="function"&&dataFree
+            ?encode(node.serializeDataFreeState())
+            :typeof node.serializeState==="function"?encode(node.serializeState()):null
     }
     if(parameters.source){
         entry.source={
@@ -173,7 +175,9 @@ function skeletonNode(node){
             labels:Array.isArray(parameters.source.labels)?parameters.source.labels:["x","y"],
             lineSeparator:parameters.source.lineSeparator,
             columnSeparator:parameters.source.columnSeparator,
-            raw:parameters.source.raw instanceof Uint8Array
+            raw:dataFree
+                ?undefined
+                :parameters.source.raw instanceof Uint8Array
                 ?Array.from(parameters.source.raw)
                 :parameters.source.raw??""
         }
@@ -189,7 +193,7 @@ function skeletonNode(node){
     return entry
 }
 
-export function buildSkeleton(app){
+export function buildSkeleton(app,{dataFree=false}={}){
     if(!app?.channel?.casters){
         throw new TypeError("buildSkeleton expects an App with a Channel")
     }
@@ -205,7 +209,7 @@ export function buildSkeleton(app){
             registrationName:caster.events?.registrationName??null,
             label:caster.events?.label??caster.title??null,
             parameters:encode(rest),
-            nodes:[...caster.nodeSet].map(skeletonNode),
+            nodes:[...caster.nodeSet].map(node=>skeletonNode(node,{dataFree})),
             links:caster.linkList
                 .filter(link=>link.inputNode&&link.outputNode)
                 .map(link=>({
@@ -254,7 +258,7 @@ export function exportSkeleton(app){
      node.source.raw                the delimited text the skeleton whitelists
      node.state.source.raw|pairs    the same text, and its parse
      node.state.source.spectra      Bruker/Thermo parsed points
-     node.state.dataItems           the imported rows (raw + spectra inside)
+     node.state.dataItems           imported rows and their raw source bytes
 
    The file name, the separators and the labels stay: they say WHICH file the
    pipeline expects, which is a setting, not the data itself. */
@@ -280,7 +284,7 @@ function stripNodeData(node){
 }
 
 export function buildDataFreeSkeleton(app){
-    const skeleton=buildSkeleton(app)
+    const skeleton=buildSkeleton(app,{dataFree:true})
     for(const flow of skeleton.flows){
         for(const node of flow.nodes){
             stripNodeData(node)
@@ -300,7 +304,9 @@ export function writeSession(app,storage=globalThis.sessionStorage){
     if(!storage){
         return false
     }
-    storage.setItem(SKELETON_KEY,exportSkeleton(app))
+    // Per-tab autosave preserves the graph, not imported file payloads. Large
+    // inputs remain available through explicit session export or re-import.
+    storage.setItem(SKELETON_KEY,exportDataFreeSkeleton(app))
     return true
 }
 
