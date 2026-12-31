@@ -136,3 +136,16 @@ test("main chromatogram graph uses mass-time bounds and peak centroids, not TIC"
     assert.match(methodBody(source,"drawMarginalPlots"),/graph\.plotScales\(\)/)
     assert.match(source,/top:30,left:160,bottom:150/)
 })
+
+test("inspector lists selectable peaks in a virtual sortable table with exact spectrum counts",()=>{
+    const inspector=methodBody(source,"renderInspector")
+    assert.match(inspector,/new VirtualTable/)
+    assert.match(inspector,/label:"Peak"/)
+    assert.match(inspector,/label:"RT"/)
+    assert.match(inspector,/label:"m\/z"/)
+    assert.match(inspector,/label:"Area"/)
+    assert.match(inspector,/label:"m\/z pts"/)
+    assert.match(inspector,/fixedHeight:false/)
+    assert.match(source,/spectrumPoints:massesSorted\.length/)
+    assert.match(inspector,/measured m\/z points/)
+})

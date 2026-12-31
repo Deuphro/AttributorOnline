@@ -3,6 +3,7 @@ import {Accordion} from "../ui/Accordion.js"
 import {Wave,XYTrace} from "../formats.js"
 import {SOCKET} from "../socketTypes.js"
 import {CE,stylize} from "../util.js"
+import {VirtualTable} from "../ui/VirtualTable.js"
 import {wavesFromInput} from "../utils/index.js"
 import {computePool} from "../workerPool.js"
 import {
@@ -44,6 +45,8 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         this.parameters.dropSingleMass=true
         this.parameters.axisKind="auto"
         this.accordionLeft=null
+        this.peakTable=null
+        this.peakTableRows=null
         this.mapData=null
         this.islandData=null
         this.peaks=[]
@@ -177,6 +180,7 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
 
     suicide(options={}){
         this.disposeHeatmap()
+        this.disposePeakTable()
         this.accordionLeft?.suicide()
         this.accordionLeft=null
         super.suicide(options)
@@ -315,16 +319,18 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
 
         const mapData=this.mapData
         if(!mapData||mapData.status!==CHROMATO_STATUS.OK){
+            this.disposePeakTable()
             const message=CE("div",{},[this.computeMessage??"No map yet."])
             stylize(message,{fontSize:"0.78em",opacity:"0.7"})
             content.appendChild(message)
             return
         }
 
-        const summary=CE("div",{},[
-            `${mapData.nMass} masses × ${mapData.nTime} scans · cut ${mapData.noiseCut.toPrecision(4)}`,
-            `${mapData.gridMode===0?"quadratic":"linear"} grid · ${this.islandData?.nIslands??0} island(s) / ${this.islandData?.nTotal??0} found`
-        ])
+        const summary=CE("div",{},[])
+        summary.append(
+            CE("div",{},[`${mapData.nMass} mass bins × ${mapData.nTime} scans · cut ${mapData.noiseCut.toPrecision(4)}`]),
+            CE("div",{},[`${mapData.gridMode===0?"quadratic":"linear"} grid · ${this.islandData?.nIslands??0} island(s) / ${this.islandData?.nTotal??0} found`])
+        )
         stylize(summary,{fontSize:"0.72em",opacity:"0.7",lineHeight:"1.35"})
         content.appendChild(summary)
         const projectionNote=CE("div",{},[
@@ -335,44 +341,118 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
 
         if(this.selectedPeak!==null&&this.peaks[this.selectedPeak]){
             const peak=this.peaks[this.selectedPeak]
-            const detail=CE("div",{},[
+            const detail=CE("div",{},[])
+            for(const line of [
                 `Peak ${peak.id}`,
                 `${this.axisLabel}: ${this.format(peak.rt)}`,
                 `m/z: ${this.format(peak.mz)} (σ ${this.format(peak.sigmaMass)})`,
-                `area: ${this.format(peak.area)} · ${peak.pixels} px`,
+                `area: ${this.format(peak.area)} · ${peak.pixels} heatmap cells`,
+                `spectrum: ${peak.spectrumPoints} measured m/z points`,
                 `t span: ${this.format(peak.timeMin)} → ${this.format(peak.timeMax)}`
-            ])
+            ]){
+                detail.appendChild(CE("div",{},[line]))
+            }
             stylize(detail,{display:"flex",flexDirection:"column",gap:"1px",fontSize:"0.76em",
                 border:"1px solid rgba(255,255,255,0.12)",borderRadius:"4px",padding:"4px 6px"})
             content.appendChild(detail)
         }
 
-        const list=CE("div",{},[])
-        stylize(list,{display:"flex",flexDirection:"column",gap:"2px",overflowY:"auto",maxHeight:"45vh",minWidth:"0"})
-        for(const peak of this.peaks){
-            const button=CE("button",{type:"button"},[
-                `Peak ${peak.id} · ${this.format(peak.rt)} · ${this.format(peak.mz)} · ${this.format(peak.area)}`
-            ])
-            stylize(button,{
-                textAlign:"left",fontSize:"0.74em",padding:"2px 5px",cursor:"pointer",
-                background:peak.id-1===this.selectedPeak?"rgba(243,156,18,0.25)":"transparent",
-                border:"1px solid rgba(255,255,255,0.10)",borderRadius:"3px",
-                whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"
-            })
-            button.title=button.textContent
-            button.addEventListener("click",()=>{
-                this.selectedPeak=(this.selectedPeak===peak.id-1)?null:peak.id-1
-                this.drawChromatoGraph()
-                this.renderInspector()
-            })
-            list.appendChild(button)
-        }
         if(!this.peaks.length){
+            this.disposePeakTable()
             const empty=CE("div",{},["No island survived the filters."])
             stylize(empty,{fontSize:"0.76em",opacity:"0.65"})
-            list.appendChild(empty)
+            content.appendChild(empty)
+            return
         }
-        content.appendChild(list)
+        const peaksHeading=CE("div",{},[
+            `Detected peaks · click a row to highlight it (${this.peaks.length})`
+        ])
+        stylize(peaksHeading,{fontSize:"0.72em",opacity:"0.75"})
+        content.appendChild(peaksHeading)
+        if(!this.peakTable){
+            this.peakTable=new VirtualTable({
+                rowHeight:30,
+                columns:[
+                    {key:"id",label:"Peak",width:"3.6em",align:"right"},
+                    {key:"rt",label:"RT",width:"minmax(4.4em,0.9fr)",align:"right",
+                        displayValue:peak=>this.format(peak.rt)},
+                    {key:"mz",label:"m/z",width:"minmax(5em,1fr)",align:"right",
+                        displayValue:peak=>this.format(peak.mz)},
+                    {key:"area",label:"Area",width:"minmax(4.8em,1fr)",align:"right",
+                        sortDescendingByDefault:true,displayValue:peak=>this.format(peak.area)},
+                    {key:"spectrumPoints",label:"m/z pts",width:"5em",align:"right"}
+                ],
+                rows:this.peaks,
+                maxVisibleRows:12,
+                fixedHeight:false,
+                rowKey:peak=>peak.id,
+                rowClass:peak=>peak.index===this.selectedPeak?"selected":"",
+                onRowElement:element=>{
+                    element.tabIndex=0
+                    element.setAttribute("role","button")
+                    element.addEventListener("click",event=>{
+                        event.stopPropagation()
+                        if(element._row) this.selectPeak(element._row.index)
+                    })
+                    element.addEventListener("keydown",event=>{
+                        if(event.key!=="Enter"&&event.key!==" ") return
+                        event.preventDefault()
+                        event.stopPropagation()
+                        if(element._row) this.selectPeak(element._row.index)
+                    })
+                },
+                afterRow:(element,peak)=>{
+                    element.setAttribute("aria-label",
+                        `Peak ${peak.id}, RT ${this.format(peak.rt)}, m/z ${this.format(peak.mz)}, area ${this.format(peak.area)}, ${peak.spectrumPoints} measured m/z points`
+                    )
+                    element.setAttribute("aria-pressed",String(peak.index===this.selectedPeak))
+                },
+                classes:{
+                    table:"sat-table",
+                    head:"sat-head",
+                    headRow:"sat-head-row",
+                    headCell:"sat-head-cell",
+                    headText:"sat-head-text",
+                    headSort:"sat-head-sort",
+                    rows:"fc-viewport-wrap sat-rows",
+                    row:"sat-row",
+                    cell:"sat-cell"
+                }
+            })
+            stylize(this.peakTable.grid,{
+                position:"relative",minHeight:"0",minWidth:"0",overflowY:"auto",contain:"strict"
+            })
+            this.peakTableRows=this.peaks
+        }else if(this.peakTableRows!==this.peaks){
+            this.peakTableRows=this.peaks
+            this.peakTable.setRows(this.peaks)
+        }else{
+            this.peakTable.list.paint()
+        }
+        const visibleRows=Math.min(12,Math.max(1,this.peaks.length))
+        stylize(this.peakTable.element,{
+            height:`${visibleRows*30+24}px`,maxHeight:"45vh",minHeight:"0",minWidth:"0"
+        })
+        content.appendChild(this.peakTable.element)
+        if(this.selectedPeak!==null){
+            const selectedRow=this.peakTable.list.rows.findIndex(
+                peak=>peak.index===this.selectedPeak
+            )
+            if(selectedRow>=0) this.peakTable.list.scrollToRow(selectedRow)
+        }
+    }
+
+    selectPeak(index){
+        if(!Number.isInteger(index)||index<0||index>=this.peaks.length) return
+        this.selectedPeak=this.selectedPeak===index?null:index
+        this.drawChromatoGraph()
+        this.renderInspector()
+    }
+
+    disposePeakTable(){
+        this.peakTable?.dispose()
+        this.peakTable=null
+        this.peakTableRows=null
     }
 
     format(value){
@@ -618,6 +698,7 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
                 mz:mzCentroid,
                 area,
                 pixels:islandData.pixels[k],
+                spectrumPoints:massesSorted.length,
                 sigmaMass,
                 sigmaTime:islandData.sigmaTime[k],
                 massMin:massesSorted[0]??islandData.massMin[k],
