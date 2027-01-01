@@ -29,10 +29,12 @@ const FAT_BIN_WIDTH: f64 = 0.1;
 const FAT_MAX_BINS: usize = 4096;
 const DIFFMASS_STEP: f64 = 10.0;
 
-/// The legacy FAT noise level of one spectrum: mode of the log10-intensity
-/// histogram read through its derivative. Bins below 0.1 decade are merged
-/// only by the 4096-bin cap, as the legacy histogram had no cap but finite
-/// scans never reach it.
+/// The legacy FAT noise level of one spectrum: the falling edge of the noise
+/// mode in the log10-intensity histogram. The legacy Igor code differentiates
+/// the histogram and runs FindPeak /N (negative peak) with a threshold of a
+/// quarter of the deepest derivative, scanning right to left. Bins below 0.1
+/// decade are merged only by the 4096-bin cap, as the legacy histogram had no
+/// cap but finite scans never reach it.
 fn fat_level(values: &[f64]) -> f64 {
     let mut logs: Vec<f64> = Vec::with_capacity(values.len());
     for &v in values {
@@ -78,21 +80,40 @@ fn fat_level(values: &[f64]) -> f64 {
     if bins < 2 {
         return min;
     }
-    // Legacy FindPeak scans right to left; strict > keeps the rightmost of
-    // equal maxima exactly like that walk.
-    let mut best = f64::NEG_INFINITY;
-    let mut best_index = 0usize;
-    for i in (0..bins - 1).rev() {
+    let mut derivative = vec![0.0f64; bins - 1];
+    let mut deepest = f64::INFINITY;
+    let mut deepest_index = 0usize;
+    for i in 0..bins - 1 {
         let d = hist[i + 1] - hist[i];
-        if d > best {
-            best = d;
-            best_index = i;
+        derivative[i] = d;
+        if d < deepest {
+            deepest = d;
+            deepest_index = i;
         }
     }
-    if !best.is_finite() {
+    if !deepest.is_finite() || deepest >= 0.0 {
         return min;
     }
-    min + best_index as f64 * FAT_BIN_WIDTH
+    let threshold = deepest / 4.0;
+    let mut peak_index: Option<usize> = None;
+    for i in (0..derivative.len()).rev() {
+        let d = derivative[i];
+        if d > threshold {
+            continue;
+        }
+        let left = if i == 0 { f64::INFINITY } else { derivative[i - 1] };
+        let right = if i == derivative.len() - 1 {
+            f64::INFINITY
+        } else {
+            derivative[i + 1]
+        };
+        if d <= left && d <= right {
+            peak_index = Some(i);
+            break;
+        }
+    }
+    let peak_index = peak_index.unwrap_or(deepest_index);
+    min + peak_index as f64 * FAT_BIN_WIDTH
 }
 
 /// Automatic noise cut across scans: mean + k·sigma of the per-scan FAT levels
@@ -245,19 +266,24 @@ pub fn chromato_map(
     // Consecutive m/z diffs of the chosen spectrum, fitted as dm = C·m²
     // (legacy CurveFit poly 3 with H="110": only the quadratic term is free,
     // lower terms held at zero).
+    // Legacy diffmass4Max reads the full raw m/z column of the chosen scan,
+    // not only the points above the noise cut: the fitted mass grid must keep
+    // the instrument's native m/z spacing or sparse peaks collapse into a
+    // coarse (blurred) grid.
     let (c_start, c_end) = scans[chosen];
-    let mut chosen_points: Vec<(f64, f64)> = Vec::with_capacity(counts[chosen]);
+    let mut chosen_masses: Vec<f64> = Vec::with_capacity(counts[chosen]);
     for i in c_start..c_end {
-        if keep(intensity[i], mz[i]) {
-            chosen_points.push((mz[i], intensity[i]));
+        let m = mz[i];
+        if m.is_finite() && m > 0.0 && m >= lower && m <= upper {
+            chosen_masses.push(m);
         }
     }
-    chosen_points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    chosen_masses.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mut pairs: Vec<(f64, f64)> = Vec::new();
-    for w in chosen_points.windows(2) {
-        let dm = w[1].0 - w[0].0;
+    for w in chosen_masses.windows(2) {
+        let dm = w[1] - w[0];
         if dm > 0.0 && dm.is_finite() {
-            pairs.push((w[0].0, dm));
+            pairs.push((w[0], dm));
         }
     }
     let mut best_in_bin: Vec<(f64, f64)> = Vec::new();
@@ -329,42 +355,53 @@ pub fn chromato_map(
         }
     };
 
-    // Index range over all selected points; grid rows are the contiguous
-    // integer indices in between (legacy gap insertion via transpos).
-    let mut k_min = i64::MAX;
-    let mut k_max = i64::MIN;
+    // Legacy ReconstructionMass keeps only the grid rows actually hit plus one
+    // empty bridge row after each gap: a native-spacing quadratic grid spans
+    // orders of magnitude more empty indices than points.
+    let mut occupied: Vec<i64> = Vec::new();
     for &(start, end) in &scans {
         for i in start..end {
             if keep(intensity[i], mz[i]) {
                 let raw = index_of(mz[i]);
                 if raw.is_finite() && raw >= 0.0 {
-                    let k = (raw + 0.5).floor() as i64;
-                    if k < k_min {
-                        k_min = k;
-                    }
-                    if k > k_max {
-                        k_max = k;
-                    }
+                    occupied.push((raw + 0.5).floor() as i64);
                 }
             }
         }
     }
-    if k_max < k_min {
+    if occupied.is_empty() {
         out[5] = STATUS_NO_SIGNAL;
         return out;
     }
-    let span = (k_max - k_min) as u128 + 1;
-    if span > MAX_MASS_ROWS as u128
-        || span * (n_time as u128) > MAX_CELLS as u128
+    occupied.sort_unstable();
+    let mut rows: Vec<i64> = Vec::with_capacity(occupied.len());
+    for &k in &occupied {
+        if let Some(&previous) = rows.last() {
+            if k == previous {
+                continue;
+            }
+            if k > previous + 1 {
+                rows.push(previous + 1);
+            }
+        }
+        rows.push(k);
+    }
+    let n_mass = rows.len();
+    if n_mass > MAX_MASS_ROWS
+        || (n_mass as u128) * (n_time as u128) > MAX_CELLS as u128
     {
         out[5] = STATUS_TOO_LARGE;
         return out;
     }
-    let n_mass = span as usize;
+    let mut row_by_k: std::collections::HashMap<i64, usize> =
+        std::collections::HashMap::with_capacity(n_mass);
+    for (row, &k) in rows.iter().enumerate() {
+        row_by_k.insert(k, row);
+    }
 
     let mut mass_axis = vec![f64::NAN; n_mass];
-    for row in 0..n_mass {
-        mass_axis[row] = mass_of(k_min as f64 + row as f64);
+    for (row, &k) in rows.iter().enumerate() {
+        mass_axis[row] = mass_of(k as f64);
     }
     let mut time_axis = vec![0.0f64; n_time];
     for scan in 0..n_time {
@@ -382,17 +419,19 @@ pub fn chromato_map(
             if !raw.is_finite() || raw < 0.0 {
                 continue;
             }
-            let k = (raw + 0.5).floor() as i64 - k_min;
-            if k < 0 || k as usize >= n_mass {
-                continue;
+            let k = (raw + 0.5).floor() as i64;
+            if let Some(&row) = row_by_k.get(&k) {
+                map[row * n_time + scan] += intensity[i];
             }
-            map[k as usize * n_time + scan] += intensity[i];
         }
     }
     // comble: a single empty cell between two non-empty m/z neighbours gets
     // the larger of them (computed from the unfilled map, never cascading).
     let source = map.clone();
     for row in 1..n_mass.saturating_sub(1) {
+        if rows[row + 1] - rows[row] != 1 {
+            continue;
+        }
         for t in 0..n_time {
             let here = source[row * n_time + t];
             if here != 0.0 {

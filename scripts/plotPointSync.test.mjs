@@ -176,6 +176,25 @@ test("traceSourceInfo reports the original source name, not the last node title"
     assert.equal(info.sourceWaveId,"file-1")
 })
 
+test("per-point source ids link a grouped centroid to its exact spectrum point",()=>{
+    const centroids=trace("chromato:peaks","Peak centroids",{
+        sourceWaveIds:["run:peak-1","run:peak-2"],
+        sourcePointIndices:[1,3]
+    },["m/z","RT"],2)
+    const spectrum=trace("spectrum:2","Peak 2",{
+        sourceWaveId:"run:peak-2"
+    },["m/z","intensity"],5)
+    const fromCentroid=traceSourceInfo(centroids,1)
+    assert.equal(fromCentroid.sourceWaveId,"run:peak-2")
+    assert.equal(fromCentroid.sourcePointIndex,3)
+    assert.deepEqual(matchingTracePoints([spectrum],fromCentroid),[
+        {trace:spectrum,pointIndex:3}
+    ])
+    assert.deepEqual(matchingTracePoints([centroids],{
+        sourceWaveId:"run:peak-2",sourcePointIndex:4
+    }),[{trace:centroids,pointIndex:1}])
+})
+
 test("matchingTracePoints uses sourceName when no sourceWaveId is carried",()=>{
     const derived=trace("derived:0","Peak Picking (peaks)",{
         sourceName:"sample.raw",title:"Peak Picking (peaks)",sourcePointIndices:[2]

@@ -106,7 +106,7 @@ test("chromato_map : repli grille linéaire sans couples de masses",()=>{
     const map=unpackChromatoMap(flat)
     assert.equal(map.status,CHROMATO_STATUS.OK)
     assert.equal(map.gridMode,1)
-    assert.equal(map.nMass,2)
+    assert.equal(map.nMass,3)
 })
 
 test("chromato_map : refus (vide et tout sous le seuil)",()=>{
@@ -200,6 +200,114 @@ test("chaîne complète carte -> îlots, parité",()=>{
         assert.ok(islands.timeMin[k]<=islands.timeCentroid[k]||islands.timeCentroid[k]<=islands.timeMax[k])
         assert.ok(Number.isFinite(islands.massCentroid[k]))
     }
+})
+
+test("chromato_map : grille m/z calée sur les masses brutes du spectre",()=>{
+    const scans=3
+    const mz=[]
+    const intensity=[]
+    const offsets=[0]
+    const axis=[]
+    for(let scan=0;scan<scans;scan++){
+        axis.push(0.1*scan)
+        for(let m=80;m<=600;m++){
+            mz.push(m)
+            intensity.push(m===100||m===500?1000:1)
+        }
+        offsets.push(mz.length)
+    }
+    const data={
+        mz:Float64Array.from(mz),
+        intensity:Float64Array.from(intensity),
+        offsets:Float64Array.from(offsets),
+        axis:Float64Array.from(axis)
+    }
+    const payload={...data,noise:500,noiseSigma:0,minMass:0,maxMass:0}
+    const flat=parity(
+        chromato_map(data.mz,data.intensity,data.offsets,data.axis,500,0,0,0),
+        chromatoMapCore(payload),
+        "grille sur masses brutes"
+    )
+    const map=unpackChromatoMap(flat)
+    assert.equal(map.status,CHROMATO_STATUS.OK)
+    assert.equal(map.gridMode,0)
+    // Only m/z 100 and 500 survive the cut, but their spacing must still be
+    // measured against the full raw spectrum (1 Da step), not the 400 Da gap.
+    // The empty indices between the two peaks are not materialised: only the
+    // occupied rows plus one bridge row are kept.
+    assert.equal(map.nMass,3)
+    assert.ok(map.massAxis[1]-map.massAxis[0]<1,`step=${map.massAxis[1]-map.massAxis[0]}`)
+    assert.ok(map.massAxis[map.nMass-1]<500.01)
+})
+
+test("chromato_map : grille compacte sur un grand jeu de scans",()=>{
+    const scans=400
+    const massStart=80
+    const massEnd=2000
+    const perScan=massEnd-massStart+1
+    const mz=new Float64Array(scans*perScan)
+    const intensity=new Float64Array(mz.length)
+    const offsets=new Float64Array(scans+1)
+    const axis=new Float64Array(scans)
+    let index=0
+    for(let scan=0;scan<scans;scan++){
+        axis[scan]=0.01*scan
+        for(let m=massStart;m<=massEnd;m++){
+            mz[index]=m
+            intensity[index]=m===100||m===900?1000:10
+            index++
+        }
+        offsets[scan+1]=index
+    }
+    const data={mz,intensity,offsets,axis}
+    const flat=parity(
+        chromato_map(mz,intensity,offsets,axis,1,0,0,0),
+        chromatoMapCore({...data,noise:1,noiseSigma:0,minMass:0,maxMass:0}),
+        "grille compacte"
+    )
+    const map=unpackChromatoMap(flat)
+    // The full integer span of this native-spacing grid would exceed the
+    // kernel cell budget; keeping only occupied rows and bridge rows must fit.
+    assert.equal(map.status,CHROMATO_STATUS.OK)
+    assert.ok(map.nMass<3*perScan,`nMass=${map.nMass}`)
+})
+
+test("chromato_map : seuil automatique FAT sur pic isolé",()=>{
+    const scans=20
+    const massStart=80
+    const massEnd=260
+    const mz=new Float64Array(scans*(massEnd-massStart+1))
+    const intensity=new Float64Array(mz.length)
+    const offsets=new Float64Array(scans+1)
+    const axis=new Float64Array(scans)
+    let index=0
+    for(let scan=0;scan<scans;scan++){
+        const t=0.1+0.1*scan
+        const envelope=Math.exp(-Math.pow((t-1.0)/0.25,2))
+        axis[scan]=t
+        for(let m=massStart;m<=massEnd;m++){
+            mz[index]=m
+            let v=0.5+((m*7+scan*13)%11)*0.01
+            if(m===100) v+=100*envelope
+            intensity[index]=v
+            index++
+        }
+        offsets[scan+1]=index
+    }
+    const payload={mz,intensity,offsets,axis,noise:0,noiseSigma:2,minMass:0,maxMass:0}
+    const rust=unpackChromatoMap(Float64Array.from(chromato_map(mz,intensity,offsets,axis,0,2,0,0)))
+    const js=unpackChromatoMap(chromatoMapCore(payload))
+    assert.equal(rust.status,CHROMATO_STATUS.OK)
+    assert.equal(js.status,CHROMATO_STATUS.OK)
+    // Legacy FindPeak /N follows the falling edge of the noise histogram, not
+    // the isolated signal spike: the automatic cut must stay near the noise.
+    assert.ok(js.noiseCut>0.4&&js.noiseCut<2,`cut=${js.noiseCut}`)
+    assert.ok(Math.abs(rust.noiseCut-js.noiseCut)<1e-9*Math.max(1,rust.noiseCut))
+    assert.equal(rust.gridMode,js.gridMode)
+    assert.equal(rust.nMass,js.nMass)
+    assert.ok(bytes(rust.massAxis).equals(bytes(js.massAxis)))
+    assert.ok(bytes(rust.timeAxis).equals(bytes(js.timeAxis)))
+    assert.ok(bytes(rust.map).equals(bytes(js.map)))
 })
 
 test("chromato_map : seuil automatique FAT (puissances de 10)",()=>{

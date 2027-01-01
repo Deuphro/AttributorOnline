@@ -4,6 +4,7 @@ import {Wave,XYTrace} from "../formats.js"
 import {SOCKET} from "../socketTypes.js"
 import {CE,stylize} from "../util.js"
 import {VirtualTable} from "../ui/VirtualTable.js"
+import {matchingTracePoints,pointCoordinates,traceSourceInfo} from "../utils/plotPointSync.js"
 import {wavesFromInput} from "../utils/index.js"
 import {computePool} from "../workerPool.js"
 import {
@@ -36,6 +37,11 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
 
     constructor(title,origin,destinationFlow,position={x:180,y:10}){
         super(title,[[]],[[]],origin,destinationFlow,position)
+        this.events.broadcast.pinSync=this.createPinSyncEvent.bind(this)
+        this.events.broadcast.hoverSync=this.createHoverSyncEvent.bind(this)
+        this.events.listen.pinSync=this.handlePinSync.bind(this)
+        this.events.listen.hoverSync=this.handleHoverSync.bind(this)
+        this.events.listen.POINT_SELECTED=this.handlePointSelected.bind(this)
         this.parameters.noiseCut=0
         this.parameters.noiseSigma=2
         this.parameters.minMass=0
@@ -49,6 +55,8 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         this.peakTableRows=null
         this.mapData=null
         this.islandData=null
+        this.dataMassMin=null
+        this.dataMassMax=null
         this.peaks=[]
         this.peakWaves=[]
         this.tic=new Float64Array(0)
@@ -64,6 +72,12 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         this.regionDraft=null
         this.heatmapCanvas=null
         this.heatmapContext=null
+        this.heatmapHighlightCanvas=null
+        this.heatmapHighlightContext=null
+        this.heatmapPixelIslands=null
+        this.heatmapIslandPixelCache=new Map()
+        this.heatmapHighlightIsland=null
+        this.hoveredPeakIndex=null
         this.ticCanvas=null
         this.spectrumCanvas=null
         this.heatmapMax=0
@@ -244,8 +258,10 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         denoise.append(noiseLabel)
         denoise.append(this.field("Fixed cut (0 = auto FAT)",this.parameters.noiseCut,v=>{this.parameters.noiseCut=Math.max(0,v)}))
         denoise.append(this.field("Auto σ",this.parameters.noiseSigma,v=>{this.parameters.noiseSigma=Math.max(0,v)}))
-        denoise.append(this.field("Min m/z (0 = none)",this.parameters.minMass,v=>{this.parameters.minMass=Math.max(0,v)}))
-        denoise.append(this.field("Max m/z (0 = none)",this.parameters.maxMass,v=>{this.parameters.maxMass=Math.max(0,v)}))
+        const minMassDisplay=Number(this.parameters.minMass)>0?Number(this.parameters.minMass):(this.dataMassMin??0)
+        const maxMassDisplay=Number(this.parameters.maxMass)>0?Number(this.parameters.maxMass):(this.dataMassMax??0)
+        denoise.append(this.field("Min m/z (0 = data)",minMassDisplay,v=>{this.parameters.minMass=Math.max(0,v)}))
+        denoise.append(this.field("Max m/z (0 = data)",maxMassDisplay,v=>{this.parameters.maxMass=Math.max(0,v)}))
         content.appendChild(denoise)
 
         const islands=CE("div",{},[])
@@ -387,6 +403,11 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
                 fixedHeight:false,
                 rowKey:peak=>peak.id,
                 rowClass:peak=>peak.index===this.selectedPeak?"selected":"",
+                onHover:peak=>{
+                    this.peakTable?.setHoveredRow(peak.id)
+                    this.hoverPeakFromList(peak)
+                },
+                onLeave:()=>this.clearPeakHover(),
                 onRowElement:element=>{
                     element.tabIndex=0
                     element.setAttribute("role","button")
@@ -444,9 +465,179 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
 
     selectPeak(index){
         if(!Number.isInteger(index)||index<0||index>=this.peaks.length) return
+        const trace=this.graph?.traces.find(candidate=>candidate.id==="chromato:peaks")
+        const peak=this.peaks[index]
+        if(trace&&this.graph?.togglePickPin){
+            this.graph.togglePickPin({
+                trace,tracePoint:index,x:peak.mz,y:peak.rt
+            })
+            return
+        }
         this.selectedPeak=this.selectedPeak===index?null:index
         this.drawChromatoGraph()
         this.renderInspector()
+    }
+
+    createPinSyncEvent(info){
+        return new CustomEvent("pinSync",{detail:{msg:info,emitter:this}})
+    }
+
+    createHoverSyncEvent(info){
+        return new CustomEvent("hoverSync",{detail:{msg:info,emitter:this}})
+    }
+
+    handlePinSync(event){
+        if(event.detail.emitter===this) return
+        this.applyPinSync(event.detail.msg)
+    }
+
+    handleHoverSync(event){
+        if(event.detail.emitter===this) return
+        this.applyHoverSync(event.detail.msg)
+    }
+
+    handlePointSelected(event){
+        if(event.detail.emitter===this) return
+        const msg=event.detail.msg??{}
+        this.applyPinSync({...msg,added:true})
+    }
+
+    onGraphPinChange(info){
+        if(info?.traceId!=="chromato:peaks"||!Number.isInteger(info.tracePoint)) return
+        if(info.added===false){
+            if(this.selectedPeak===info.tracePoint) this.selectedPeak=null
+        }else{
+            this.selectedPeak=info.tracePoint
+        }
+        const trace=this.graph?.traces.find(candidate=>candidate.id===info.traceId)
+        const sourceInfo=traceSourceInfo(trace,info.tracePoint)
+        dispatchEvent(this.events.broadcast.pinSync({
+            ...info,
+            traceTitle:trace?.title??info.traceTitle,
+            ...sourceInfo,
+            pointSelected:true
+        }))
+        if(info.added&&trace){
+            globalThis.dispatchEvent(this.createPointSelectedEvent({
+                type:"POINT_SELECTED",
+                pointId:`${trace.title}:${info.tracePoint}`,
+                traceId:info.traceId,
+                pointIndex:info.tracePoint,
+                ...sourceInfo,
+                mass:info.x,
+                x:info.x,
+                y:info.y,
+                traceTitle:trace.title,
+                isMass:true
+            }))
+        }
+        this.renderInspector()
+        this.drawChromatoGraph()
+    }
+
+    createPointSelectedEvent(message){
+        return new CustomEvent("POINT_SELECTED",{detail:{msg:message,emitter:this}})
+    }
+
+    onGraphHoverChange(info){
+        if(!info){
+            this.peakTable?.clearHoveredRow()
+            this.setHeatmapHoveredPeak(null)
+            dispatchEvent(this.events.broadcast.hoverSync(null))
+            return
+        }
+        if(info.traceId!=="chromato:peaks"){
+            this.setHeatmapHoveredPeak(null)
+            return
+        }
+        const trace=this.graph?.traces.find(candidate=>candidate.id===info.traceId)
+        const peak=this.peaks[info.tracePoint]
+        if(!trace||!peak) return
+        this.peakTable?.setHoveredRow(peak.id)
+        this.setHeatmapHoveredPeak(info.tracePoint)
+        dispatchEvent(this.events.broadcast.hoverSync({
+            traceId:info.traceId,
+            tracePoint:info.tracePoint,
+            traceTitle:trace.title,
+            x:info.x,
+            y:info.y,
+            px:info.px,
+            py:info.py,
+            ...traceSourceInfo(trace,info.tracePoint)
+        }))
+    }
+
+    hoverPeakFromList(peak){
+        const trace=this.graph?.traces.find(candidate=>candidate.id==="chromato:peaks")
+        if(!trace||!peak) return
+        const {xScale,yScale}=this.graph.plotScales()
+        this.graph.showPickHover?.({
+            trace,tracePoint:peak.index,x:peak.mz,y:peak.rt
+        })
+        this.onGraphHoverChange({
+            traceId:trace.id,
+            tracePoint:peak.index,
+            x:peak.mz,
+            y:peak.rt,
+            px:xScale(peak.mz),
+            py:yScale(peak.rt)
+        })
+    }
+
+    clearPeakHover(){
+        this.peakTable?.clearHoveredRow()
+        this.graph?.hidePickHover?.()
+        this.onGraphHoverChange(null)
+    }
+
+    applyHoverSync(info){
+        if(!this.graph) return
+        if(info===null){
+            this.peakTable?.clearHoveredRow()
+            this.setHeatmapHoveredPeak(null)
+            this.graph.hidePickHover?.()
+            return
+        }
+        const matches=matchingTracePoints(this.graph.traces,info)
+            .filter(({trace})=>trace.id==="chromato:peaks")
+        if(!matches.length) return
+        const points=matches.map(({trace,pointIndex})=>{
+            const {x,y}=pointCoordinates(this.graph,trace,pointIndex,info.x,info.y)
+            return {trace,tracePoint:pointIndex,x,y}
+        })
+        this.peakTable?.setHoveredRow(this.peaks[matches[0].pointIndex]?.id)
+        this.setHeatmapHoveredPeak(matches[0].pointIndex)
+        if(typeof this.graph.showPickHovers==="function") this.graph.showPickHovers(points)
+        else this.graph.showPickHover?.(points[0])
+    }
+
+    applyPinSync(info){
+        if(!this.graph) return
+        const matches=matchingTracePoints(this.graph.traces,info)
+            .filter(({trace})=>trace.id==="chromato:peaks")
+        if(!matches.length) return
+        for(const {trace,pointIndex} of matches){
+            const peak=this.peaks[pointIndex]
+            if(!peak) continue
+            const {x,y}=pointCoordinates(this.graph,trace,pointIndex,info.x,info.y)
+            const pin=this.graph.pickPins.find(
+                item=>item.traceId===trace.id&&item.tracePoint===pointIndex
+            )
+            if(info.added){
+                this.selectedPeak=pointIndex
+                if(!pin) this.graph.addPickPin({trace,tracePoint:pointIndex,x,y,px:0,py:0})
+                else{
+                    pin.x=x
+                    pin.y=y
+                    this.graph.syncPickOverlay?.()
+                }
+            }else{
+                if(pin) this.graph.removePickPin(pin)
+                if(this.selectedPeak===pointIndex) this.selectedPeak=null
+            }
+        }
+        this.renderInspector()
+        this.drawChromatoGraph()
     }
 
     disposePeakTable(){
@@ -487,6 +678,21 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
             })
         }
         return {scans,refused}
+    }
+
+    measureMassRange(scans){
+        let min=Infinity
+        let max=-Infinity
+        for(const scan of scans){
+            const mz=scan.mz
+            for(let i=0;i<mz.length;i++){
+                const mass=mz[i]
+                if(!Number.isFinite(mass)) continue
+                if(mass<min) min=mass
+                if(mass>max) max=mass
+            }
+        }
+        return Number.isFinite(min)&&Number.isFinite(max)?{min,max}:{min:null,max:null}
     }
 
     resolveAxis(scans){
@@ -531,8 +737,12 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
 
     massRangeForRegion(){
         const region=this.parameters.region
-        let minMass=Number(this.parameters.minMass)
-        let maxMass=Number(this.parameters.maxMass)
+        const configuredMin=Number(this.parameters.minMass)
+        const configuredMax=Number(this.parameters.maxMass)
+        const dataMin=Number(this.dataMassMin)
+        const dataMax=Number(this.dataMassMax)
+        let minMass=configuredMin>0?configuredMin:(Number.isFinite(dataMin)?dataMin:0)
+        let maxMass=configuredMax>0?configuredMax:(Number.isFinite(dataMax)?dataMax:0)
         if(region){
             minMass=minMass>0?Math.max(minMass,region.massMin):region.massMin
             maxMass=maxMass>0?Math.min(maxMass,region.massMax):region.massMax
@@ -551,6 +761,8 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         if(!scans.length){
             this.mapData=null
             this.islandData=null
+            this.dataMassMin=null
+            this.dataMassMax=null
             this.tic=new Float64Array(0)
             this.totalSpectrum=new Float64Array(0)
             this.peaks=[]
@@ -570,6 +782,8 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         if(!regionResult.scans.length){
             this.mapData=null
             this.islandData=null
+            this.dataMassMin=null
+            this.dataMassMax=null
             this.tic=new Float64Array(0)
             this.totalSpectrum=new Float64Array(0)
             this.peaks=[]
@@ -584,6 +798,9 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         }
         const selectedScans=regionResult.scans
         const selectedAxis=regionResult.axisValues
+        const dataMassRange=this.measureMassRange(selectedScans)
+        this.dataMassMin=dataMassRange.min
+        this.dataMassMax=dataMassRange.max
         let total=0
         for(const scan of selectedScans) total+=scan.mz.length
         const mz=new Float64Array(total)
@@ -686,11 +903,20 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
                 weightedMass+=mass*intensity
             }
             const mzCentroid=measuredIntensity>0?weightedMass/measuredIntensity:islandData.massCentroid[k]
-            for(const mass of massesSorted){
+            let centroidPointIndex=null
+            let centroidDistance=Infinity
+            for(let i=0;i<massesSorted.length;i++){
+                const mass=massesSorted[i]
                 weightedMassSquared+=massSums.get(mass)*Math.pow(mass-mzCentroid,2)
+                const distance=Math.abs(mass-mzCentroid)
+                if(distance<centroidDistance){
+                    centroidDistance=distance
+                    centroidPointIndex=i
+                }
             }
             const sigmaMass=measuredIntensity>0
                 ?Math.sqrt(weightedMassSquared/measuredIntensity):islandData.sigmaMass[k]
+            const sourceWaveId=`${registrationKey}:peak-${id}`
             const peak={
                 id,
                 index:k,
@@ -699,6 +925,8 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
                 area,
                 pixels:islandData.pixels[k],
                 spectrumPoints:massesSorted.length,
+                centroidPointIndex,
+                sourceWaveId,
                 sigmaMass,
                 sigmaTime:islandData.sigmaTime[k],
                 massMin:massesSorted[0]??islandData.massMin[k],
@@ -715,7 +943,6 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
                 masses[i]=massesSorted[i]
                 intensities[i]=massSums.get(massesSorted[i])
             }
-            const sourceWaveId=`${registrationKey}:peak-${id}`
             const wave=Wave.fromCoordinates(masses,intensities,{
                 title:`Peak ${id}`,
                 sourceName:`Peak ${id}`,
@@ -777,6 +1004,8 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         const message=error?.message??String(error)
         this.mapData=null
         this.islandData=null
+        this.dataMassMin=null
+        this.dataMassMax=null
         this.tic=new Float64Array(0)
         this.totalSpectrum=new Float64Array(0)
         this.peaks=[]
@@ -827,15 +1056,24 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         if(islandData.nIslands>0){
             const x=new Float64Array(islandData.nIslands)
             const y=new Float64Array(islandData.nIslands)
+            const sourceWaveIds=new Array(islandData.nIslands)
+            const sourcePointIndices=new Array(islandData.nIslands)
             for(let k=0;k<islandData.nIslands;k++){
                 x[k]=islandData.massCentroid[k]
                 y[k]=islandData.timeCentroid[k]
+                const peak=this.peaks[k]
+                sourceWaveIds[k]=typeof peak?.sourceWaveId==="string"?peak.sourceWaveId:null
+                sourcePointIndices[k]=Number.isInteger(peak?.centroidPointIndex)?peak.centroidPointIndex:null
             }
             traces.push(new XYTrace({
                 id:"chromato:peaks",
                 title:"Peak centroids",
-                wave:Wave.fromCoordinates(x,y,{title:"Peak centroids"},[MASS_LABEL,this.axisLabel]),
-                options:{layer:"svg",color:"#ff7868",mode:"points",marker:{shape:"circle",size:4}}
+                wave:Wave.fromCoordinates(x,y,{
+                    title:"Peak centroids",
+                    sourceWaveIds,
+                    sourcePointIndices
+                },[MASS_LABEL,this.axisLabel]),
+                options:{layer:"gl",color:"#ff7868",mode:"points",marker:{shape:"circle",size:4}}
             }))
         }
         if(this.selectedPeak!==null&&this.peaks[this.selectedPeak]){
@@ -869,59 +1107,63 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         return {tic,spectrum}
     }
 
-    onGraphPinChange(info){
-        if(info?.traceId!=="chromato:peaks"||!Number.isInteger(info.tracePoint)) return
-        this.selectedPeak=info.tracePoint
-        this.renderInspector()
-        this.drawChromatoGraph()
-    }
-
     ensureHeatmapCanvas(graph){
-        if(this.heatmapCanvas?.parentElement===graph.container) return
-        this.heatmapCanvas=CE("canvas",{className:"chromato-map"},[])
-        stylize(this.heatmapCanvas,{
-            position:"absolute",zIndex:"0",pointerEvents:"none",display:"block"
-        })
-        graph.container.insertBefore(this.heatmapCanvas,graph.container.firstChild)
-        this.heatmapContext=this.heatmapCanvas.getContext("2d",{alpha:true})
-        this._regionStart=event=>this.beginRegionSelection(event,graph)
-        this._regionMove=event=>this.moveRegionSelection(event,graph)
-        this._regionEnd=event=>this.endRegionSelection(event,graph)
-        this._regionClick=event=>{
-            if(this._ignoreNextMapClick){
-                this._ignoreNextMapClick=false
+        if(this.heatmapCanvas?.parentElement!==graph.container){
+            this.heatmapCanvas=CE("canvas",{className:"chromato-map"},[])
+            stylize(this.heatmapCanvas,{
+                position:"absolute",zIndex:"-2",pointerEvents:"none",display:"block"
+            })
+            graph.container.insertBefore(this.heatmapCanvas,graph.container.firstChild)
+            this.heatmapContext=this.heatmapCanvas.getContext("2d",{alpha:true})
+            this._regionStart=event=>this.beginRegionSelection(event,graph)
+            this._regionMove=event=>this.moveRegionSelection(event,graph)
+            this._regionEnd=event=>this.endRegionSelection(event,graph)
+            this._regionClick=event=>{
+                if(this._ignoreNextMapClick){
+                    this._ignoreNextMapClick=false
+                    event.preventDefault()
+                    event.stopPropagation()
+                    return
+                }
+                if(this.regionSelecting||event.button!==0) return
+                const point=this.regionPoint(event,graph)
+                if(!point) return
+                const {xScale,yScale}=graph.plotScales()
+                let closestIndex=-1
+                let closestDistance=100
+                for(let index=0;index<this.peaks.length;index++){
+                    const peak=this.peaks[index]
+                    const dx=xScale(peak.mz)-xScale(point.mass)
+                    const dy=yScale(peak.rt)-yScale(point.time)
+                    const distance=dx*dx+dy*dy
+                    if(distance<closestDistance){
+                        closestIndex=index
+                        closestDistance=distance
+                    }
+                }
+                if(closestIndex<0) return
                 event.preventDefault()
                 event.stopPropagation()
-                return
+                this.selectedPeak=this.selectedPeak===closestIndex?null:closestIndex
+                this.renderInspector()
+                this.drawChromatoGraph()
             }
-            if(this.regionSelecting||event.button!==0) return
-            const point=this.regionPoint(event,graph)
-            if(!point) return
-            const {xScale,yScale}=graph.plotScales()
-            let closestIndex=-1
-            let closestDistance=100
-            for(let index=0;index<this.peaks.length;index++){
-                const peak=this.peaks[index]
-                const dx=xScale(peak.mz)-xScale(point.mass)
-                const dy=yScale(peak.rt)-yScale(point.time)
-                const distance=dx*dx+dy*dy
-                if(distance<closestDistance){
-                    closestIndex=index
-                    closestDistance=distance
-                }
-            }
-            if(closestIndex<0) return
-            event.preventDefault()
-            event.stopPropagation()
-            this.selectedPeak=this.selectedPeak===closestIndex?null:closestIndex
-            this.renderInspector()
-            this.drawChromatoGraph()
+            graph.container.addEventListener("mousedown",this._regionStart,true)
+            graph.container.addEventListener("click",this._regionClick,true)
+            window.addEventListener("mousemove",this._regionMove)
+            window.addEventListener("mouseup",this._regionEnd)
+            this.updateRegionSelectionMode()
         }
-        graph.container.addEventListener("mousedown",this._regionStart,true)
-        graph.container.addEventListener("click",this._regionClick,true)
-        window.addEventListener("mousemove",this._regionMove)
-        window.addEventListener("mouseup",this._regionEnd)
-        this.updateRegionSelectionMode()
+        if(this.heatmapHighlightCanvas?.parentElement!==graph.container){
+            this.heatmapHighlightCanvas=CE("canvas",{className:"chromato-highlight"},[])
+            stylize(this.heatmapHighlightCanvas,{
+                position:"absolute",zIndex:"-1",pointerEvents:"none",display:"block"
+            })
+            graph.container.insertBefore(
+                this.heatmapHighlightCanvas,this.heatmapCanvas.nextSibling
+            )
+            this.heatmapHighlightContext=this.heatmapHighlightCanvas.getContext("2d",{alpha:true})
+        }
     }
 
     axisOrder(axis){
@@ -935,6 +1177,13 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
 
     axisIndexForValue(axis,value,order){
         if(!axis.length) return 0
+        let minimum=Infinity
+        let maximum=-Infinity
+        for(let index=0;index<axis.length;index++){
+            if(axis[index]<minimum) minimum=axis[index]
+            if(axis[index]>maximum) maximum=axis[index]
+        }
+        if(value<minimum||value>maximum) return -1
         if(!order){
             let closest=0
             let distance=Infinity
@@ -965,6 +1214,14 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
             if(this.heatmapContext&&this.heatmapCanvas){
                 this.heatmapContext.clearRect(0,0,this.heatmapCanvas.width,this.heatmapCanvas.height)
             }
+            if(this.heatmapHighlightContext&&this.heatmapHighlightCanvas){
+                this.heatmapHighlightContext.clearRect(
+                    0,0,this.heatmapHighlightCanvas.width,this.heatmapHighlightCanvas.height
+                )
+            }
+            this.heatmapPixelIslands=null
+            this.heatmapIslandPixelCache=new Map()
+            this.heatmapHighlightIsland=null
             for(const canvas of [this.ticCanvas,this.spectrumCanvas]){
                 const context=canvas?.getContext("2d")
                 if(context) context.clearRect(0,0,canvas.width,canvas.height)
@@ -985,10 +1242,19 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         canvas.style.top=`${graph.parameters.margins.top}px`
         canvas.style.width=`${zone.width}px`
         canvas.style.height=`${zone.height}px`
+        const highlight=this.heatmapHighlightCanvas
+        if(highlight){
+            if(highlight.width!==width) highlight.width=width
+            if(highlight.height!==height) highlight.height=height
+            highlight.style.left=canvas.style.left
+            highlight.style.top=canvas.style.top
+            highlight.style.width=canvas.style.width
+            highlight.style.height=canvas.style.height
+        }
 
         const {xScale,yScale}=graph.plotScales()
-        const columns=new Uint32Array(width)
-        const rows=new Uint32Array(height)
+        const columns=new Int32Array(width)
+        const rows=new Int32Array(height)
         const massOrder=this.axisOrder(mapData.massAxis)
         const timeOrder=this.axisOrder(mapData.timeAxis)
         for(let x=0;x<width;x++){
@@ -998,11 +1264,22 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
             rows[y]=this.axisIndexForValue(mapData.timeAxis,yScale.invert((y+0.5)/ratio),timeOrder)
         }
         const image=context.createImageData(width,height)
+        const pixelIslands=new Uint32Array(width*height)
+        const labels=this.islandData?.labels??null
         const denominator=Math.log1p(Math.max(1,this.heatmapMax))
         for(let y=0;y<height;y++){
+            const rowOffset=rows[y]
+            if(rowOffset<0) continue
             for(let x=0;x<width;x++){
-                const value=mapData.map[columns[x]*mapData.nTime+rows[y]]
+                const column=columns[x]
+                if(column<0) continue
+                const cell=column*mapData.nTime+rowOffset
+                const value=mapData.map[cell]
                 if(!(value>0)) continue
+                if(labels){
+                    const islandId=labels[cell]
+                    if(islandId>0) pixelIslands[y*width+x]=islandId
+                }
                 const level=Math.min(1,Math.log1p(value)/denominator)
                 let red,green,blue
                 if(level<0.58){
@@ -1024,8 +1301,58 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
             }
         }
         context.putImageData(image,0,0)
+        this.heatmapPixelIslands=pixelIslands
+        this.heatmapIslandPixelCache=new Map()
+        this.heatmapHighlightIsland=null
         this.drawHeatmapRegion(context,graph,ratio)
         this.drawMarginalPlots(graph)
+        this.drawHeatmapHighlight()
+    }
+
+    setHeatmapHoveredPeak(index){
+        const next=Number.isInteger(index)&&index>=0&&index<this.peaks.length?index:null
+        if(this.hoveredPeakIndex===next) return
+        this.hoveredPeakIndex=next
+        this.drawHeatmapHighlight()
+    }
+
+    drawHeatmapHighlight(){
+        const canvas=this.heatmapHighlightCanvas
+        const context=this.heatmapHighlightContext
+        if(!canvas||!context) return
+        const width=canvas.width
+        const height=canvas.height
+        const source=this.heatmapPixelIslands
+        const islandId=Number.isInteger(this.hoveredPeakIndex)?this.hoveredPeakIndex+1:0
+        const canPaint=islandId>0&&source&&source.length===width*height&&width>0&&height>0
+        const target=canPaint?islandId:0
+        if(this.heatmapHighlightIsland===target) return
+        context.clearRect(0,0,width,height)
+        this.heatmapHighlightIsland=target
+        if(!target) return
+        let pixels=this.heatmapIslandPixelCache.get(target)
+        if(!pixels){
+            let count=0
+            for(let offset=0;offset<source.length;offset++){
+                if(source[offset]===target) count++
+            }
+            pixels=new Uint32Array(count)
+            let at=0
+            for(let offset=0;offset<source.length;offset++){
+                if(source[offset]===target) pixels[at++]=offset
+            }
+            this.heatmapIslandPixelCache.set(target,pixels)
+        }
+        if(!pixels.length) return
+        const image=context.createImageData(width,height)
+        for(const offset of pixels){
+            const dataOffset=offset*4
+            image.data[dataOffset]=255
+            image.data[dataOffset+1]=226
+            image.data[dataOffset+2]=140
+            image.data[dataOffset+3]=165
+        }
+        context.putImageData(image,0,0)
     }
 
     ensureMarginalCanvases(graph){
@@ -1268,6 +1595,13 @@ export class ChromatoNode extends NodeWithRightAccordionGraph{
         this.heatmapCanvas?.remove()
         this.heatmapCanvas=null
         this.heatmapContext=null
+        this.heatmapHighlightCanvas?.remove()
+        this.heatmapHighlightCanvas=null
+        this.heatmapHighlightContext=null
+        this.heatmapPixelIslands=null
+        this.heatmapIslandPixelCache=new Map()
+        this.heatmapHighlightIsland=null
+        this.hoveredPeakIndex=null
         this._regionStart=null
         this._regionMove=null
         this._regionEnd=null

@@ -30,8 +30,11 @@ export function chromatoMassGridCoordinate(mass,minMass,gridMode,gridParam){
     return gridMode===0?(1/minMass-1/mass)/gridParam:(mass-minMass)/gridParam
 }
 
-/* Legacy FAT level of one spectrum: mode of the log10-intensity histogram
-   read through its derivative. Mirrors chromato.rs fat_level. */
+/* Legacy FAT level of one spectrum: the falling edge of the noise mode in
+   the log10-intensity histogram. The legacy Igor code differentiates the
+   histogram and runs FindPeak /N (negative peak) with a threshold of a
+   quarter of the deepest derivative, scanning right to left. Mirrors
+   chromato.rs fat_level. */
 function fatLevel(values){
     const logs=[]
     for(let i=0;i<values.length;i++){
@@ -62,17 +65,32 @@ function fatLevel(values){
         hist[index]+=1
     }
     if(bins<2) return min
-    let best=-Infinity
-    let bestIndex=0
-    for(let i=bins-2;i>=0;i--){
+    const derivative=new Float64Array(bins-1)
+    let deepest=Infinity
+    let deepestIndex=0
+    for(let i=0;i<bins-1;i++){
         const d=hist[i+1]-hist[i]
-        if(d>best){
-            best=d
-            bestIndex=i
+        derivative[i]=d
+        if(d<deepest){
+            deepest=d
+            deepestIndex=i
         }
     }
-    if(!Number.isFinite(best)) return min
-    return min+bestIndex*FAT_BIN_WIDTH
+    if(!Number.isFinite(deepest)||deepest>=0) return min
+    const threshold=deepest/4
+    let peakIndex=-1
+    for(let i=derivative.length-1;i>=0;i--){
+        const d=derivative[i]
+        if(d>threshold) continue
+        const left=i===0?Infinity:derivative[i-1]
+        const right=i===derivative.length-1?Infinity:derivative[i+1]
+        if(d<=left&&d<=right){
+            peakIndex=i
+            break
+        }
+    }
+    if(peakIndex<0) peakIndex=deepestIndex
+    return min+peakIndex*FAT_BIN_WIDTH
 }
 
 function autoNoise(mz,intensity,offsets,nTime,sigma){
@@ -170,15 +188,20 @@ export function chromatoMapCore(payload={}){
     }
 
     const [cStart,cEnd]=scans[chosen]
-    const chosenPoints=[]
+    // Legacy diffmass4Max reads the full raw m/z column of the chosen scan,
+    // not only the points above the noise cut: the fitted mass grid must keep
+    // the instrument's native m/z spacing or sparse peaks collapse into a
+    // coarse (blurred) grid.
+    const chosenMasses=[]
     for(let i=cStart;i<cEnd;i++){
-        if(keep(intensity[i],mz[i])) chosenPoints.push([mz[i],intensity[i]])
+        const m=mz[i]
+        if(Number.isFinite(m)&&m>0&&m>=lower&&m<=upper) chosenMasses.push(m)
     }
-    chosenPoints.sort((a,b)=>a[0]-b[0])
+    chosenMasses.sort((a,b)=>a-b)
     const pairs=[]
-    for(let i=0;i+1<chosenPoints.length;i++){
-        const dm=chosenPoints[i+1][0]-chosenPoints[i][0]
-        if(dm>0&&Number.isFinite(dm)) pairs.push([chosenPoints[i][0],dm])
+    for(let i=0;i+1<chosenMasses.length;i++){
+        const dm=chosenMasses[i+1]-chosenMasses[i]
+        if(dm>0&&Number.isFinite(dm)) pairs.push([chosenMasses[i],dm])
     }
     const bestInBin=[]
     if(pairs.length){
@@ -230,32 +253,39 @@ export function chromatoMapCore(payload={}){
         return minf+gridParam*idx
     }
 
-    let kMin=null
-    let kMax=null
+    // Legacy ReconstructionMass keeps only the grid rows actually hit plus one
+    // empty bridge row after each gap: a native-spacing quadratic grid spans
+    // orders of magnitude more empty indices than points.
+    const occupied=[]
     for(const [start,end] of scans){
         for(let i=start;i<end;i++){
             if(!keep(intensity[i],mz[i])) continue
             const raw=indexOf(mz[i])
-            if(Number.isFinite(raw)&&raw>=0){
-                const k=Math.floor(raw+0.5)
-                if(kMin===null||k<kMin) kMin=k
-                if(kMax===null||k>kMax) kMax=k
-            }
+            if(Number.isFinite(raw)&&raw>=0) occupied.push(Math.floor(raw+0.5))
         }
     }
-    if(kMin===null||kMax===null||kMax<kMin){
+    if(!occupied.length){
         out[5]=CHROMATO_STATUS.NO_SIGNAL
         return Float64Array.from(out)
     }
-    const span=kMax-kMin+1
-    if(span>MAX_MASS_ROWS||span*nTime>MAX_CELLS){
+    occupied.sort((a,b)=>a-b)
+    const rows=[]
+    for(const k of occupied){
+        const previous=rows.length?rows[rows.length-1]:null
+        if(previous!==null&&k===previous) continue
+        if(previous!==null&&k>previous+1) rows.push(previous+1)
+        rows.push(k)
+    }
+    const nMass=rows.length
+    if(nMass>MAX_MASS_ROWS||nMass*nTime>MAX_CELLS){
         out[5]=CHROMATO_STATUS.TOO_LARGE
         return Float64Array.from(out)
     }
-    const nMass=span
+    const rowByK=new Map()
+    for(let row=0;row<nMass;row++) rowByK.set(rows[row],row)
 
     const massAxis=new Float64Array(nMass)
-    for(let row=0;row<nMass;row++) massAxis[row]=massOf(kMin+row)
+    for(let row=0;row<nMass;row++) massAxis[row]=massOf(rows[row])
     const timeAxis=new Float64Array(nTime)
     for(let scan=0;scan<nTime;scan++){
         const a=axis[scan]
@@ -269,13 +299,14 @@ export function chromatoMapCore(payload={}){
             if(!keep(intensity[i],mz[i])) continue
             const raw=indexOf(mz[i])
             if(!Number.isFinite(raw)||raw<0) continue
-            const k=Math.floor(raw+0.5)-kMin
-            if(k<0||k>=nMass) continue
-            map[k*nTime+scan]+=intensity[i]
+            const row=rowByK.get(Math.floor(raw+0.5))
+            if(row===undefined) continue
+            map[row*nTime+scan]+=intensity[i]
         }
     }
     const source=map.slice()
     for(let row=1;row<Math.max(1,nMass-1);row++){
+        if(rows[row+1]-rows[row]!==1) continue
         for(let t=0;t<nTime;t++){
             if(source[row*nTime+t]!==0) continue
             const before=source[(row-1)*nTime+t]

@@ -19,11 +19,12 @@ export function traceSourceInfo(trace, tracePoint){
         ?sourcePointIndices[tracePoint]
         :tracePoint
     const sourcePointList=Array.isArray(sourcePoint)
-        ?sourcePoint.filter(Number.isInteger)
-        :Number.isInteger(sourcePoint)?[sourcePoint]:[]
+        ?sourcePoint.filter(index=>Number.isInteger(index)&&index>=0)
+        :Number.isInteger(sourcePoint)&&sourcePoint>=0?[sourcePoint]:[]
     const identity=sourceIdentity(trace?.wave)
+    const pointWaveId=metadata.sourceWaveIds?.[tracePoint]
     return {
-        sourceWaveId:identity.id??undefined,
+        sourceWaveId:typeof pointWaveId==="string"&&pointWaveId.length?pointWaveId:identity.id??undefined,
         sourceWaveTitle:identity.name??trace?.title,
         ...(sourcePointList.length===1?{sourcePointIndex:sourcePointList[0]}:{}),
         ...(sourcePointList.length>1?{sourcePointIndices:sourcePointList}:{}),
@@ -40,6 +41,14 @@ export function matchingTracePoints(traces, info){
     if(typeof info.sourceWaveId==="string"&&sourcePointSet.size){
         for(const trace of traces??[]){
             const metadata=trace.wave?.metadata??{}
+            if(Array.isArray(metadata.sourceWaveIds)){
+                for(let pointIndex=0;pointIndex<metadata.sourceWaveIds.length;pointIndex++){
+                    if(metadata.sourceWaveIds[pointIndex]===info.sourceWaveId){
+                        matches.push({trace,pointIndex})
+                    }
+                }
+                continue
+            }
             if(metadata.sourceWaveId!==info.sourceWaveId) continue
             const sourcePointIndices=metadata.sourcePointIndices
             if(Array.isArray(sourcePointIndices)){
