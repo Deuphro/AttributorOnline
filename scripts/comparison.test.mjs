@@ -12,9 +12,11 @@ import {
     similarityFromDistance,
     pairwiseComparison,
     agglomerativeTree,
+    agglomerativeMerges,
     agglomerativeTreeFromMerges,
     layoutClusterTree,
     pcaDual,
+    pcaMethod,
     analyzeComparison
 } from "./comparison.js"
 import {computePool} from "./workerPool.js"
@@ -173,6 +175,135 @@ test("pcaDual gives the same leading direction and variance in the covariance an
     near(dual.scores[0],-2,1e-8)
     near(dual.scores[2],2,1e-8)
     near(dual.components[0],1,1e-8)
+})
+
+test("agglomerativeMerges nearest-neighbor chain matches the exhaustive greedy hierarchy",()=>{
+    const reference=(distances,n,linkage)=>{
+        let active=Array.from({length:n},(_,index)=>index)
+        const sizes=Array(n).fill(1)
+        const map=new Map()
+        for(let i=0;i<n;i++){
+            for(let j=i+1;j<n;j++) map.set(i*n+j,distances[i*n+j])
+        }
+        const merges=[]
+        let next=n
+        const key=(a,b)=>Math.min(a,b)*n+Math.max(a,b)
+        while(active.length>1){
+            let best=null
+            for(let a=0;a<active.length;a++){
+                for(let b=a+1;b<active.length;b++){
+                    const value=map.get(key(active[a],active[b]))
+                    if(!best||value<best.value) best={a,b,value}
+                }
+            }
+            const left=active[best.a]
+            const right=active[best.b]
+            const lo=Math.min(left,right)
+            const hi=Math.max(left,right)
+            const size=sizes[lo]+sizes[hi]
+            merges.push([lo,hi,best.value,size])
+            for(const other of active){
+                if(other===left||other===right) continue
+                const dl=map.get(key(left,other))
+                const dr=map.get(key(right,other))
+                const value=linkage==="complete"?Math.max(dl,dr)
+                    :linkage==="single"?Math.min(dl,dr)
+                    :(dl*sizes[left]+dr*sizes[right])/size
+                map.set(Math.min(next,other)*n+Math.max(next,other),value)
+            }
+            active=active.filter(id=>id!==left&&id!==right)
+            active.push(next)
+            sizes[next]=size
+            next++
+        }
+        return merges
+    }
+    let seed=12345
+    const random=()=>{
+        seed=(Math.imul(1664525,seed)+1013904223)>>>0
+        return seed/4294967296
+    }
+    const n=10
+    const distances=new Float64Array(n*n)
+    for(let i=0;i<n;i++){
+        for(let j=i+1;j<n;j++){
+            const value=random()*10
+            distances[i*n+j]=value
+            distances[j*n+i]=value
+        }
+    }
+    const hierarchy=merges=>{
+        const clusters=new Map()
+        for(let index=0;index<n;index++) clusters.set(index,[index])
+        const out=new Map()
+        for(let index=0;index<n-1;index++){
+            const left=Math.trunc(merges[index*4])
+            const right=Math.trunc(merges[index*4+1])
+            const members=[...clusters.get(left),...clusters.get(right)].sort((a,b)=>a-b)
+            out.set(members.join(","),merges[index*4+2])
+            clusters.set(n+index,members)
+        }
+        return out
+    }
+    for(const linkage of ["average","complete","single"]){
+        const expected=hierarchy(Float64Array.from(reference(distances,n,linkage).flat()))
+        const actual=hierarchy(agglomerativeMerges(distances,n,linkage))
+        assert.equal(actual.size,expected.size)
+        for(const [members,height] of expected){
+            assert.ok(actual.has(members),"missing cluster "+members)
+            near(actual.get(members),height,1e-12)
+        }
+    }
+})
+
+test("pcaDual Lanczos recovers a known low-rank spectrum without forming covariance",()=>{
+    const scales=[6,5,4,3,2,1]
+    for(const [nSamples,nFeatures] of [[80,120],[120,80]]){
+        const data=new Float64Array(nSamples*nFeatures)
+        for(let component=0;component<scales.length;component++){
+            for(let sample=0;sample<nSamples;sample++){
+                data[sample*nFeatures+component]=scales[component]
+                    *Math.cos(Math.PI*(sample+0.5)*(component+1)/nSamples)
+            }
+        }
+        const result=pcaDual(data,nSamples,nFeatures,6)
+        for(let component=0;component<6;component++){
+            const expected=scales[component]*scales[component]*(nSamples/2)/(nSamples-1)
+            near(result.explained[component],expected,1e-9)
+            near(result.components[component*6+component],1,1e-9)
+            for(let sample=0;sample<nSamples;sample++){
+                near(result.scores[sample*6+component],data[sample*nFeatures+component],1e-9)
+            }
+        }
+    }
+})
+
+test("pcaMethod reports the exact Jacobi / Lanczos switch at the shared dimension threshold",()=>{
+    assert.equal(pcaMethod(null),null)
+    assert.equal(pcaMethod({nSamples:64,nFeatures:500}).solver,"jacobi")
+    assert.equal(pcaMethod({nSamples:500,nFeatures:64}).solver,"jacobi")
+    assert.equal(pcaMethod({nSamples:65,nFeatures:500}).solver,"lanczos")
+    assert.equal(pcaMethod({nSamples:500,nFeatures:65}).solver,"lanczos")
+    const method=pcaMethod({nSamples:2000,nFeatures:4096})
+    assert.equal(method.dimension,2000)
+    assert.equal(method.threshold,64)
+})
+
+test("dendrogram layout rank-equalises skewed merge heights instead of squashing them",()=>{
+    const tree=agglomerativeTreeFromMerges(["a","b","c","d"],Float64Array.from([
+        0,1,0.001,2,
+        2,3,0.002,3,
+        4,5,100,4
+    ]),4)
+    const layout=layoutClusterTree(tree,{width:300,leafGap:20})
+    assert.equal(layout.heightScale,"rank")
+    assert.equal(layout.maxHeight,100)
+    const internal=layout.nodes.filter(node=>!node.leaf)
+    assert.equal(internal.length,3)
+    const xs=internal.map(node=>node.x).sort((a,b)=>a-b)
+    near(xs[0],100,1e-9)
+    near(xs[1],200,1e-9)
+    near(xs[2],300,1e-9)
 })
 
 test("analyzeComparison derives auto bin width, normalises rows and aligns all representations",()=>{

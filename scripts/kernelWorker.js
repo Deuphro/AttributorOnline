@@ -212,7 +212,7 @@ const kernels={
             }
             return assembleComparisonResult(
                 series,options,rebinned,barycentric,pairwise,
-                pcaEntries,pcaBins,gmm,merges
+                pcaEntries,pcaBins,gmm,merges,range
             )
         }catch(err){
             console.warn("[kernelWorker] Rust agnostic comparison unavailable, JS fallback:",err)

@@ -34,6 +34,13 @@ export const COMPARISON_LINKAGES={
 
 export const MAX_COMPARISON_BINS=4096
 export const MAX_PCA_COMPONENTS=6
+export const PCA_JACOBI_DIM_LIMIT=64
+export function pcaMethod(pca){
+    if(!pca?.nSamples||!pca?.nFeatures) return null
+    const dimension=Math.min(pca.nSamples,pca.nFeatures)
+    const solver=dimension<=PCA_JACOBI_DIM_LIMIT?"jacobi":"lanczos"
+    return {solver,dimension,threshold:PCA_JACOBI_DIM_LIMIT}
+}
 
 const finite=value=>Number.isFinite(value)
 
@@ -88,10 +95,12 @@ export function extractWaveSeries(waves){
 }
 
 export function xRange(series){
+    // Collect the finite X values in a Float64Array and use the native numeric
+    // TypedArray sort: same global range/min-gap definition, without a JS array
+    // of boxed numbers and without a comparator callback.
+    let points=0
     let minX=Infinity
     let maxX=-Infinity
-    let points=0
-    const xs=[]
     for(const entry of series??[]){
         const x=entry.x
         for(let i=0;i<x.length;i++){
@@ -100,11 +109,19 @@ export function xRange(series){
             points++
             if(value<minX) minX=value
             if(value>maxX) maxX=value
-            xs.push(value)
         }
     }
     if(!points) return {minX:null,maxX:null,minGap:null,autoBinWidth:null,points:0,unique:0}
-    xs.sort((a,b)=>a-b)
+    const xs=new Float64Array(points)
+    let offset=0
+    for(const entry of series??[]){
+        const x=entry.x
+        for(let i=0;i<x.length;i++){
+            const value=x[i]
+            if(finite(value)) xs[offset++]=value
+        }
+    }
+    xs.sort()
     let minGap=Infinity
     let unique=1
     let previous=xs[0]
@@ -173,11 +190,17 @@ export function barycentricProjection(rows,nRows,nCols){
     }
     const points=new Float64Array(nRows*2)
     const poles=new Float64Array(nCols*2)
+    const cosines=new Float64Array(nCols)
+    const sines=new Float64Array(nCols)
     const twoPi=2*Math.PI
+    // Precompute the unit-circle coordinates once; the projection then only
+    // accumulates weight * table[bin] instead of calling cos/sin per row * bin.
     for(let j=0;j<nCols;j++){
         const theta=twoPi*j/nCols
-        poles[2*j]=Math.cos(theta)
-        poles[2*j+1]=Math.sin(theta)
+        cosines[j]=Math.cos(theta)
+        sines[j]=Math.sin(theta)
+        poles[2*j]=cosines[j]
+        poles[2*j+1]=sines[j]
     }
     for(let r=0;r<nRows;r++){
         let total=0
@@ -188,9 +211,8 @@ export function barycentricProjection(rows,nRows,nCols){
         for(let j=0;j<nCols;j++){
             const weight=rows[r*nCols+j]/total
             if(weight===0) continue
-            const theta=twoPi*j/nCols
-            x+=weight*Math.cos(theta)
-            y+=weight*Math.sin(theta)
+            x+=weight*cosines[j]
+            y+=weight*sines[j]
         }
         points[2*r]=x
         points[2*r+1]=y
@@ -252,10 +274,61 @@ export function similarityFromDistance(distance,metric="cosine"){
 export function pairwiseComparison(rows,nRows,nCols,metric="cosine"){
     const distances=new Float64Array(nRows*nRows)
     const similarities=new Float64Array(nRows*nRows)
+    // Method: move per-profile work out of the O(n^2) pair loop.
+    // - cosine: precompute each row norm once; each pair only needs its dot product.
+    // - Hellinger: precompute sqrt(max(0, x)) once; each pair only needs squared differences.
+    const norms=metric==="cosine"?new Float64Array(nRows):null
+    if(norms){
+        for(let row=0;row<nRows;row++){
+            let sum=0
+            const start=row*nCols
+            for(let bin=0;bin<nCols;bin++){
+                const value=rows[start+bin]
+                sum+=value*value
+            }
+            norms[row]=Math.sqrt(sum)
+        }
+    }
+    const sqrtRows=metric==="hellinger"?new Float64Array(nRows*nCols):null
+    if(sqrtRows){
+        for(let index=0;index<sqrtRows.length;index++){
+            sqrtRows[index]=Math.sqrt(Math.max(0,rows[index]))
+        }
+    }
     for(let i=0;i<nRows;i++){
+        const iStart=i*nCols
         for(let j=i+1;j<nRows;j++){
-            const d=pairDistance(rows.subarray(i*nCols,(i+1)*nCols),
-                rows.subarray(j*nCols,(j+1)*nCols),nCols,metric)
+            const jStart=j*nCols
+            let d
+            if(metric==="cosine"){
+                let dot=0
+                for(let bin=0;bin<nCols;bin++) dot+=rows[iStart+bin]*rows[jStart+bin]
+                d=!(norms[i]>0)||!(norms[j]>0)?1:1-dot/(norms[i]*norms[j])
+            }else if(metric==="hellinger"){
+                let sum=0
+                for(let bin=0;bin<nCols;bin++){
+                    const difference=sqrtRows[iStart+bin]-sqrtRows[jStart+bin]
+                    sum+=difference*difference
+                }
+                d=Math.sqrt(0.5*sum)
+            }else if(metric==="bray"){
+                let difference=0
+                let total=0
+                for(let bin=0;bin<nCols;bin++){
+                    const x=rows[iStart+bin]
+                    const y=rows[jStart+bin]
+                    difference+=Math.abs(x-y)
+                    total+=Math.abs(x+y)
+                }
+                d=total>0?difference/total:0
+            }else{
+                let sum=0
+                for(let bin=0;bin<nCols;bin++){
+                    const difference=rows[iStart+bin]-rows[jStart+bin]
+                    sum+=difference*difference
+                }
+                d=Math.sqrt(sum)
+            }
             const s=similarityFromDistance(d,metric)
             distances[i*nRows+j]=d
             distances[j*nRows+i]=d
@@ -267,68 +340,109 @@ export function pairwiseComparison(rows,nRows,nCols,metric="cosine"){
     return {distances,similarities}
 }
 
+export function agglomerativeMerges(distances,n,linkage="average"){
+    if(!n||n<2) return new Float64Array(0)
+    // Method: nearest-neighbor chain (NNC) agglomeration for reducible linkages
+    // (average, complete, single). Distances are updated in a reused n x n slot
+    // matrix; each slot caches its nearest neighbour, and only cache entries that
+    // pointed at a merged slot are invalidated. A reciprocal nearest-neighbour
+    // pair is merged immediately, avoiding the O(n^3) full active-pair scan.
+    const mode=linkage==="complete"?1:linkage==="single"?2:0
+    const d=Float64Array.from(distances)
+    const alive=new Uint8Array(n).fill(1)
+    const actual=new Int32Array(n)
+    for(let index=0;index<n;index++) actual[index]=index
+    const sizes=new Float64Array(n).fill(1)
+    const nn=new Int32Array(n)
+    const nnValid=new Uint8Array(n)
+    let activeCount=n
+    let mergeIndex=0
+    const merges=new Float64Array((n-1)*4)
+    let stack=[]
+    const nearest=slot=>{
+        if(nnValid[slot]){
+            const cached=nn[slot]
+            return alive[cached]?cached:-1
+        }
+        let best=-1
+        let bestDistance=Infinity
+        const row=slot*n
+        for(let other=0;other<n;other++){
+            if(other===slot||!alive[other]) continue
+            const value=d[row+other]
+            if(best<0||value<bestDistance){
+                best=other
+                bestDistance=value
+            }
+        }
+        if(best>=0){
+            nn[slot]=best
+            nnValid[slot]=1
+        }
+        return best
+    }
+    while(activeCount>1){
+        let start=0
+        while(start<n&&!alive[start]) start++
+        stack=[start]
+        while(activeCount>1){
+            const a=stack[stack.length-1]
+            const b=nearest(a)
+            if(b<0){
+                stack.pop()
+                if(!stack.length) break
+                continue
+            }
+            if(stack.length>=2&&stack[stack.length-2]===b){
+                stack.pop()
+                stack.pop()
+                const leftActual=actual[b]
+                const rightActual=actual[a]
+                const height=d[b*n+a]
+                const sizeB=sizes[b]
+                const sizeA=sizes[a]
+                const newSize=sizeB+sizeA
+                const newId=n+mergeIndex
+                merges[mergeIndex*4]=Math.min(leftActual,rightActual)
+                merges[mergeIndex*4+1]=Math.max(leftActual,rightActual)
+                merges[mergeIndex*4+2]=height
+                merges[mergeIndex*4+3]=newSize
+                mergeIndex++
+                for(let other=0;other<n;other++){
+                    if(other===b||other===a||!alive[other]) continue
+                    const dl=d[b*n+other]
+                    const dr=d[a*n+other]
+                    let value
+                    if(mode===1) value=Math.max(dl,dr)
+                    else if(mode===2) value=Math.min(dl,dr)
+                    else value=(dl*sizeB+dr*sizeA)/newSize
+                    d[b*n+other]=value
+                    d[other*n+b]=value
+                }
+                for(let other=0;other<n;other++){
+                    if(!alive[other]) continue
+                    if(other===b||(nnValid[other]&&(nn[other]===a||nn[other]===b))){
+                        nnValid[other]=0
+                    }
+                }
+                alive[a]=0
+                actual[b]=newId
+                sizes[b]=newSize
+                nnValid[b]=0
+                activeCount--
+                if(!stack.length) break
+            }else{
+                stack.push(b)
+            }
+        }
+    }
+    return merges
+}
+
 export function agglomerativeTree(labels,distances,n,linkage="average"){
     if(!n) return null
-    let nextId=0
-    const leaves=Array.from({length:n},(_,index)=>({
-        id:`L${nextId++}`,
-        leaf:true,
-        height:0,
-        size:1,
-        label:labels?.[index]??`item ${index+1}`,
-        members:[index],
-        originalIndex:index,
-        children:null
-    }))
-    if(leaves.length===1) return leaves[0]
-    const pairKey=(a,b)=>a.id<b.id?`${a.id}|${b.id}`:`${b.id}|${a.id}`
-    const map=new Map()
-    const setDistance=(a,b,value)=>map.set(pairKey(a,b),value)
-    const getDistance=(a,b)=>map.get(pairKey(a,b))??Infinity
-    for(let i=0;i<leaves.length;i++){
-        for(let j=i+1;j<leaves.length;j++){
-            setDistance(leaves[i],leaves[j],distances[i*n+j])
-        }
-    }
-    let active=leaves.slice()
-    while(active.length>1){
-        let best=null
-        for(let i=0;i<active.length;i++){
-            for(let j=i+1;j<active.length;j++){
-                const value=getDistance(active[i],active[j])
-                if(!best||value<best.value) best={i,j,value}
-            }
-        }
-        const left=active[best.i]
-        const right=active[best.j]
-        const node={
-            id:`N${nextId++}`,
-            leaf:false,
-            height:best.value,
-            size:left.size+right.size,
-            label:`merge ${left.label}+${right.label}`,
-            members:[...left.members,...right.members],
-            originalIndex:null,
-            children:[left,right]
-        }
-        for(const other of active){
-            if(other===left||other===right) continue
-            const dl=getDistance(left,other)
-            const dr=getDistance(right,other)
-            let value
-            if(linkage==="single") value=Math.min(dl,dr)
-            else if(linkage==="complete") value=Math.max(dl,dr)
-            else{
-                const nl=left.size
-                const nr=right.size
-                value=(dl*nl+dr*nr)/(nl+nr)
-            }
-            setDistance(node,other,value)
-        }
-        active=active.filter(cluster=>cluster!==left&&cluster!==right)
-        active.push(node)
-    }
-    return active[0]
+    const merges=agglomerativeMerges(distances,n,linkage)
+    return agglomerativeTreeFromMerges(labels,merges,n)
 }
 
 export function agglomerativeTreeFromMerges(labels,merges,n){
@@ -368,7 +482,7 @@ export function agglomerativeTreeFromMerges(labels,merges,n){
 }
 
 export function layoutClusterTree(tree,{width=600,leafGap=18}={}){
-    if(!tree) return {leaves:[],nodes:[],links:[],width,height:0,maxHeight:0}
+    if(!tree) return {leaves:[],nodes:[],links:[],width,height:0,maxHeight:0,heightScale:"rank"}
     const leaves=[]
     const collect=node=>{
         if(!node) return
@@ -379,14 +493,28 @@ export function layoutClusterTree(tree,{width=600,leafGap=18}={}){
     const order=new Map(leaves.map((leaf,index)=>[leaf,index]))
     const yOf=new Map()
     let maxHeight=0
+    const internalHeights=[]
     const measure=node=>{
         if(!node||node.leaf) return
         maxHeight=Math.max(maxHeight,node.height)
+        internalHeights.push(node.height)
         for(const child of node.children??[]) measure(child)
     }
     measure(tree)
-    const denom=maxHeight>0?maxHeight:1
-    const xOf=node=>(node.height/denom)*width
+    // Method: rank-equalised horizontal axis. Distance distributions from
+    // similarity matrices are often strongly skewed (most merges tiny, a few
+    // large), which squashes the whole tree at x ~ 0 on a linear height axis.
+    // Each distinct merge height instead receives an equal horizontal step,
+    // preserving the parent >= child ordering while spreading branches across
+    // the full width. Actual heights stay on every node/link.
+    const uniqueHeights=[...new Set(internalHeights.filter(value=>Number.isFinite(value)&&value>0))]
+        .sort((a,b)=>a-b)
+    const rankByHeight=new Map(uniqueHeights.map((height,index)=>[height,index+1]))
+    const xOf=node=>{
+        if(!node||node.leaf||!(node.height>0)||!uniqueHeights.length) return 0
+        const rank=rankByHeight.get(node.height)
+        return rank===undefined?0:(rank/uniqueHeights.length)*width
+    }
     const assign=node=>{
         if(node.leaf){
             const y=((order.get(node)??0)+0.5)*leafGap
@@ -434,7 +562,8 @@ export function layoutClusterTree(tree,{width=600,leafGap=18}={}){
         links,
         width,
         height:Math.max(1,leaves.length)*leafGap,
-        maxHeight
+        maxHeight,
+        heightScale:"rank"
     }
 }
 
@@ -490,6 +619,91 @@ function jacobiEigenSymmetric(matrix,n){
     return {values,vectors}
 }
 
+function lanczosTopEigen(dim,k,multiply){
+    if(!dim||!k) return {values:new Float64Array(k),vectors:new Float64Array(k*dim)}
+    const steps=Math.min(dim,Math.max(48,8*k))
+    const basis=new Float64Array(steps*dim)
+    let state=0x12345678
+    let normSquared=0
+    for(let index=0;index<dim;index++){
+        state=(Math.imul(1664525,state)+1013904223)>>>0
+        const value=(state+0.5)/4294967296-0.5
+        basis[index]=value
+        normSquared+=value*value
+    }
+    const norm=Math.sqrt(normSquared)
+    if(norm>0){
+        for(let index=0;index<dim;index++) basis[index]/=norm
+    }else{
+        basis[0]=1
+    }
+    const diagonal=new Float64Array(steps)
+    const offDiagonal=new Float64Array(steps)
+    let used=0
+    const w=new Float64Array(dim)
+    for(let step=0;step<steps;step++){
+        multiply(basis.subarray(step*dim,(step+1)*dim),w)
+        let alpha=0
+        for(let index=0;index<dim;index++){
+            alpha+=basis[step*dim+index]*w[index]
+        }
+        diagonal[step]=alpha
+        used=step+1
+        for(let index=0;index<dim;index++){
+            w[index]-=alpha*basis[step*dim+index]
+        }
+        for(let pass=0;pass<2;pass++){
+            for(let previous=0;previous<=step;previous++){
+                let coefficient=0
+                for(let index=0;index<dim;index++){
+                    coefficient+=basis[previous*dim+index]*w[index]
+                }
+                for(let index=0;index<dim;index++){
+                    w[index]-=coefficient*basis[previous*dim+index]
+                }
+            }
+        }
+        let betaSquared=0
+        for(let index=0;index<dim;index++) betaSquared+=w[index]*w[index]
+        const beta=Math.sqrt(betaSquared)
+        if(beta<=1e-12){
+            offDiagonal[step]=0
+            break
+        }
+        if(step+1>=steps) break
+        offDiagonal[step]=beta
+        const inverse=1/beta
+        for(let index=0;index<dim;index++){
+            basis[(step+1)*dim+index]=w[index]*inverse
+        }
+    }
+    const size=used
+    const tridiagonal=new Float64Array(size*size)
+    for(let row=0;row<size;row++){
+        tridiagonal[row*size+row]=diagonal[row]
+        if(row+1<size){
+            const value=offDiagonal[row]
+            tridiagonal[row*size+row+1]=value
+            tridiagonal[(row+1)*size+row]=value
+        }
+    }
+    const eigen=jacobiEigenSymmetric(tridiagonal,size)
+    const count=Math.min(k,size)
+    const values=new Float64Array(k)
+    const vectors=new Float64Array(k*dim)
+    for(let component=0;component<count;component++){
+        values[component]=eigen.values[component]
+        const base=component*dim
+        for(let row=0;row<size;row++){
+            const coefficient=eigen.vectors[row*size+component]
+            for(let index=0;index<dim;index++){
+                vectors[base+index]+=coefficient*basis[row*dim+index]
+            }
+        }
+    }
+    return {values,vectors}
+}
+
 export function pcaDual(data,nSamples,nFeatures,nComponents=2,{standardize=false}={}){
     if(!nSamples||!nFeatures||!data||data.length!==nSamples*nFeatures){
         return {scores:new Float64Array(0),components:new Float64Array(0),
@@ -533,36 +747,91 @@ export function pcaDual(data,nSamples,nFeatures,nComponents=2,{standardize=false
             explainedRatio:new Float64Array(k),means,stds,
             nSamples,nFeatures,nComponents:k,totalVariance}
     }
+    // Method: full Jacobi eigendecomposition is exact but O(dim^3); it is kept
+    // only for small dimensions (<= 64). Larger problems use Lanczos on the
+    // implicit covariance/Gram operator: each matvec only applies X or X^T
+    // (O(n * features)), with full reorthogonalization, and only a tiny
+    // tridiagonal Jacobi problem is solved. This delivers the leading k
+    // components without forming/rotating the n x n covariance/Gram matrix.
+    const JACOBI_DIM_LIMIT=PCA_JACOBI_DIM_LIMIT
     if(nFeatures<=nSamples){
-        const cov=new Float64Array(nFeatures*nFeatures)
-        for(let a=0;a<nFeatures;a++){
-            for(let b=a;b<nFeatures;b++){
-                let sum=0
-                for(let i=0;i<nSamples;i++) sum+=x[i*nFeatures+a]*x[i*nFeatures+b]
-                const value=sum/(nSamples-1)
-                cov[a*nFeatures+b]=value
-                cov[b*nFeatures+a]=value
+        if(nFeatures<=JACOBI_DIM_LIMIT){
+            const cov=new Float64Array(nFeatures*nFeatures)
+            for(let a=0;a<nFeatures;a++){
+                for(let b=a;b<nFeatures;b++){
+                    let sum=0
+                    for(let i=0;i<nSamples;i++) sum+=x[i*nFeatures+a]*x[i*nFeatures+b]
+                    const value=sum/(nSamples-1)
+                    cov[a*nFeatures+b]=value
+                    cov[b*nFeatures+a]=value
+                }
             }
-        }
-        const eigen=jacobiEigenSymmetric(cov,nFeatures)
-        for(let c=0;c<k;c++){
-            let maxAbs=0
-            let maxIndex=0
-            for(let j=0;j<nFeatures;j++){
-                const value=eigen.vectors[j*nFeatures+c]
-                if(Math.abs(value)>maxAbs){ maxAbs=Math.abs(value); maxIndex=j }
+            const eigen=jacobiEigenSymmetric(cov,nFeatures)
+            for(let c=0;c<k;c++){
+                let maxAbs=0
+                let maxIndex=0
+                for(let j=0;j<nFeatures;j++){
+                    const value=eigen.vectors[j*nFeatures+c]
+                    if(Math.abs(value)>maxAbs){ maxAbs=Math.abs(value); maxIndex=j }
+                }
+                const sign=eigen.vectors[maxIndex*nFeatures+c]<0?-1:1
+                explained[c]=Math.max(0,eigen.values[c])
+                for(let j=0;j<nFeatures;j++){
+                    const loading=sign*eigen.vectors[j*nFeatures+c]
+                    components[j*k+c]=loading
+                    for(let i=0;i<nSamples;i++){
+                        scores[i*k+c]+=x[i*nFeatures+j]*loading
+                    }
+                }
             }
-            const sign=eigen.vectors[maxIndex*nFeatures+c]<0?-1:1
-            explained[c]=Math.max(0,eigen.values[c])
-            for(let j=0;j<nFeatures;j++){
-                const loading=sign*eigen.vectors[j*nFeatures+c]
-                components[j*k+c]=loading
-                for(let i=0;i<nSamples;i++){
-                    scores[i*k+c]+=x[i*nFeatures+j]*loading
+        }else{
+            const scratch=new Float64Array(nSamples)
+            const scale=nSamples-1
+            const multiply=(vector,out)=>{
+                for(let sample=0;sample<nSamples;sample++){
+                    const row=sample*nFeatures
+                    let sum=0
+                    for(let feature=0;feature<nFeatures;feature++){
+                        sum+=x[row+feature]*vector[feature]
+                    }
+                    scratch[sample]=sum
+                }
+                for(let feature=0;feature<nFeatures;feature++) out[feature]=0
+                for(let sample=0;sample<nSamples;sample++){
+                    const coefficient=scratch[sample]
+                    const row=sample*nFeatures
+                    for(let feature=0;feature<nFeatures;feature++){
+                        out[feature]+=x[row+feature]*coefficient
+                    }
+                }
+                for(let feature=0;feature<nFeatures;feature++) out[feature]/=scale
+            }
+            const top=lanczosTopEigen(nFeatures,k,multiply)
+            for(let c=0;c<k;c++){
+                const base=c*nFeatures
+                const lambda=Math.max(0,top.values[c])
+                explained[c]=lambda
+                let maxAbs=0
+                let maxIndex=0
+                for(let feature=0;feature<nFeatures;feature++){
+                    const value=top.vectors[base+feature]
+                    if(Math.abs(value)>maxAbs){ maxAbs=Math.abs(value); maxIndex=feature }
+                }
+                const sign=top.vectors[base+maxIndex]<0?-1:1
+                for(let feature=0;feature<nFeatures;feature++){
+                    components[feature*k+c]=sign*top.vectors[base+feature]
+                }
+                for(let sample=0;sample<nSamples;sample++){
+                    const row=sample*nFeatures
+                    let sum=0
+                    for(let feature=0;feature<nFeatures;feature++){
+                        sum+=x[row+feature]*(sign*top.vectors[base+feature])
+                    }
+                    scores[sample*k+c]=sum
                 }
             }
         }
-    }else{
+    }else if(nSamples<=JACOBI_DIM_LIMIT){
         const gram=new Float64Array(nSamples*nSamples)
         for(let i=0;i<nSamples;i++){
             for(let j=i;j<nSamples;j++){
@@ -600,6 +869,55 @@ export function pcaDual(data,nSamples,nFeatures,nComponents=2,{standardize=false
                 scores[i*k+c]=sign*sqrtMu*eigen.vectors[i*nSamples+c]
             }
         }
+    }else{
+        const scratch=new Float64Array(nFeatures)
+        const scale=nSamples-1
+        const multiply=(vector,out)=>{
+            for(let feature=0;feature<nFeatures;feature++) scratch[feature]=0
+            for(let sample=0;sample<nSamples;sample++){
+                const coefficient=vector[sample]
+                const row=sample*nFeatures
+                for(let feature=0;feature<nFeatures;feature++){
+                    scratch[feature]+=x[row+feature]*coefficient
+                }
+            }
+            for(let sample=0;sample<nSamples;sample++){
+                const row=sample*nFeatures
+                let sum=0
+                for(let feature=0;feature<nFeatures;feature++){
+                    sum+=x[row+feature]*scratch[feature]
+                }
+                out[sample]=sum/scale
+            }
+        }
+        const top=lanczosTopEigen(nSamples,k,multiply)
+        for(let c=0;c<k;c++){
+            const base=c*nSamples
+            const lambda=Math.max(0,top.values[c])
+            explained[c]=lambda
+            const mu=lambda*(nSamples-1)
+            const sqrtMu=Math.sqrt(Math.max(0,mu))
+            let maxAbs=0
+            let maxIndex=0
+            const loading=new Float64Array(nFeatures)
+            if(sqrtMu>1e-15){
+                for(let f=0;f<nFeatures;f++){
+                    let sum=0
+                    for(let i=0;i<nSamples;i++){
+                        sum+=x[i*nFeatures+f]*top.vectors[base+i]
+                    }
+                    loading[f]=sum/sqrtMu
+                }
+                for(let f=0;f<nFeatures;f++){
+                    if(Math.abs(loading[f])>maxAbs){ maxAbs=Math.abs(loading[f]); maxIndex=f }
+                }
+            }
+            const sign=loading[maxIndex]<0?-1:1
+            for(let f=0;f<nFeatures;f++) components[f*k+c]=sign*loading[f]
+            for(let i=0;i<nSamples;i++){
+                scores[i*k+c]=sign*sqrtMu*top.vectors[base+i]
+            }
+        }
     }
     const explainedRatio=new Float64Array(k)
     for(let c=0;c<k;c++) explainedRatio[c]=totalVariance>0?explained[c]/totalVariance:0
@@ -608,9 +926,9 @@ export function pcaDual(data,nSamples,nFeatures,nComponents=2,{standardize=false
 }
 
 export function assembleComparisonResult(
-    list,options,rebinned,barycentric,pairwise,pcaEntries,pcaBins,gmm,merges=null
+    list,options,rebinned,barycentric,pairwise,pcaEntries,pcaBins,gmm,merges=null,computedRange=null
 ){
-    const range=xRange(list)
+    const range=computedRange??xRange(list)
     const labels=list.map(entry=>entry.label)
     const metric=COMPARISON_METRICS[options.metric]?options.metric:"cosine"
     const linkage=COMPARISON_LINKAGES[options.linkage]?options.linkage:"average"

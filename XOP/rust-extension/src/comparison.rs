@@ -230,6 +230,15 @@ pub fn comparison_barycentric(
     }
     let mut result = Vec::with_capacity(2 * (n_rows + n_cols));
     let two_pi = 2.0 * std::f64::consts::PI;
+    // Precompute the unit-circle coordinates once: the projection then only
+    // accumulates weight * table[bin] instead of recomputing n_rows * n_cols trig calls.
+    let mut cosines = vec![0.0; n_cols];
+    let mut sines = vec![0.0; n_cols];
+    for bin in 0..n_cols {
+        let theta = two_pi * bin as f64 / n_cols as f64;
+        cosines[bin] = theta.cos();
+        sines[bin] = theta.sin();
+    }
     for row in 0..n_rows {
         let start = row * n_cols;
         let values = &rows[start..start + n_cols];
@@ -241,17 +250,15 @@ pub fn comparison_barycentric(
                 if *value == 0.0 {
                     continue;
                 }
-                let theta = two_pi * bin as f64 / n_cols as f64;
                 let weight = value / total;
-                x += weight * theta.cos();
-                y += weight * theta.sin();
+                x += weight * cosines[bin];
+                y += weight * sines[bin];
             }
         }
         result.extend_from_slice(&[x, y]);
     }
     for bin in 0..n_cols {
-        let theta = two_pi * bin as f64 / n_cols as f64;
-        result.extend_from_slice(&[theta.cos(), theta.sin()]);
+        result.extend_from_slice(&[cosines[bin], sines[bin]]);
     }
     Ok(result)
 }
@@ -271,11 +278,110 @@ pub fn comparison_pairwise(
         .ok_or_else(|| JsValue::from_str("pairwise matrix is too large"))?;
     let mut distances = vec![0.0; matrix_len];
     let mut similarities = vec![0.0; matrix_len];
+    // Method: fold per-profile work outside the O(n^2) pair loop.
+    // - cosine: precompute each row norm once, so a pair only needs its dot product
+    //   (3x fewer multiply-adds than recomputing both norms for every pair);
+    // - Hellinger: precompute sqrt(max(0, x)) once per entry, so a pair only needs
+    //   the squared differences (no sqrt in the inner pair loop).
+    let norms = if metric == 0 {
+        let mut values = vec![0.0; n_rows];
+        for row in 0..n_rows {
+            let start = row * n_cols;
+            let mut sum = 0.0;
+            for index in 0..n_cols {
+                let value = rows[start + index];
+                sum += value * value;
+            }
+            values[row] = sum.sqrt();
+        }
+        values
+    } else {
+        Vec::new()
+    };
+    let sqrt_rows = if metric == 2 {
+        rows.iter().map(|value| value.max(0.0).sqrt()).collect()
+    } else {
+        Vec::new()
+    };
+    if metric == 0 {
+        // Blocked (tiled) cosine Gram: accumulate a 4x4 tile of dot products
+        // while streaming each bin once. Every pair still sums bins in ascending
+        // order, but row/bins data is reused across 16 pairs, cutting the
+        // memory traffic that dominated the naive pair loop.
+        const BLOCK: usize = 4;
+        let mut i0 = 0usize;
+        while i0 < n_rows {
+            let i1 = (i0 + BLOCK).min(n_rows);
+            let mut j0 = i0;
+            while j0 < n_rows {
+                let j1 = (j0 + BLOCK).min(n_rows);
+                let mut acc = [[0.0f64; BLOCK]; BLOCK];
+                for bin in 0..n_cols {
+                    let mut a = [0.0f64; BLOCK];
+                    let mut b = [0.0f64; BLOCK];
+                    for p in 0..(i1 - i0) {
+                        a[p] = rows[(i0 + p) * n_cols + bin];
+                    }
+                    for q in 0..(j1 - j0) {
+                        b[q] = rows[(j0 + q) * n_cols + bin];
+                    }
+                    for p in 0..(i1 - i0) {
+                        for q in 0..(j1 - j0) {
+                            acc[p][q] += a[p] * b[q];
+                        }
+                    }
+                }
+                for p in 0..(i1 - i0) {
+                    let left = i0 + p;
+                    for q in 0..(j1 - j0) {
+                        let right = j0 + q;
+                        if right <= left {
+                            continue;
+                        }
+                        let dot = acc[p][q];
+                        let distance = if !(norms[left] > 0.0) || !(norms[right] > 0.0) {
+                            1.0
+                        } else {
+                            1.0 - dot / (norms[left] * norms[right])
+                        };
+                        let similarity = similarity_from_distance(distance, 0);
+                        distances[left * n_rows + right] = distance;
+                        distances[right * n_rows + left] = distance;
+                        similarities[left * n_rows + right] = similarity;
+                        similarities[right * n_rows + left] = similarity;
+                    }
+                }
+                j0 += BLOCK;
+            }
+            i0 += BLOCK;
+        }
+        for index in 0..n_rows {
+            similarities[index * n_rows + index] = 1.0;
+        }
+        let mut result = distances;
+        result.extend(similarities);
+        return Ok(result);
+    }
     for left in 0..n_rows {
         for right in left + 1..n_rows {
-            let a = &rows[left * n_cols..(left + 1) * n_cols];
-            let b = &rows[right * n_cols..(right + 1) * n_cols];
-            let distance = pair_distance(a, b, metric);
+            let left_start = left * n_cols;
+            let right_start = right * n_cols;
+            let distance = match metric {
+                2 => {
+                    let mut total = 0.0;
+                    for bin in 0..n_cols {
+                        let difference =
+                            sqrt_rows[left_start + bin] - sqrt_rows[right_start + bin];
+                        total += difference * difference;
+                    }
+                    (0.5 * total).sqrt()
+                }
+                _ => pair_distance(
+                    &rows[left_start..left_start + n_cols],
+                    &rows[right_start..right_start + n_cols],
+                    metric,
+                ),
+            };
             let similarity = similarity_from_distance(distance, metric);
             distances[left * n_rows + right] = distance;
             distances[right * n_rows + left] = distance;
@@ -358,71 +464,129 @@ pub fn comparison_agglomerative(
     if n < 2 {
         return Ok(Vec::new());
     }
-    let mut active: Vec<usize> = (0..n).collect();
-    let mut sizes = vec![1usize; 2 * n - 1];
-    let mut cluster_distances = std::collections::HashMap::<(usize, usize), f64>::new();
-    for left in 0..n {
-        for right in left + 1..n {
-            cluster_distances.insert((left, right), distances[left * n + right]);
-        }
-    }
+    // Method: nearest-neighbor chain (NNC) agglomeration.
+    // Average, complete and single linkage are "reducible": a mutual nearest
+    // neighbour pair can always be merged without changing the resulting
+    // hierarchy, so we walk a chain of nearest neighbours instead of scanning
+    // all active pairs at every merge. Distances live in the reused n x n
+    // matrix; each slot caches its nearest neighbour and only cached pointers
+    // to a merged slot are invalidated. This replaces the old O(n^3) global
+    // minimum scan + HashMap lookups with O(n^2) distance updates.
+    let mut d = distances.to_vec();
+    let mut alive = vec![true; n];
+    let mut actual: Vec<usize> = (0..n).collect();
+    let mut sizes = vec![1.0f64; n];
+    let mut nn = vec![0usize; n];
+    let mut nn_valid = vec![false; n];
+    let mut active_count = n;
     let mut merges = Vec::with_capacity((n - 1) * 4);
-    for merge_index in 0..(n - 1) {
-        let mut best: Option<(usize, usize, f64)> = None;
-        for left in 0..active.len() {
-            for right in left + 1..active.len() {
-                let key = ordered_pair(active[left], active[right]);
-                let distance = *cluster_distances.get(&key).unwrap_or(&f64::INFINITY);
-                if best.map_or(true, |current| distance < current.2) {
-                    best = Some((left, right, distance));
-                }
-            }
+    let mut merge_index = 0usize;
+    let mut stack: Vec<usize> = Vec::new();
+    while active_count > 1 {
+        let mut start = 0usize;
+        while start < n && !alive[start] {
+            start += 1;
         }
-        let (left_position, right_position, height) =
-            best.ok_or_else(|| JsValue::from_str("clustering could not select a pair"))?;
-        let left_id = active[left_position];
-        let right_id = active[right_position];
-        let node_id = n + merge_index;
-        sizes[node_id] = sizes[left_id] + sizes[right_id];
-        for &other in &active {
-            if other == left_id || other == right_id {
-                continue;
-            }
-            let left_distance = *cluster_distances
-                .get(&ordered_pair(left_id, other))
-                .unwrap_or(&f64::INFINITY);
-            let right_distance = *cluster_distances
-                .get(&ordered_pair(right_id, other))
-                .unwrap_or(&f64::INFINITY);
-            let distance = match linkage {
-                1 => left_distance.max(right_distance),
-                2 => left_distance.min(right_distance),
-                _ => {
-                    (left_distance * sizes[left_id] as f64
-                        + right_distance * sizes[right_id] as f64)
-                        / sizes[node_id] as f64
+        stack.clear();
+        stack.push(start);
+        while active_count > 1 {
+            let a = *stack.last().unwrap();
+            let b = match nearest_slot(a, n, &alive, &d, &mut nn, &mut nn_valid) {
+                Some(value) => value,
+                None => {
+                    stack.pop();
+                    if stack.is_empty() {
+                        break;
+                    }
+                    continue;
                 }
             };
-            cluster_distances.insert(ordered_pair(node_id, other), distance);
+            if stack.len() >= 2 && stack[stack.len() - 2] == b {
+                stack.pop();
+                stack.pop();
+                let left_actual = actual[b];
+                let right_actual = actual[a];
+                let height = d[b * n + a];
+                let size_b = sizes[b];
+                let size_a = sizes[a];
+                let new_size = size_b + size_a;
+                let new_id = n + merge_index;
+                merges.extend_from_slice(&[
+                    left_actual.min(right_actual) as f64,
+                    left_actual.max(right_actual) as f64,
+                    height,
+                    new_size,
+                ]);
+                merge_index += 1;
+                for other in 0..n {
+                    if other == b || other == a || !alive[other] {
+                        continue;
+                    }
+                    let dl = d[b * n + other];
+                    let dr = d[a * n + other];
+                    let value = match linkage {
+                        1 => dl.max(dr),
+                        2 => dl.min(dr),
+                        _ => (dl * size_b + dr * size_a) / new_size,
+                    };
+                    d[b * n + other] = value;
+                    d[other * n + b] = value;
+                }
+                for other in 0..n {
+                    if !alive[other] {
+                        continue;
+                    }
+                    if other == b || (nn_valid[other] && (nn[other] == a || nn[other] == b)) {
+                        nn_valid[other] = false;
+                    }
+                }
+                alive[a] = false;
+                actual[b] = new_id;
+                sizes[b] = new_size;
+                nn_valid[b] = false;
+                active_count -= 1;
+                if stack.is_empty() {
+                    break;
+                }
+            } else {
+                stack.push(b);
+            }
         }
-        merges.extend_from_slice(&[
-            left_id as f64,
-            right_id as f64,
-            height,
-            sizes[node_id] as f64,
-        ]);
-        active.remove(right_position);
-        active.remove(left_position);
-        active.push(node_id);
     }
     Ok(merges)
 }
 
-fn ordered_pair(left: usize, right: usize) -> (usize, usize) {
-    if left < right {
-        (left, right)
+fn nearest_slot(
+    slot: usize,
+    n: usize,
+    alive: &[bool],
+    d: &[f64],
+    nn: &mut [usize],
+    nn_valid: &mut [bool],
+) -> Option<usize> {
+    if nn_valid[slot] {
+        let cached = nn[slot];
+        return if alive[cached] { Some(cached) } else { None };
+    }
+    let row = slot * n;
+    let mut best = usize::MAX;
+    let mut best_distance = f64::INFINITY;
+    for other in 0..n {
+        if other == slot || !alive[other] {
+            continue;
+        }
+        let value = d[row + other];
+        if best == usize::MAX || value < best_distance {
+            best = other;
+            best_distance = value;
+        }
+    }
+    if best == usize::MAX {
+        None
     } else {
-        (right, left)
+        nn[slot] = best;
+        nn_valid[slot] = true;
+        Some(best)
     }
 }
 
@@ -485,47 +649,114 @@ pub fn comparison_pca(
     let mut components = vec![0.0; n_features * k];
     let mut explained = vec![0.0; k];
     if n_samples > 1 && total_variance > 0.0 {
+        // Method: full Jacobi eigendecomposition is exact but O(dim^3); it is
+        // kept only for small dimensions (<= 64). Larger problems use Lanczos
+        // on the implicit covariance/Gram operator: every matvec only applies
+        // X or X^T (O(n * features)), with full reorthogonalization, and the
+        // eigensolve is reduced to a tiny tridiagonal Jacobi problem. This
+        // yields the leading k components without forming or rotating the
+        // n x n covariance/Gram matrix.
+        const JACOBI_DIM_LIMIT: usize = 64;
         if n_features <= n_samples {
-            let mut covariance = vec![0.0; n_features * n_features];
-            for left in 0..n_features {
-                for right in left..n_features {
-                    let mut sum = 0.0;
+            if n_features <= JACOBI_DIM_LIMIT {
+                let mut covariance = vec![0.0; n_features * n_features];
+                for left in 0..n_features {
+                    for right in left..n_features {
+                        let mut sum = 0.0;
+                        for sample in 0..n_samples {
+                            sum += centered[sample * n_features + left]
+                                * centered[sample * n_features + right];
+                        }
+                        let value = sum / (n_samples - 1) as f64;
+                        covariance[left * n_features + right] = value;
+                        covariance[right * n_features + left] = value;
+                    }
+                }
+                let eigen = jacobi_eigen_symmetric(&covariance, n_features);
+                for component in 0..k {
+                    let mut max_index = 0;
+                    let mut max_abs = 0.0;
+                    for feature in 0..n_features {
+                        let value = eigen.vectors[feature * n_features + component];
+                        if value.abs() > max_abs {
+                            max_abs = value.abs();
+                            max_index = feature;
+                        }
+                    }
+                    let sign = if eigen.vectors[max_index * n_features + component] < 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    explained[component] = eigen.values[component].max(0.0);
+                    for feature in 0..n_features {
+                        let loading = sign * eigen.vectors[feature * n_features + component];
+                        components[feature * k + component] = loading;
+                        for sample in 0..n_samples {
+                            scores[sample * k + component] +=
+                                centered[sample * n_features + feature] * loading;
+                        }
+                    }
+                }
+            } else {
+                let mut scratch = vec![0.0; n_samples];
+                let scale = (n_samples - 1) as f64;
+                let mut multiply = |vector: &[f64], out: &mut [f64]| {
                     for sample in 0..n_samples {
-                        sum += centered[sample * n_features + left]
-                            * centered[sample * n_features + right];
+                        let row = sample * n_features;
+                        let mut sum = 0.0;
+                        for feature in 0..n_features {
+                            sum += centered[row + feature] * vector[feature];
+                        }
+                        scratch[sample] = sum;
                     }
-                    let value = sum / (n_samples - 1) as f64;
-                    covariance[left * n_features + right] = value;
-                    covariance[right * n_features + left] = value;
-                }
-            }
-            let eigen = jacobi_eigen_symmetric(&covariance, n_features);
-            for component in 0..k {
-                let mut max_index = 0;
-                let mut max_abs = 0.0;
-                for feature in 0..n_features {
-                    let value = eigen.vectors[feature * n_features + component];
-                    if value.abs() > max_abs {
-                        max_abs = value.abs();
-                        max_index = feature;
+                    for feature in 0..n_features {
+                        out[feature] = 0.0;
                     }
-                }
-                let sign = if eigen.vectors[max_index * n_features + component] < 0.0 {
-                    -1.0
-                } else {
-                    1.0
+                    for sample in 0..n_samples {
+                        let coefficient = scratch[sample];
+                        let row = sample * n_features;
+                        for feature in 0..n_features {
+                            out[feature] += centered[row + feature] * coefficient;
+                        }
+                    }
+                    for feature in 0..n_features {
+                        out[feature] /= scale;
+                    }
                 };
-                explained[component] = eigen.values[component].max(0.0);
-                for feature in 0..n_features {
-                    let loading = sign * eigen.vectors[feature * n_features + component];
-                    components[feature * k + component] = loading;
+                let (top_values, top_vectors) = lanczos_top_eigen(n_features, k, &mut multiply);
+                for component in 0..k {
+                    let base = component * n_features;
+                    let lambda = top_values[component].max(0.0);
+                    explained[component] = lambda;
+                    let mut max_index = 0;
+                    let mut max_abs = 0.0;
+                    for feature in 0..n_features {
+                        let value = top_vectors[base + feature];
+                        if value.abs() > max_abs {
+                            max_abs = value.abs();
+                            max_index = feature;
+                        }
+                    }
+                    let sign = if top_vectors[base + max_index] < 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    for feature in 0..n_features {
+                        components[feature * k + component] = sign * top_vectors[base + feature];
+                    }
                     for sample in 0..n_samples {
-                        scores[sample * k + component] +=
-                            centered[sample * n_features + feature] * loading;
+                        let row = sample * n_features;
+                        let mut sum = 0.0;
+                        for feature in 0..n_features {
+                            sum += centered[row + feature] * (sign * top_vectors[base + feature]);
+                        }
+                        scores[sample * k + component] = sum;
                     }
                 }
             }
-        } else {
+        } else if n_samples <= JACOBI_DIM_LIMIT {
             let mut gram = vec![0.0; n_samples * n_samples];
             for left in 0..n_samples {
                 for right in left..n_samples {
@@ -569,6 +800,61 @@ pub fn comparison_pca(
                 for sample in 0..n_samples {
                     scores[sample * k + component] =
                         sign * sqrt_mu * eigen.vectors[sample * n_samples + component];
+                }
+            }
+        } else {
+            let mut scratch = vec![0.0; n_features];
+            let scale = (n_samples - 1) as f64;
+            let mut multiply = |vector: &[f64], out: &mut [f64]| {
+                for feature in 0..n_features {
+                    scratch[feature] = 0.0;
+                }
+                for sample in 0..n_samples {
+                    let coefficient = vector[sample];
+                    let row = sample * n_features;
+                    for feature in 0..n_features {
+                        scratch[feature] += centered[row + feature] * coefficient;
+                    }
+                }
+                for sample in 0..n_samples {
+                    let row = sample * n_features;
+                    let mut sum = 0.0;
+                    for feature in 0..n_features {
+                        sum += centered[row + feature] * scratch[feature];
+                    }
+                    out[sample] = sum / scale;
+                }
+            };
+            let (top_values, top_vectors) = lanczos_top_eigen(n_samples, k, &mut multiply);
+            for component in 0..k {
+                let base = component * n_samples;
+                let lambda = top_values[component].max(0.0);
+                explained[component] = lambda;
+                let mu = lambda * (n_samples - 1) as f64;
+                let sqrt_mu = mu.max(0.0).sqrt();
+                let mut loading = vec![0.0; n_features];
+                let mut max_index = 0;
+                let mut max_abs = 0.0;
+                if sqrt_mu > 1e-15 {
+                    for feature in 0..n_features {
+                        let mut sum = 0.0;
+                        for sample in 0..n_samples {
+                            sum += centered[sample * n_features + feature]
+                                * top_vectors[base + sample];
+                        }
+                        loading[feature] = sum / sqrt_mu;
+                        if loading[feature].abs() > max_abs {
+                            max_abs = loading[feature].abs();
+                            max_index = feature;
+                        }
+                    }
+                }
+                let sign = if loading[max_index] < 0.0 { -1.0 } else { 1.0 };
+                for feature in 0..n_features {
+                    components[feature * k + component] = sign * loading[feature];
+                }
+                for sample in 0..n_samples {
+                    scores[sample * k + component] = sign * sqrt_mu * top_vectors[base + sample];
                 }
             }
         }
@@ -672,6 +958,103 @@ fn jacobi_eigen_symmetric(matrix: &[f64], n: usize) -> Eigen {
         values,
         vectors: sorted_vectors,
     }
+}
+
+fn lanczos_top_eigen<F: FnMut(&[f64], &mut [f64])>(
+    dim: usize,
+    k: usize,
+    multiply: &mut F,
+) -> (Vec<f64>, Vec<f64>) {
+    if dim == 0 || k == 0 {
+        return (vec![0.0; k], vec![0.0; k * dim]);
+    }
+    let steps = dim.min((8 * k).max(48));
+    let mut basis = vec![0.0; steps * dim];
+    let mut state: u32 = 0x1234_5678;
+    let mut norm_squared = 0.0;
+    for index in 0..dim {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        let value = (state as f64 + 0.5) / 4294967296.0 - 0.5;
+        basis[index] = value;
+        norm_squared += value * value;
+    }
+    let norm = norm_squared.sqrt();
+    if norm > 0.0 {
+        for index in 0..dim {
+            basis[index] /= norm;
+        }
+    } else {
+        basis[0] = 1.0;
+    }
+    let mut diagonal = vec![0.0; steps];
+    let mut off_diagonal = vec![0.0; steps];
+    let mut used = 0usize;
+    let mut w = vec![0.0; dim];
+    for step in 0..steps {
+        multiply(&basis[step * dim..(step + 1) * dim], &mut w);
+        let mut alpha = 0.0;
+        for index in 0..dim {
+            alpha += basis[step * dim + index] * w[index];
+        }
+        diagonal[step] = alpha;
+        used = step + 1;
+        for index in 0..dim {
+            w[index] -= alpha * basis[step * dim + index];
+        }
+        for _ in 0..2 {
+            for previous in 0..=step {
+                let mut coefficient = 0.0;
+                for index in 0..dim {
+                    coefficient += basis[previous * dim + index] * w[index];
+                }
+                for index in 0..dim {
+                    w[index] -= coefficient * basis[previous * dim + index];
+                }
+            }
+        }
+        let mut beta_squared = 0.0;
+        for index in 0..dim {
+            beta_squared += w[index] * w[index];
+        }
+        let beta = beta_squared.sqrt();
+        if beta <= 1e-12 {
+            off_diagonal[step] = 0.0;
+            break;
+        }
+        if step + 1 >= steps {
+            break;
+        }
+        off_diagonal[step] = beta;
+        let inverse = 1.0 / beta;
+        for index in 0..dim {
+            basis[(step + 1) * dim + index] = w[index] * inverse;
+        }
+    }
+    let size = used;
+    let mut tridiagonal = vec![0.0; size * size];
+    for row in 0..size {
+        tridiagonal[row * size + row] = diagonal[row];
+        if row + 1 < size {
+            let value = off_diagonal[row];
+            tridiagonal[row * size + row + 1] = value;
+            tridiagonal[(row + 1) * size + row] = value;
+        }
+    }
+    let eigen = jacobi_eigen_symmetric(&tridiagonal, size);
+    let count = k.min(size);
+    let mut values = vec![0.0; k];
+    let mut vectors = vec![0.0; k * dim];
+    for component in 0..count {
+        values[component] = eigen.values[component];
+        let base = component * dim;
+        for row in 0..size {
+            let coefficient = eigen.vectors[row * size + component];
+            for index in 0..dim {
+                vectors[base + index] += coefficient * basis[row * dim + index];
+            }
+        }
+    }
+    (values, vectors)
 }
 
 #[cfg(test)]

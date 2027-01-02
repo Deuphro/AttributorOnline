@@ -3630,6 +3630,37 @@ input[1]: one optional collection
                 The numerical analysis runs in the worker pool with Rust/WebAssembly kernels and a
                 JavaScript fallback.
             </td></tr>
+            <tr><td>Numerical methods</td><td>
+                <strong>Pairwise distances.</strong> Per-profile work is precomputed outside the
+                O(n<sup>2</sup>) pair loop: cosine row norms and Hellinger square-root profiles
+                are built once. Cosine dot products are accumulated in 4&times;4 tiles so each
+                bin stream is reused across 16 pairs, while each pair still sums bins in ascending
+                order.
+                <strong>Barycentric map.</strong> The unit-circle cos/sin table is computed once
+                per bin, then each profile accumulates weight &times; table[bin].
+                <strong>Hierarchical clustering (ACH).</strong> Average, complete and single
+                linkage are reducible, so clustering uses a nearest-neighbor chain over the reused
+                slot distance matrix with cached nearest-neighbor pointers: a reciprocal
+                nearest-neighbor pair merges immediately and only pointers aimed at merged slots
+                are invalidated (O(n<sup>2</sup>) updates instead of an O(n<sup>3</sup>) full
+                active-pair scan).
+                <strong>PCA.</strong> Dimensions up to 64 use an exact Jacobi
+                eigendecomposition of the covariance/Gram matrix; larger inputs use Lanczos on
+                the implicit covariance/Gram operator (each matvec only applies X or X<sup>T</sup>),
+                with two-pass full reorthogonalization and a small tridiagonal Jacobi solve, so the
+                n&times;n covariance/Gram matrix is never formed or rotated. Explained variance is
+                the Ritz value over total variance and the largest-magnitude loading is always made
+                positive.
+                <strong>X range.</strong> Finite X values are collected into a typed array and
+                natively sorted once for min/max/min-gap; the worker reuses that range instead of
+                sorting the profiles again.
+                The inspector reports the active PCA solver (Jacobi exact or Lanczos implicit,
+                with the effective dimension and the 64 threshold) in the PCA view, readout and
+                when Lanczos is active in the status banner. The ACH dendrogram is drawn with
+                orthogonal links on a rank-equalised height axis (equal horizontal step per
+                distinct merge height) in a vertically scrollable viewport, so skewed distance
+                distributions stay readable while actual merge heights remain on the nodes.
+            </td></tr>
         </table>
         <p>
             Status: <strong>floating</strong> while no supported XY wave is linked,

@@ -8,6 +8,7 @@ import {
     comparison_rebin
 } from "../XOP/rust-extension/pkg-node/attribrustor.js"
 import {
+    agglomerativeMerges,
     barycentricProjection,
     pairwiseComparison,
     pcaDual,
@@ -124,5 +125,43 @@ test("Rust covariance and dual PCA match scores, loadings and variance",()=>{
             nearArrays(rust.means,js.means,1e-10)
             nearArrays(rust.stds,js.stds,1e-10)
         }
+    }
+})
+
+test("Rust Lanczos PCA matches JavaScript on both large-matrix branches",()=>{
+    const scales=[6,5,4,3,2,1]
+    for(const [nSamples,nFeatures] of [[80,120],[120,80]]){
+        const data=new Float64Array(nSamples*nFeatures)
+        for(let component=0;component<scales.length;component++){
+            for(let sample=0;sample<nSamples;sample++){
+                data[sample*nFeatures+component]=scales[component]
+                    *Math.cos(Math.PI*(sample+0.5)*(component+1)/nSamples)
+            }
+        }
+        const rust=unpackPca(comparison_pca(data,nSamples,nFeatures,6,false))
+        const js=pcaDual(data,nSamples,nFeatures,6)
+        nearArrays(rust.scores,js.scores,1e-9)
+        nearArrays(rust.components,js.components,1e-9)
+        nearArrays(rust.explained,js.explained,1e-9)
+        nearArrays(rust.explainedRatio,js.explainedRatio,1e-9)
+    }
+})
+
+test("Rust nearest-neighbor-chain merges match JavaScript for every linkage",()=>{
+    const n=40
+    const distances=new Float64Array(n*n)
+    let seed=987654321
+    for(let i=0;i<n;i++){
+        for(let j=i+1;j<n;j++){
+            seed=(Math.imul(1664525,seed)+1013904223)>>>0
+            const value=(seed/4294967296)*10
+            distances[i*n+j]=value
+            distances[j*n+i]=value
+        }
+    }
+    for(const [linkageId,linkage] of ["average","complete","single"].entries()){
+        const rust=comparison_agglomerative(distances,n,linkageId)
+        const js=agglomerativeMerges(distances,n,linkage)
+        nearArrays(rust,js,1e-12)
     }
 })

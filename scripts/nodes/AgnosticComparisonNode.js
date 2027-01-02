@@ -10,7 +10,8 @@ import {
     extractWaveSeries,
     COMPARISON_METRICS,
     COMPARISON_LINKAGES,
-    MAX_PCA_COMPONENTS
+    MAX_PCA_COMPONENTS,
+    pcaMethod
 } from "../comparison.js"
 
 const COLOR_PALETTE=[
@@ -36,6 +37,13 @@ const VIEW_DESCRIPTIONS={
 }
 
 const colorAt=index=>COLOR_PALETTE[Math.abs(index)%COLOR_PALETTE.length]
+function layoutHeights(result){
+    const heights=[]
+    for(const node of result?.dendrogram?.nodes??[]){
+        if(!node.leaf&&Number.isFinite(node.height)&&node.height>0) heights.push(node.height)
+    }
+    return heights
+}
 const pct=value=>Number.isFinite(value)?`${(value*100).toFixed(2)} %`:"n/a"
 const fmt=value=>Number.isFinite(value)?Number(value).toPrecision(5):"n/a"
 let comparisonNodeSerial=0
@@ -558,15 +566,17 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
             const xs=[]
             const ys=[]
             for(const link of layout.links){
-                xs.push(link.x1,link.x2)
-                ys.push(link.y1,link.y2)
+                // Orthogonal dendrogram segments: horizontal from the child to
+                // the parent distance, then vertical at the parent distance.
+                xs.push(link.x2,link.x1, link.x1,link.x1)
+                ys.push(link.y2,link.y2, link.y2,link.y1)
             }
             traces.push(this.makeTrace(
                 "dendro:links",
                 "links",
                 xs,ys,
                 {kind:"dendrogram-links"},
-                ["distance","leaf order"],
+                ["merge distance (rank-spaced)","leaf order"],
                 {
                     color:"#8ab4f8",
                     mode:"segments",
@@ -582,7 +592,7 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
                 layout.leaves.map(()=>0),
                 layout.leaves.map(leaf=>leaf.y),
                 {kind:"dendrogram-leaves"},
-                ["distance","leaf order"],
+                ["merge distance (rank-spaced)","leaf order"],
                 {
                     color:"#c9e02b",
                     mode:"points",
@@ -616,17 +626,26 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
                 display:"grid",
                 gridTemplateColumns:extra?"auto minmax(0,1fr) auto":"auto minmax(0,1fr)",
                 alignItems:"center",
-                gap:"5px",
-                margin:"3px 0",
-                fontSize:"0.9em"
+                gap:"4px 7px",
+                margin:"4px 0",
+                fontSize:"0.86em"
             }
         },[])
-        row.append(CE("label",{htmlFor:controlId,style:{opacity:0.85}},[label]),control)
+        row.append(
+            CE("label",{htmlFor:controlId,style:{opacity:0.85,color:"var(--text-muted, inherit)"}},[label]),
+            control
+        )
         if(extra) row.append(extra)
         if(help){
             const description=CE("div",{
                 id:`${controlId}-help`,
-                style:{gridColumn:"1 / -1",fontSize:"0.82em",opacity:0.72,margin:"-2px 0 4px"}
+                style:{
+                    gridColumn:"1 / -1",
+                    fontSize:"0.8em",
+                    opacity:0.72,
+                    margin:"-3px 0 2px",
+                    color:"var(--text-muted, inherit)"
+                }
             },[help])
             control.setAttribute("aria-describedby",description.id)
             row.append(description)
@@ -693,6 +712,286 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
         return table
     }
 
+    statusSummary(result){
+        const emptyRows=result
+            ?Array.from(result.rowSums??[]).filter(sum=>!(sum>0)).length
+            :0
+        if(!result){
+            if(this.status==="pending") return "Computing comparison…"
+            if(this.status==="error") return `Comparison failed: ${this.error}`
+            if(this.skippedInputs) return `No usable XY wave input (${this.skippedInputs} skipped)`
+            return "Waiting for XY wave input"
+        }
+        const parts=[
+            `${result.nSeries} spectrum${result.nSeries===1?"":"s"}`,
+            `${result.nBins} bin${result.nBins===1?"":"s"}`
+        ]
+        if(this.skippedInputs) parts.push(`${this.skippedInputs} skipped`)
+        if(emptyRows) parts.push(`${emptyRows} empty row${emptyRows===1?"":"s"}`)
+        const pcaSolver=pcaMethod(result.pcaEntries)
+        if(pcaSolver?.solver==="lanczos") parts.push("PCA Lanczos (dim "+pcaSolver.dimension+")")
+        if(this.status==="pending") parts.unshift("Computing…")
+        return parts.join(" · ")
+    }
+
+    renderStatusBanner(root,result){
+        const muted="var(--text-muted, rgba(255,255,255,0.68))"
+        const tone=this.status==="error"
+            ?{color:"var(--error, #ff8a65)",border:"rgba(255,138,101,0.45)"}
+            :this.status==="pending"
+                ?{color:"var(--warn, #ffd54f)",border:"rgba(255,213,79,0.4)"}
+                :result
+                    ?{color:"#81c784",border:"rgba(129,199,132,0.4)"}
+                    :{color:muted,border:"var(--border, #555)"}
+        const banner=CE("div",{
+            role:"status",
+            style:{
+                display:"flex",
+                alignItems:"center",
+                gap:"7px",
+                padding:"5px 8px",
+                margin:"0 0 6px",
+                borderRadius:"4px",
+                border:`1px solid ${tone.border}`,
+                background:"var(--surface, rgba(255,255,255,0.04))",
+                fontSize:"0.86em"
+            }
+        },[])
+        banner.append(
+            CE("span",{
+                "aria-hidden":"true",
+                style:{width:"8px",height:"8px",borderRadius:"50%",background:tone.color,flex:"0 0 auto"}
+            },[]),
+            CE("span",{style:{minWidth:"0",overflowWrap:"anywhere"}},[this.statusSummary(result)])
+        )
+        root.append(banner)
+    }
+
+    renderInputDiagnostics(container,result){
+        const emptyRows=result
+            ?Array.from(result.rowSums??[]).map((sum,index)=>({sum,index})).filter(entry=>!(entry.sum>0))
+            :[]
+        const skippedDetails=[
+            ["non-Wave linked values",this.skippedInputReasons.nonWaveValue],
+            ["unsupported XY shapes",this.skippedInputReasons.unsupportedShape],
+            ["waves without finite X/Y pairs",this.skippedInputReasons.noFinitePoints]
+        ].filter(([,count])=>count>0)
+        if(!skippedDetails.length&&!emptyRows.length) return
+        const block=CE("div",{
+            style:{
+                display:"grid",
+                gap:"3px",
+                margin:"4px 0 6px",
+                padding:"5px 7px",
+                borderRadius:"4px",
+                borderLeft:"3px solid #ffb74d",
+                background:"rgba(255,183,77,0.08)",
+                fontSize:"0.82em"
+            }
+        },[])
+        for(const [label,count] of skippedDetails){
+            block.append(CE("div",{},[`${count} ignored: ${label}.`]))
+        }
+        if(emptyRows.length){
+            const names=emptyRows.slice(0,6).map(({index})=>result.series[index]?.label??`input ${index+1}`)
+            const more=emptyRows.length>names.length?` and ${emptyRows.length-names.length} more`:""
+            block.append(CE("div",{},[
+                `${emptyRows.length} profile(s) have no positive rebinned total. They are retained as zero rows in PCA and clustering: ${names.join(", ")}${more}.`
+            ]))
+        }
+        container.append(block)
+    }
+
+    renderRangeInfo(container,result){
+        if(result?.range?.minX===null||result?.range?.minX===undefined) return
+        const grid=CE("div",{
+            style:{
+                display:"grid",
+                gridTemplateColumns:"max-content minmax(0,1fr)",
+                gap:"1px 9px",
+                margin:"5px 0 4px",
+                padding:"5px 7px",
+                borderRadius:"4px",
+                border:"1px solid var(--border, #555)",
+                background:"var(--surface, rgba(255,255,255,0.03))",
+                fontSize:"0.8em"
+            }
+        },[])
+        const add=(label,value)=>{
+            grid.append(
+                CE("span",{style:{opacity:0.72}},[label]),
+                CE("span",{style:{fontFamily:"monospace",minWidth:"0",overflowWrap:"anywhere"}},[value])
+            )
+        }
+        add("X range",`${fmt(result.range.minX)} … ${fmt(result.range.maxX)}`)
+        add("Min gap",fmt(result.range.minGap))
+        add("Auto bin width",fmt(result.range.autoBinWidth))
+        add("Used bin width",fmt(result.binWidth))
+        container.append(grid)
+    }
+
+    renderViewTabs(container){
+        let selected=VIEW_LABELS.has(this.parameters.view)?this.parameters.view:"rebinned"
+        const tabBar=CE("div",{
+            role:"tablist",
+            "aria-label":"Comparison view",
+            style:{display:"flex",flexWrap:"wrap",gap:"3px",margin:"4px 0 3px"}
+        },[])
+        for(const [id,label] of VIEWS){
+            const active=id===selected
+            const button=CE("button",{
+                type:"button",
+                role:"tab",
+                title:VIEW_DESCRIPTIONS[id]??label,
+                style:{
+                    padding:"3px 8px",
+                    fontSize:"0.8em",
+                    cursor:"pointer",
+                    borderRadius:"4px",
+                    border:`1px solid ${active?"var(--accent, #4fc3f7)":"var(--border, #555)"}`,
+                    background:active?"rgba(79,195,247,0.18)":"transparent",
+                    color:"inherit",
+                    fontWeight:active?"600":"400"
+                }
+            },[label])
+            button.setAttribute("aria-selected",String(active))
+            button.addEventListener("click",()=>{
+                if(this.parameters.view===id) return
+                this.parameters.view=id
+                this.origin?.saveSessionSoon?.()
+                this.drawView()
+                this.renderInspector()
+            })
+            tabBar.append(button)
+        }
+        container.append(tabBar)
+        const description=CE("div",{
+            style:{fontSize:"0.8em",opacity:0.78,margin:"3px 0 5px"}
+        },[VIEW_DESCRIPTIONS[selected]??""])
+        container.append(description)
+        return selected
+    }
+
+    renderLegend(container,result,view){
+        if(!result?.nSeries) return
+        let entries=[]
+        if(view==="gmm"&&result.gmm){
+            const counts=new Map()
+            for(const label of result.gmm.labels??[]){
+                counts.set(label,(counts.get(label)??0)+1)
+            }
+            entries=[...counts.entries()]
+                .sort((a,b)=>a[0]-b[0])
+                .map(([cluster,count])=>({
+                    color:colorAt(cluster),
+                    label:`cluster ${cluster+1} (${count})`
+                }))
+        }else if(view==="rebinned"||view==="barycentric"||view==="pca-entries"){
+            entries=result.series.map((entry,index)=>({
+                color:colorAt(index),
+                label:entry.label
+            }))
+        }else if(view==="dendrogram"){
+            entries=[
+                {color:"#8ab4f8",label:"links"},
+                {color:"#c9e02b",label:"leaves"}
+            ]
+        }
+        if(!entries.length) return
+        const wrap=CE("div",{
+            style:{
+                display:"flex",
+                flexWrap:"wrap",
+                gap:"3px 5px",
+                margin:"5px 0 2px",
+                maxHeight:"96px",
+                overflowY:"auto"
+            }
+        },[])
+        for(const entry of entries){
+            const chip=CE("span",{
+                title:entry.label,
+                style:{
+                    display:"inline-flex",
+                    alignItems:"center",
+                    gap:"4px",
+                    maxWidth:"100%",
+                    padding:"1px 6px",
+                    borderRadius:"999px",
+                    border:"1px solid var(--border, #555)",
+                    background:"var(--surface, rgba(255,255,255,0.03))",
+                    fontSize:"0.78em"
+                }
+            },[])
+            chip.append(
+                CE("span",{
+                    "aria-hidden":"true",
+                    style:{width:"8px",height:"8px",borderRadius:"50%",background:entry.color,flex:"0 0 auto"}
+                },[]),
+                CE("span",{
+                    style:{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:"160px"}
+                },[entry.label])
+            )
+            wrap.append(chip)
+        }
+        container.append(wrap)
+    }
+
+    renderReadout(container,result){
+        if(!result||!result.nSeries){
+            container.append(CE("div",{style:{opacity:0.75}},[
+                this.status==="pending"?"computing…":"nothing to compare"
+            ]))
+            return
+        }
+        const entries=result.pcaEntries
+        const bins=result.pcaBins
+        const gmm=result.gmm
+        const explainedSummary=pca=>{
+            if(!pca?.explainedRatio?.length) return "n/a"
+            const ratios=Array.from(pca.explainedRatio)
+            const cumulative=ratios.reduce((sum,value)=>sum+value,0)
+            return `${ratios.map(pct).join(" / ")} (shown: ${pct(cumulative)})`
+        }
+        const rows=[
+            ["Inputs",String(result.nSeries)],
+            ["Shared X bins",String(result.nBins)],
+            ["Barycentric poles",`${result.nBins} (unit circle)`],
+            ["PCA — input spectra",explainedSummary(entries)],
+            ["PCA — X bins",explainedSummary(bins)],
+            ["EM / GMM",gmm
+                ?`${gmm.k} component(s), ${gmm.iterations} iter, BIC ${fmt(gmm.bic)}, logL ${fmt(gmm.logLikelihood)}`
+                :"not enough samples"]
+        ]
+        const solverLabel=pca=>{
+            const method=pcaMethod(pca)
+            if(!method) return "n/a"
+            return (method.solver==="lanczos"?"Lanczos (implicit)":"Jacobi (exact)")
+                +" - dim "+method.dimension+" "+(method.solver==="lanczos"?">":"<=")+" "+method.threshold
+        }
+        rows.push(["PCA solver - input spectra",solverLabel(entries)])
+        rows.push(["PCA solver - X bins",solverLabel(bins)])
+        const grid=CE("div",{
+            style:{
+                display:"grid",
+                gridTemplateColumns:"max-content minmax(0,1fr)",
+                gap:"2px 9px",
+                padding:"5px 7px",
+                borderRadius:"4px",
+                border:"1px solid var(--border, #555)",
+                background:"var(--surface, rgba(255,255,255,0.03))",
+                fontSize:"0.82em"
+            }
+        },[])
+        for(const [label,value] of rows){
+            grid.append(
+                CE("span",{style:{opacity:0.72}},[label]),
+                CE("span",{style:{fontFamily:"monospace",minWidth:"0",overflowWrap:"anywhere"}},[value])
+            )
+        }
+        container.append(grid)
+    }
+
     renderInspector(){
         const root=this.accordion?.DOMelt?.content
         if(!root) return
@@ -704,56 +1003,17 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
             display:"block",
             minWidth:"0",
             overflow:"auto",
-            padding:"5px 6px",
+            padding:"6px 7px",
             fontSize:"0.9em",
-            lineHeight:"1.3"
+            lineHeight:"1.35"
         })
         root.replaceChildren()
         const result=this.result
+        this.renderStatusBanner(root,result)
+
         const settings=this.section(root,"Inputs & rebinning",true)
-        const status=CE("div",{style:{margin:"4px 0",opacity:0.85}},[""])
-        const emptyRows=result
-            ?Array.from(result.rowSums??[]).map((sum,index)=>({sum,index})).filter(entry=>!(entry.sum>0))
-            :[]
-        if(!result){
-            status.textContent=this.status==="pending"
-                ?"computing..."
-                :this.status==="error"
-                    ?`comparison failed: ${this.error}`
-                    :"no XY wave input"
-        }else{
-            status.textContent=
-                `${result.nSeries} input(s), ${result.nBins} bin(s)`+
-                (this.skippedInputs?` · ${this.skippedInputs} skipped`:"")+
-                (emptyRows.length?` · ${emptyRows.length} empty row(s)`:"")
-        }
-        settings.append(status)
-        const skippedDetails=[
-            ["non-Wave linked values",this.skippedInputReasons.nonWaveValue],
-            ["unsupported XY shapes",this.skippedInputReasons.unsupportedShape],
-            ["waves without finite X/Y pairs",this.skippedInputReasons.noFinitePoints]
-        ].filter(([,count])=>count>0)
-        if(skippedDetails.length||emptyRows.length){
-            const quality=this.section(root,"Input diagnostics",true)
-            for(const [label,count] of skippedDetails){
-                quality.append(CE("div",{style:{margin:"3px 0"}},[`${count} ignored: ${label}.`]))
-            }
-            if(emptyRows.length){
-                const names=emptyRows.slice(0,6).map(({index})=>result.series[index]?.label??`input ${index+1}`)
-                const more=emptyRows.length>names.length?` and ${emptyRows.length-names.length} more`:""
-                quality.append(CE("div",{
-                    style:{margin:"4px 0",paddingLeft:"6px",borderLeft:"2px solid #ffb74d"}
-                },[
-                    `${emptyRows.length} profile(s) have no positive rebinned total. They are retained as zero rows in PCA and clustering: ${names.join(", ")}${more}.`
-                ]))
-            }
-        }
-        if(result?.range?.minX!==null&&result?.range?.minX!==undefined){
-            settings.append(CE("div",{style:{fontFamily:"monospace",fontSize:"0.85em",margin:"4px 0",opacity:0.9}},[
-                `X range: ${fmt(result.range.minX)} .. ${fmt(result.range.maxX)}\n`+
-                `min gap: ${fmt(result.range.minGap)} · auto width: ${fmt(result.range.autoBinWidth)} · used: ${fmt(result.binWidth)}`
-            ]))
-        }
+        this.renderInputDiagnostics(settings,result)
+        this.renderRangeInfo(settings,result)
         const binInput=CE("input",{
             type:"number",
             min:0,
@@ -787,7 +1047,60 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
         })
         settings.append(binRow)
 
-        const analysis=this.section(root,"Analysis settings & view",true)
+        const viewSection=this.section(root,"View",true)
+        const view=this.renderViewTabs(viewSection)
+        if(result&&(view==="pca-entries"||view==="pca-bins")){
+            const pca=view==="pca-entries"?result.pcaEntries:result.pcaBins
+            if(pca?.nComponents){
+                const axes=this.pcaAxes(pca)
+                const axisGrid=CE("div",{
+                    style:{
+                        display:"grid",
+                        gridTemplateColumns:"auto minmax(0,1fr) auto minmax(0,1fr)",
+                        alignItems:"center",
+                        gap:"4px 7px",
+                        margin:"4px 0 2px",
+                        fontSize:"0.86em"
+                    }
+                },[])
+                for(const axis of ["x","y"]){
+                    const id=`${this.controlIdPrefix}-pca-${axis}`
+                    const label=CE("label",{htmlFor:id,style:{opacity:0.85}},[`${axis.toUpperCase()} component`])
+                    const select=CE("select",{
+                        id,
+                        disabled:axis==="y"&&pca.nComponents<2,
+                        title:"Choose which principal component to display. The percentage is the variance explained by that component.",
+                        style:{padding:"2px 4px",fontSize:"0.9em",minWidth:"0"}
+                    },[])
+                    for(let component=0;component<pca.nComponents;component++){
+                        select.appendChild(new Option(
+                            `PC${component+1} (${pct(pca.explainedRatio?.[component])})`,
+                            String(component)
+                        ))
+                    }
+                    select.value=String(axes[axis]>=0?axes[axis]:0)
+                    select.addEventListener("change",()=>{
+                        this.changePcaAxis(axis,select.value,pca)
+                    })
+                    axisGrid.append(label,select)
+                }
+                viewSection.append(axisGrid)
+                const solvers=pcaMethod(pca)
+                if(solvers){
+                    viewSection.append(CE("div",{
+                        title:solvers.solver==="lanczos"
+                            ?"Lanczos solver: implicit covariance/Gram operator for the leading components; effective dimension "+solvers.dimension+" > "+solvers.threshold+", so the dense matrix is never formed."
+                            :"Jacobi solver: exact dense eigendecomposition of the covariance/Gram matrix; effective dimension "+solvers.dimension+" <= "+solvers.threshold+".",
+                        style:{fontSize:"0.8em",opacity:0.82,margin:"2px 0 4px",fontFamily:"monospace",overflowWrap:"anywhere"}
+                    },["PCA solver: "+(solvers.solver==="lanczos"
+                        ?"Lanczos (implicit covariance/Gram)"
+                        :"Jacobi (exact dense)")+" - dim "+solvers.dimension+" (threshold "+solvers.threshold+")"]))
+                }
+            }
+        }
+        this.renderLegend(viewSection,result,view)
+
+        const analysis=this.section(root,"Analysis settings",true)
         const metricSelect=CE("select",{title:"Distance used for the similarity matrix and ACH",
             style:{padding:"2px 4px",fontSize:"0.9em",minWidth:"0"}},[])
         for(const [id,meta] of Object.entries(COMPARISON_METRICS)){
@@ -863,90 +1176,25 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
             "Use 0 to select automatically by BIC; otherwise request a fixed count. The fit is limited by the number of input spectra."
         ))
 
-        const viewSelect=CE("select",{title:"Representation shown in the central graph",
-            style:{padding:"2px 4px",fontSize:"0.9em",minWidth:"0"}},[])
-        for(const [id,label] of VIEWS) viewSelect.appendChild(new Option(label,id))
-        viewSelect.value=VIEW_LABELS.has(this.parameters.view)?this.parameters.view:"rebinned"
-        viewSelect.addEventListener("change",()=>{
-            this.parameters.view=viewSelect.value
-            this.origin?.saveSessionSoon?.()
-            this.drawView()
-            this.renderInspector()
-        })
-        analysis.append(this.controlRow(
-            "View",
-            viewSelect,
-            null,
-            VIEW_DESCRIPTIONS[viewSelect.value]??""
-        ))
-        if(result&&(viewSelect.value==="pca-entries"||viewSelect.value==="pca-bins")){
-            const pca=viewSelect.value==="pca-entries"?result.pcaEntries:result.pcaBins
-            if(pca?.nComponents){
-                const axes=this.pcaAxes(pca)
-                for(const axis of ["x","y"]){
-                    const select=CE("select",{
-                        disabled:axis==="y"&&pca.nComponents<2,
-                        style:{padding:"2px 4px",fontSize:"0.9em",minWidth:"0"}
-                    },[])
-                    for(let component=0;component<pca.nComponents;component++){
-                        select.appendChild(new Option(
-                            `PC${component+1} (${pct(pca.explainedRatio?.[component])})`,
-                            String(component)
-                        ))
-                    }
-                    select.value=String(axes[axis]>=0?axes[axis]:0)
-                    select.addEventListener("change",()=>{
-                        this.changePcaAxis(axis,select.value,pca)
-                    })
-                    analysis.append(this.controlRow(
-                        `${axis.toUpperCase()} axis component`,
-                        select,
-                        null,
-                        "Choose which principal component to display. The percentage is the variance explained by that component."
-                    ))
-                }
-            }
-        }
-
         const refreshButton=CE("button",{
             type:"button",
             title:"Recompute from the current inputs",
-            style:{padding:"3px 8px",cursor:"pointer",fontSize:"0.85em",marginTop:"3px"}
+            style:{padding:"3px 9px",cursor:"pointer",fontSize:"0.85em",marginTop:"4px"}
         },["Refresh"])
         refreshButton.addEventListener("click",()=>this.scheduleResolve())
         analysis.append(refreshButton)
 
         const summary=this.section(root,"Comparison readout",true)
-        if(!result||!result.nSeries){
-            summary.append(CE("div",{style:{opacity:0.8}},[this.status==="pending"?"computing...":"nothing to compare"]))
-        }else{
-            const entries=result.pcaEntries
-            const bins=result.pcaBins
-            const gmm=result.gmm
-            const explainedSummary=pca=>{
-                if(!pca?.explainedRatio?.length) return "n/a"
-                const ratios=Array.from(pca.explainedRatio)
-                const cumulative=ratios.reduce((sum,value)=>sum+value,0)
-                return `${ratios.map(pct).join(" / ")} (shown components: ${pct(cumulative)})`
-            }
-            const lines=[
-                `inputs: ${result.nSeries} · bins: ${result.nBins}`,
-                `barycentric poles: ${result.nBins} (unit circle)`,
-                `PCA - input spectra: ${explainedSummary(entries)}`,
-                `PCA - X bins: ${explainedSummary(bins)}`,
-                gmm?`EM/GMM: ${gmm.k} component(s), ${gmm.iterations} iter, BIC ${fmt(gmm.bic)}, logL ${fmt(gmm.logLikelihood)}`:"EM/GMM: not enough samples"
-            ]
-            for(const line of lines) summary.append(CE("div",{style:{fontFamily:"monospace",fontSize:"0.85em",margin:"2px 0"}},[line]))
-        }
+        this.renderReadout(summary,result)
 
-        if(result&&(viewSelect.value==="pca-entries"||viewSelect.value==="pca-bins")){
-            const pca=viewSelect.value==="pca-entries"?result.pcaEntries:result.pcaBins
+        if(result&&(view==="pca-entries"||view==="pca-bins")){
+            const pca=view==="pca-entries"?result.pcaEntries:result.pcaBins
             if(pca?.nComponents){
                 const loadings=this.section(root,"PCA loading contributions",true)
                 loadings.append(CE("div",{
                     style:{fontSize:"0.82em",opacity:0.75,margin:"3px 0"}
                 },["Features ranked by the largest absolute loading on either displayed component. Blue = positive; orange = negative."]))
-                loadings.append(this.buildPcaLoadingsTable(result,pca,viewSelect.value))
+                loadings.append(this.buildPcaLoadingsTable(result,pca,view))
             }
         }
 
@@ -955,9 +1203,25 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
             similarity.append(this.buildSimilarityMatrix(result))
             const dendro=this.buildDendrogramSvg(result)
             if(dendro){
-                const wrap=CE("div",{style:{marginTop:"6px",overflowX:"auto"}},[])
+                const wrap=CE("div",{
+                    style:{
+                        marginTop:"6px",
+                        overflowX:"auto",
+                        overflowY:"auto",
+                        maxHeight:"480px",
+                        border:"1px solid var(--border, #555)",
+                        borderRadius:"3px",
+                        background:"var(--surface, rgba(255,255,255,0.03))"
+                    }
+                },[])
                 wrap.append(dendro)
                 similarity.append(wrap)
+                const distinct=new Set(layoutHeights(result)).size
+                similarity.append(CE("div",{
+                    style:{fontSize:"0.78em",opacity:0.75,margin:"3px 1px 0"}
+                },["Rectangular dendrogram, " + result.dendrogram.leaves.length +
+                    " leaves. Branch spacing is rank-equalised across " +
+                    (distinct||1) + " distinct merge height(s) so skewed distances stay readable; hover labels for full names."]))
             }
         }else{
             similarity.append(CE("div",{style:{opacity:0.75}} ,["no similarity matrix yet"]))
@@ -997,7 +1261,7 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
         const wrap=CE("div",{style:{overflow:"auto",maxHeight:"210px",border:"1px solid var(--border, #555)",borderRadius:"3px"}},[])
         const table=CE("table",{style:{borderCollapse:"collapse",fontSize:"0.78em"}},[])
         const header=CE("tr",{},[])
-        header.append(CE("th",{style:{padding:"2px 4px",position:"sticky",left:"0",background:"var(--bg, #111)"}},[""]))
+        header.append(CE("th",{style:{padding:"2px 4px",position:"sticky",left:"0",background:"var(--surface, var(--bg, #111))"}},[""]))
         for(let j=0;j<n;j++){
             const label=result.series[j].label
             const cut=label.length>9?`${label.slice(0,8)}…`:label
@@ -1010,7 +1274,7 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
             const row=CE("tr",{},[])
             const label=result.series[i].label
             const cut=label.length>11?`${label.slice(0,10)}…`:label
-            row.append(CE("th",{title:label,style:{padding:"2px 4px",textAlign:"left",fontWeight:"500",whiteSpace:"nowrap",position:"sticky",left:"0",background:"var(--bg, #111)"}},[cut]))
+            row.append(CE("th",{title:label,style:{padding:"2px 4px",textAlign:"left",fontWeight:"500",whiteSpace:"nowrap",position:"sticky",left:"0",background:"var(--surface, var(--bg, #111))"}},[cut]))
             for(let j=0;j<n;j++){
                 const index=i*result.nSeries+j
                 const value=Number.isFinite(sim?.[index])?sim[index]:0
@@ -1063,32 +1327,57 @@ export class AgnosticComparisonNode extends NodeWithRightAccordionGraph{
             for(const [key,value] of Object.entries(attrs)) node.setAttribute(key,String(value))
             return node
         }
-        const leftPad=10
-        const rightPad=140
+        const leftPad=150
+        const rightPad=24
         const topPad=10
         const bottomPad=10
-        const width=layout.width+leftPad+rightPad
+        const plotWidth=Math.max(160,layout.width)
+        const width=leftPad+plotWidth+rightPad
         const height=Math.max(1,layout.height)+topPad+bottomPad
-        const svg=el("svg",{viewBox:`0 0 ${width} ${height}`,width:"100%",height:`${Math.max(120,Math.min(520,height))}px`})
+        const svg=el("svg",{
+            viewBox:`0 0 ${width} ${height}`,
+            width:`${width}px`,
+            height:`${height}px`,
+            role:"img",
+            "aria-label":"Agglomerative clustering dendrogram"
+        })
         svg.style.display="block"
+        svg.style.maxWidth="none"
         for(const link of layout.links){
-            svg.append(el("line",{
-                x1:leftPad+link.x1,y1:topPad+link.y1,
-                x2:leftPad+link.x2,y2:topPad+link.y2,
-                stroke:"#8ab4f8","stroke-width":1.2,
+            svg.append(el("path",{
+                d:`M ${leftPad+link.x2} ${topPad+link.y2} H ${leftPad+link.x1} V ${topPad+link.y1}`,
+                fill:"none",
+                stroke:"#8ab4f8",
+                "stroke-width":1.2,
                 "vector-effect":"non-scaling-stroke"
+            }))
+        }
+        for(const node of layout.nodes){
+            if(node.leaf) continue
+            svg.append(el("circle",{
+                cx:leftPad+node.x,
+                cy:topPad+node.y,
+                r:1.6,
+                fill:"#8ab4f8",
+                opacity:0.8
             }))
         }
         for(const leaf of layout.leaves){
             const y=topPad+leaf.y
-            svg.append(el("circle",{cx:leftPad,cy:y,r:2.2,fill:"#c9e02b"}))
+            svg.append(el("circle",{cx:leftPad,cy:y,r:2.4,fill:"#c9e02b"}))
             const label=el("text",{
-                x:leftPad+layout.width+6,y:y+3,
-                fill:"currentColor","font-size":10,
-                "font-family":"sans-serif"
+                x:leftPad-6,
+                y:y+3.5,
+                fill:"currentColor",
+                "font-size":10,
+                "font-family":"sans-serif",
+                "text-anchor":"end"
             })
             const name=String(leaf.label??"")
-            label.textContent=name.length>20?`${name.slice(0,19)}…`:name
+            label.textContent=name.length>22?name.slice(0,21)+"...":name
+            const tooltip=el("title",{})
+            tooltip.textContent=name
+            label.append(tooltip)
             svg.append(label)
         }
         return svg
